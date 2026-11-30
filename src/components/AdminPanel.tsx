@@ -80,15 +80,11 @@ import {
   ClipboardCheck,
 } from 'lucide-react';
 import { TranslationItem } from '../utils/translations';
-import { TranslationManager } from './TranslationManager';
-import { MatchingTranslationManager } from './MatchingTranslationManager';
-import { WritingTranslationManager } from './WritingTranslationManager';
-import { CatchTranslationManager } from './CatchTranslationManager';
+import { TranslationManager, UnifiedTranslationSubTab } from './TranslationManager';
 import { MatchingAdminManager } from './MatchingAdminManager';
 import { DictationAdminManager } from './DictationAdminManager';
 import { CatchAdminManager } from './CatchAdminManager';
 import { VideoAdminManager } from '../video/components/VideoAdminManager';
-import { VideoTranslationManager } from '../video/components/VideoTranslationManager';
 import { VideoLesson } from '../video/videoSheets';
 import { CourseScheduleAdmin } from './CourseScheduleAdmin';
 import { SubscribersAdminManager } from './SubscribersAdminManager';
@@ -158,7 +154,7 @@ interface AdminPanelProps {
   onOpenGuide?: () => void;
   onLogout?: () => void;
   translations?: TranslationItem[];
-  onUpdateTranslations?: (items: TranslationItem[]) => void;
+  onUpdateTranslations?: (items: TranslationItem[]) => Promise<{ success: boolean; message: string } | void> | { success: boolean; message: string } | void;
   geminiApiKey?: string;
   onRefreshFromSheets?: () => Promise<void>;
   matchingSubjects?: MatchingLessonSubject[];
@@ -210,9 +206,32 @@ interface AdminPanelProps {
   onUpdateStoreData?: (next: StorePublicData) => void;
   onOpenStorePreview?: () => void;
   adminUsers?: AdminUserRecord[];
-  initialTab?: 'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5';
-  onTabChange?: (tab: 'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5') => void;
+  initialTab?: AdminPanelTabId;
+  onTabChange?: (tab: AdminPanelTabId) => void;
 }
+
+type AdminPanelTabId =
+  | 'lessons'
+  | 'matching'
+  | 'dictation'
+  | 'writing'
+  | 'catch'
+  | 'video'
+  | 'marking'
+  | 'schedule'
+  | 'subscribers'
+  | 'telegram'
+  | 'email'
+  | 'homeContent'
+  | 'portal'
+  | 'pdf'
+  | 'submissions'
+  | 'sheets'
+  | 'translations'
+  | 'translations2'
+  | 'translations3'
+  | 'translations4'
+  | 'translations5';
 
 const TASHKEEL_BUTTONS = [
   { char: '\u064E', label: 'ـَ', name: 'فتحة' },
@@ -307,15 +326,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   initialTab = 'lessons',
   onTabChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5'>(initialTab);
+  const resolveInitialTab = (tab: AdminPanelTabId): AdminPanelTabId => {
+    if (
+      tab === 'translations2' ||
+      tab === 'translations3' ||
+      tab === 'translations4' ||
+      tab === 'translations5'
+    ) {
+      return 'translations';
+    }
+    return tab;
+  };
+
+  const resolveInitialTranslationSubTab = (tab: AdminPanelTabId): UnifiedTranslationSubTab => {
+    if (tab === 'translations2') return 'matching';
+    if (tab === 'translations3') return 'writing';
+    if (tab === 'translations4') return 'catch';
+    if (tab === 'translations5') return 'video';
+    return 'home';
+  };
+
+  const [activeTab, setActiveTab] = useState<AdminPanelTabId>(() => resolveInitialTab(initialTab));
+  const [translationSubTab, setTranslationSubTab] = useState<UnifiedTranslationSubTab>(() =>
+    resolveInitialTranslationSubTab(initialTab)
+  );
 
   useEffect(() => {
-    setActiveTab(initialTab);
+    setActiveTab(resolveInitialTab(initialTab));
+    if (
+      initialTab === 'translations2' ||
+      initialTab === 'translations3' ||
+      initialTab === 'translations4' ||
+      initialTab === 'translations5'
+    ) {
+      setTranslationSubTab(resolveInitialTranslationSubTab(initialTab));
+    }
   }, [initialTab]);
 
-  const selectTab = (tab: typeof activeTab) => {
-    setActiveTab(tab);
-    onTabChange?.(tab);
+  const selectTab = (tab: AdminPanelTabId) => {
+    const resolved = resolveInitialTab(tab);
+    setActiveTab(resolved);
+    onTabChange?.(resolved);
   };
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
@@ -1415,56 +1466,8 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
             }`}
           >
-            <Languages className="w-4 h-4 text-indigo-500" />
-            <span>إدارة وتخصيص الترجمة</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('translations2')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'translations2'
-                ? 'bg-purple-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Languages className={`w-4 h-4 ${activeTab === 'translations2' ? 'text-white' : 'text-purple-500'}`} />
-            <span>إدارة وتخصيص الترجمة 2</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('translations3')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'translations3'
-                ? 'bg-amber-500 text-slate-950 shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Languages className={`w-4 h-4 ${activeTab === 'translations3' ? 'text-slate-950' : 'text-amber-500'}`} />
-            <span>إدارة وتخصيص الترجمة 3 (الكتابة)</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('translations4')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'translations4'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Languages className={`w-4 h-4 ${activeTab === 'translations4' ? 'text-white' : 'text-sky-500'}`} />
-            <span>إدارة وتخصيص الترجمة 4 (صيد)</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('translations5')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'translations5'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Languages className={`w-4 h-4 ${activeTab === 'translations5' ? 'text-white' : 'text-indigo-500'}`} />
-            <span>إدارة وتخصيص الترجمة 5 (الفيديو)</span>
+            <Languages className={`w-4 h-4 ${activeTab === 'translations' ? 'text-white' : 'text-indigo-500'}`} />
+            <span>إدارة وتخصيص الترجمة الموحدة</span>
           </button>
         </div>
 
@@ -2937,7 +2940,7 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
           </div>
         )}
 
-        {/* TAB 4: TRANSLATION MANAGEMENT */}
+        {/* TAB 4: UNIFIED TRANSLATION MANAGEMENT (الترجمة الموحدة لكل الأقسام الستة) */}
         {activeTab === 'translations' && (
           <TranslationManager
             translations={translations || []}
@@ -2947,55 +2950,12 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             webhookUrl={sheetsConfig.webhookUrl}
             curriculum={curriculum}
             dictationSubjects={dictationSubjects}
-            onRefreshFromSheets={onRefreshFromSheets}
-          />
-        )}
-
-        {/* TAB 4B: MATCHING TRANSLATION MANAGEMENT (الترجمة 2) */}
-        {activeTab === 'translations2' && (
-          <MatchingTranslationManager
-            translations={translations || []}
-            onSaveTranslations={onUpdateTranslations || (() => {})}
             matchingSubjects={matchingSubjects || []}
-            geminiApiKey={geminiApiKey}
-            webhookUrl={sheetsConfig.webhookUrl}
-            onRefreshFromSheets={onRefreshFromSheets}
-          />
-        )}
-
-        {/* TAB 4C: WRITING TRANSLATION MANAGEMENT (الترجمة 3 - تمرين الكتابة) */}
-        {activeTab === 'translations3' && (
-          <WritingTranslationManager
-            translations={translations || []}
-            onSaveTranslations={onUpdateTranslations || (() => {})}
             writingTemplates={writingTemplates || []}
-            geminiApiKey={geminiApiKey}
-            webhookUrl={sheetsConfig.webhookUrl}
-            onRefreshFromSheets={onRefreshFromSheets}
-          />
-        )}
-
-        {/* TAB 4D: CATCH TRANSLATION MANAGEMENT (الترجمة 4 - تحدي الصيد AR) */}
-        {activeTab === 'translations4' && (
-          <CatchTranslationManager
-            translations={translations || []}
-            onSaveTranslations={onUpdateTranslations || (() => {})}
             catchSubjects={catchSubjects || []}
-            geminiApiKey={geminiApiKey}
-            webhookUrl={sheetsConfig.webhookUrl}
-            onRefreshFromSheets={onRefreshFromSheets}
-          />
-        )}
-
-        {/* TAB 4E: VIDEO TRANSLATION MANAGEMENT (الترجمة 5 - الفيديو التفاعلي) */}
-        {activeTab === 'translations5' && (
-          <VideoTranslationManager
-            translations={translations || []}
-            onSaveTranslations={onUpdateTranslations || (() => {})}
             videoLessons={videoLessons || []}
-            geminiApiKey={geminiApiKey}
-            webhookUrl={sheetsConfig.webhookUrl}
             onRefreshFromSheets={onRefreshFromSheets}
+            initialSubTab={translationSubTab}
           />
         )}
 

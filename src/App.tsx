@@ -579,7 +579,9 @@ export default function App() {
     setStoredLanguage(lang);
   };
 
-  const handleUpdateTranslations = async (items: TranslationItem[]) => {
+  const handleUpdateTranslations = async (
+    items: TranslationItem[]
+  ): Promise<{ success: boolean; message: string }> => {
     setTranslations(items);
     saveStoredTranslations(items);
 
@@ -637,13 +639,23 @@ export default function App() {
       return changed ? next : prev;
     });
 
-    if (sheetsConfig.webhookUrl) {
+    if (sheetsConfig.webhookUrl && sheetsConfig.webhookUrl.trim().startsWith('http')) {
       try {
-        await saveTranslationsToSheets(sheetsConfig.webhookUrl, items);
-      } catch (err) {
+        const res = await saveTranslationsToSheets(sheetsConfig.webhookUrl, items);
+        return res;
+      } catch (err: any) {
         console.warn('Error saving translations to Google Sheets:', err);
+        return {
+          success: false,
+          message: 'تم الحفظ محلياً، وتعذرت المزامنة مع ورقة الترجمة: ' + (err?.message || ''),
+        };
       }
     }
+
+    return {
+      success: true,
+      message: 'تم حفظ كافة الترجمات محلياً بنجاح وتفعيلها في واجهة الطلاب!',
+    };
   };
 
   const syncWritingARRewardsFromCloud = async (overrideUrl?: string) => {
