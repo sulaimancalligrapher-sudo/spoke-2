@@ -138,6 +138,7 @@ export interface StudentRegistrant {
   telegramLinked?: boolean; // هل قام الطالب بربط حسابه ببوت تيليغرام
   photoUrl?: string; // رابط الصورة الشخصية للطالب (تظهر في الشهادة)
   handwrittenNameUrl?: string; // رابط صورة اسم الطالب بخط اليد (لإدراجها في نص الشهادة عبر {{صورة_الاسم}})
+  email?: string; // البريد الإلكتروني للمشترك (العمود O)
 }
 
 export interface SocialLinkItem {
@@ -394,6 +395,9 @@ export interface PdfSignatureConfig {
   title: string;
   url: string;
   width: number;
+  freePosition?: boolean;
+  posX?: number;
+  posY?: number;
 }
 
 export interface PdfStampConfig {
@@ -401,6 +405,9 @@ export interface PdfStampConfig {
   title: string;
   url: string;
   width: number;
+  freePosition?: boolean;
+  posX?: number;
+  posY?: number;
 }
 
 export interface PdfProgramReleaseOverride {
@@ -445,11 +452,13 @@ export interface PdfCertificateConfig {
   subjectAlign: PdfTextAlign;
   subjectFontFamily: PdfFontFamily;
   subjectColor: string;
+  subjectOffsetY?: number;
   bodyText: string;
   bodyFontSize: number;
   bodyAlign: PdfTextAlign;
   bodyFontFamily: PdfFontFamily;
   bodyColor: string;
+  bodyOffsetY?: number;
   marginTop: number;
   marginSide: number;
   marginBottom: number;
@@ -460,6 +469,14 @@ export interface PdfCertificateConfig {
   handwrittenNameMaxWidth: number;
   samplePhotoUrl?: string;
   sampleHandwrittenNameUrl?: string;
+}
+
+export interface PdfEmailExportConfig {
+  reportSubject: string;
+  reportBody: string;
+  certSubject: string;
+  certBody: string;
+  attachPdf: boolean;
 }
 
 export interface PdfReportSettings {
@@ -481,6 +498,8 @@ export interface PdfReportSettings {
   accentColor: 'emerald' | 'indigo' | 'amber' | 'slate';
   includeSections: PdfReportSectionsConfig;
   certificate: PdfCertificateConfig;
+  certificateOverrides?: Record<string, PdfCertificateConfig>;
+  emailConfig?: PdfEmailExportConfig;
 }
 
 export type PortalSectionType =

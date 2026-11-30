@@ -6,6 +6,7 @@ import {
   DictationLessonSubject,
   MatchingHistoryItem,
   MatchingLessonSubject,
+  PdfCertificateConfig,
   PdfFontFamily,
   PdfReleaseControlMode,
   PdfReportSectionsConfig,
@@ -46,6 +47,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Move,
+  Upload,
+  Mail,
+  Send,
+  CheckSquare,
+  Square,
+  Users,
+  Layers,
 } from 'lucide-react';
 import {
   SupportedLang,
@@ -58,6 +66,7 @@ import {
   translateMatchingFormulaString,
 } from '../utils/translations';
 import {
+  STUDENT_AUDIO_DRIVE_FOLDER_ID,
   extractPercentageFromMatchingText,
   fetchIDRegistrants,
   fetchStudentCatchHistory,
@@ -71,6 +80,7 @@ import { getAlternativeAudioUrls, getDirectImageUrl } from '../utils/mediaUrl';
 import {
   CourseScheduleData,
   DEFAULT_PDF_REPORT_SETTINGS,
+  buildBatchCertificatesHtml,
   buildCertificateHtml,
   buildFullReportHtml,
   buildStudentFullReportSummary,
@@ -78,13 +88,84 @@ import {
   fetchAttendanceRecordsFromSheets,
   fetchPdfSettingsFromSheets,
   interpolateCertificatePlaceholders,
+  normalizeCertificateConfig,
   normalizeCourseScheduleData,
   normalizePdfReportSettings,
+  resolveCertificateConfigForStudent,
   savePdfSettingsToSheets,
+  sendPdfDocumentEmailToStudent,
 } from '../utils/courseSchedule';
+import {
+  fetchRegistrationSubmissionsFromSheets,
+  uploadPortalFileToDrive,
+} from '../utils/portalSheets';
 import { DrawingTemplate } from '../arWriting/types/drawing';
 import { VideoLesson, VideoStudentProgress, fetchStudentVideoProgress } from '../video/videoSheets';
 import { PdfPreviewModal } from './CourseScheduleModal';
+
+async function prepareCertImageForDriveUpload(file: File): Promise<{
+  base64Data: string;
+  mimeType: string;
+  fileName: string;
+}> {
+  const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = rawDataUrl;
+  });
+
+  if (!img) {
+    return {
+      base64Data: rawDataUrl.split(',')[1] || rawDataUrl,
+      mimeType: file.type || (isPng ? 'image/png' : 'image/jpeg'),
+      fileName: file.name,
+    };
+  }
+
+  const maxSide = 1400;
+  const needsResize = img.width > maxSide || img.height > maxSide;
+  if (!needsResize && (isPng || file.size <= 1_400_000)) {
+    return {
+      base64Data: rawDataUrl.split(',')[1] || rawDataUrl,
+      mimeType: file.type || (isPng ? 'image/png' : 'image/jpeg'),
+      fileName: file.name,
+    };
+  }
+
+  const scale = needsResize ? Math.min(maxSide / img.width, maxSide / img.height) : 1;
+  const targetW = Math.max(1, Math.round(img.width * scale));
+  const targetH = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return {
+      base64Data: rawDataUrl.split(',')[1] || rawDataUrl,
+      mimeType: file.type || (isPng ? 'image/png' : 'image/jpeg'),
+      fileName: file.name,
+    };
+  }
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+  const outMime = isPng ? 'image/png' : 'image/jpeg';
+  const outDataUrl = isPng
+    ? canvas.toDataURL('image/png')
+    : canvas.toDataURL('image/jpeg', 0.88);
+  return {
+    base64Data: outDataUrl.split(',')[1] || outDataUrl,
+    mimeType: outMime,
+    fileName: file.name,
+  };
+}
 
 interface StatsModalProps {
   isOpen: boolean;
@@ -1212,7 +1293,7 @@ export interface PdfSettingsAdminPanelProps {
   platformTitle?: string;
 }
 
-type PdfAdminSubTab = 'access' | 'report' | 'certificate';
+type PdfAdminSubTab = 'access' | 'report' | 'certificate' | 'batch_email';
 
 const RELEASE_MODE_OPTIONS: { value: PdfReleaseControlMode; label: string }[] = [
   { value: 'always_on', label: 'مفتوح دائماً للطلاب' },
@@ -1239,6 +1320,7 @@ const CERT_PLACEHOLDERS: { token: string; label: string }[] = [
   { token: '{{صورة_الاسم}}', label: 'صورة الاسم بالخط' },
   { token: '{{رقم_الطالب}}', label: 'رقم المشترك' },
   { token: '{{اسم_البرنامج}}', label: 'اسم البرنامج' },
+  { token: '{{اسم_الفصل}}', label: 'اسم الفصل' },
   { token: '{{النسبة_العامة}}', label: 'النسبة العامة' },
   { token: '{{التقدير}}', label: 'التقدير' },
   { token: '{{تاريخ_الاصدار}}', label: 'تاريخ الإصدار' },
@@ -1272,7 +1354,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   } | null>(null);
 
   const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
+  const [submissionEmailMap, setSubmissionEmailMap] = useState<Record<string, string>>({});
   const [selectedStudentId, setSelectedStudentId] = useState<string>('__sample__');
+  const [quickEmailTo, setQuickEmailTo] = useState<string>('');
+  const [isSendingQuickEmail, setIsSendingQuickEmail] = useState<'report' | 'certificate' | null>(null);
+
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<{
     title: string;
@@ -1283,11 +1369,28 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   const [overrideStudentIdInput, setOverrideStudentIdInput] = useState('');
   const [overrideStudentAction, setOverrideStudentAction] = useState<'allow' | 'deny'>('allow');
 
-  // Certificate photo positioning & quick student media editing state
+  // Certificate scope ('__default__' | 'program:${id}' | 'classroom:${id}') & positioning state
+  const [certScopeKey, setCertScopeKey] = useState<string>('__default__');
+  const [selectedCanvasTarget, setSelectedCanvasTarget] = useState<string>('photo'); // 'photo' | 'sig:...' | 'stamp:...'
   const [photoMoveStep, setPhotoMoveStep] = useState<number>(2);
   const [isSavingStudentMedia, setIsSavingStudentMedia] = useState(false);
+  const [uploadingCertField, setUploadingCertField] = useState<'photo' | 'hw' | null>(null);
   const certCanvasRef = useRef<HTMLDivElement | null>(null);
-  const isDraggingPhotoRef = useRef<boolean>(false);
+  const draggingTargetRef = useRef<string | null>(null);
+
+  // Batch & Email classroom export state
+  const [batchProgramFilter, setBatchProgramFilter] = useState<string>('__ALL__');
+  const [batchClassroomFilter, setBatchClassroomFilter] = useState<string>('__ALL__');
+  const [batchSearch, setBatchSearch] = useState<string>('');
+  const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
+  const [batchEmailOverrides, setBatchEmailOverrides] = useState<Record<string, string>>({});
+  const [savingEmailStudentId, setSavingEmailStudentId] = useState<string | null>(null);
+  const [batchEmailDocMode, setBatchEmailDocMode] = useState<'certificate' | 'report' | 'both'>('certificate');
+  const [batchBusy, setBatchBusy] = useState<'pdf' | 'email' | null>(null);
+  const [batchProgressText, setBatchProgressText] = useState<string>('');
+  const [batchResults, setBatchResults] = useState<
+    Array<{ studentId: string; name: string; email: string; ok: boolean; detail: string }>
+  >([]);
 
   useEffect(() => {
     if (settings) {
@@ -1302,18 +1405,116 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         if (Array.isArray(list)) setRegistrants(list);
       })
       .catch(() => {});
+    fetchRegistrationSubmissionsFromSheets(webhookUrl)
+      .then((res) => {
+        if (res?.submissions && Array.isArray(res.submissions)) {
+          const map: Record<string, string> = {};
+          for (const sub of res.submissions) {
+            const rid = String(sub.registrationId || '').trim();
+            const em = String(sub.email || '').trim();
+            if (rid && em && !map[rid]) map[rid] = em;
+          }
+          setSubmissionEmailMap(map);
+        }
+      })
+      .catch(() => {});
   }, [webhookUrl]);
 
   const normalizedSchedule = normalizeCourseScheduleData(
     courseSchedule || createEmptyCourseSchedule()
   );
   const programs = normalizedSchedule.programs || [];
+  const classrooms = normalizedSchedule.classrooms || [];
+
+  const getEffectiveEmail = (reg?: StudentRegistrant | null): string => {
+    if (!reg) return '';
+    if (batchEmailOverrides[reg.id] !== undefined) return batchEmailOverrides[reg.id].trim();
+    return String(reg.email || submissionEmailMap[reg.id] || '').trim();
+  };
+
+  useEffect(() => {
+    if (selectedStudentId === '__sample__') {
+      setQuickEmailTo('');
+      return;
+    }
+    const reg = registrants.find((r) => r.id === selectedStudentId);
+    setQuickEmailTo(String(reg?.email || submissionEmailMap[selectedStudentId] || '').trim());
+  }, [selectedStudentId, registrants, submissionEmailMap]);
 
   const updateDraft = (updater: (prev: PdfReportSettings) => PdfReportSettings) => {
     setDraft((prev) => {
       const next = updater(prev);
       onUpdateSettings(next);
       return next;
+    });
+  };
+
+  // Resolve currently inspected certificate configuration inside مصمم الشهادات
+  const resolveScopeDisplayCert = (
+    settingsObj: PdfReportSettings,
+    scopeKey: string
+  ): {
+    cert: PdfCertificateConfig;
+    isCustomized: boolean;
+    scopeLabel: string;
+    programIdForScope?: string;
+    classroomIdForScope?: string;
+  } => {
+    const overrides = settingsObj.certificateOverrides || {};
+    if (scopeKey === '__default__') {
+      return {
+        cert: settingsObj.certificate,
+        isCustomized: true,
+        scopeLabel: 'التصميم العام الافتراضي (لجميع البرامج والفصول)',
+      };
+    }
+    if (scopeKey.startsWith('program:')) {
+      const pid = scopeKey.slice('program:'.length);
+      const prog = programs.find((p) => p.id === pid);
+      const custom = overrides[scopeKey];
+      return {
+        cert: custom || settingsObj.certificate,
+        isCustomized: Boolean(custom),
+        scopeLabel: `برنامج: ${prog?.name || pid}`,
+        programIdForScope: pid,
+      };
+    }
+    if (scopeKey.startsWith('classroom:')) {
+      const cid = scopeKey.slice('classroom:'.length);
+      const cls = classrooms.find((c) => c.id === cid);
+      const prog = cls ? programs.find((p) => p.id === cls.programId) : undefined;
+      const custom = overrides[scopeKey];
+      const inherited =
+        custom ||
+        (cls?.programId ? overrides[`program:${cls.programId}`] : undefined) ||
+        settingsObj.certificate;
+      return {
+        cert: inherited,
+        isCustomized: Boolean(custom),
+        scopeLabel: `فصل: ${prog?.name ? `${prog.name} ← ` : ''}${cls?.name || cid}`,
+        programIdForScope: cls?.programId,
+        classroomIdForScope: cid,
+      };
+    }
+    return {
+      cert: settingsObj.certificate,
+      isCustomized: true,
+      scopeLabel: 'التصميم العام الافتراضي',
+    };
+  };
+
+  const activeScopeMeta = resolveScopeDisplayCert(draft, certScopeKey);
+  const activeCert = activeScopeMeta.cert;
+
+  const updateActiveCert = (updater: (prevCert: PdfCertificateConfig) => PdfCertificateConfig) => {
+    updateDraft((p) => {
+      if (certScopeKey === '__default__') {
+        return { ...p, certificate: updater(p.certificate) };
+      }
+      const { cert: seedCert } = resolveScopeDisplayCert(p, certScopeKey);
+      const nextOverrides = { ...(p.certificateOverrides || {}) };
+      nextOverrides[certScopeKey] = normalizeCertificateConfig(updater(seedCert));
+      return { ...p, certificateOverrides: nextOverrides };
     });
   };
 
@@ -1372,123 +1573,129 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
     });
   };
 
+  const loadStudentSummaryForAdmin = async (targetReg: StudentRegistrant | null) => {
+    let studentObj: {
+      id: string;
+      name: string;
+      programId?: string;
+      classroomId?: string;
+      photoUrl?: string;
+      handwrittenNameUrl?: string;
+    } = {
+      id: '1001',
+      name: 'أحمد بن سالم النموذجي',
+      programId: activeScopeMeta.programIdForScope || programs[0]?.id,
+      classroomId: activeScopeMeta.classroomIdForScope,
+      photoUrl: activeCert.samplePhotoUrl || '',
+      handwrittenNameUrl: activeCert.sampleHandwrittenNameUrl || '',
+    };
+    let stuPron: PracticeHistoryItem[] = [
+      {
+        id: 'p1',
+        wordId: 'w1',
+        word: 'مَدْرَسَةٌ',
+        score: 94,
+        grade: 'ممتاز',
+        timestamp: Date.now(),
+        spokenText: 'مَدْرَسَةٌ',
+      },
+      {
+        id: 'p2',
+        wordId: 'w2',
+        word: 'قَلَمٌ',
+        score: 88,
+        grade: 'جيد جداً',
+        timestamp: Date.now(),
+        spokenText: 'قَلَمٌ',
+      },
+    ];
+    let stuMatch: MatchingHistoryItem[] = [
+      {
+        id: 'm1',
+        timestamp: '2026/01/10',
+        studentId: '1001',
+        studentName: studentObj.name,
+        lessonSubject: matchingSubjects[0]?.subjectName || 'الدرس الأول',
+        completionStatus: 'مكتمل (92%)',
+        exercises: [{ exerciseNumber: 1, formulaString: '(5 - 5 صحيح - 0 خطأ = 100%)', percentage: 100 }],
+      },
+    ];
+    let stuDict: DictationHistoryItem[] = [];
+    let stuWrite: any[] = [];
+    let stuCatch: CatchHistoryItem[] = [];
+    let stuVideo: Record<string, any> = {};
+    let stuAtt: any[] = [
+      {
+        date: new Date().toISOString().slice(0, 10),
+        time: '09:00',
+        studentId: '1001',
+        studentName: studentObj.name,
+        sessionTitle: 'الحصة التأسيسية الأولى',
+      },
+    ];
+
+    if (targetReg) {
+      studentObj = {
+        id: targetReg.id,
+        name: targetReg.name,
+        programId: targetReg.programId,
+        classroomId: targetReg.classroomId,
+        photoUrl: targetReg.photoUrl,
+        handwrittenNameUrl: targetReg.handwrittenNameUrl,
+      };
+      if (webhookUrl) {
+        const [sh, mh, dh, wh, ch, vp, att] = await Promise.all([
+          fetchStudentSubmissionsFromSheet(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
+          fetchStudentMatchingHistory(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
+          fetchStudentDictationHistory(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
+          fetchStudentWritingHistory(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
+          fetchStudentCatchHistory(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
+          fetchStudentVideoProgress(webhookUrl, targetReg.id, targetReg.name).catch(() => ({})),
+          fetchAttendanceRecordsFromSheets(webhookUrl, { studentId: targetReg.id }).catch(() => ({
+            records: [],
+          })),
+        ]);
+        stuPron = sh || [];
+        stuMatch = mh || [];
+        stuDict = dh || [];
+        stuWrite = wh || [];
+        stuCatch = ch || [];
+        stuVideo = vp || {};
+        stuAtt = att?.records || [];
+      } else {
+        stuPron = [];
+        stuMatch = [];
+        stuAtt = [];
+      }
+    }
+
+    return buildStudentFullReportSummary({
+      student: studentObj,
+      schedule: normalizedSchedule,
+      attendanceRecords: stuAtt,
+      curriculum,
+      studentHistory: stuPron,
+      matchingSubjects,
+      matchingHistory: stuMatch,
+      dictationSubjects,
+      dictationHistory: stuDict,
+      writingTemplates,
+      writingHistory: stuWrite,
+      catchSubjects,
+      catchHistory: stuCatch,
+      videoLessons,
+      videoProgressMap: stuVideo,
+    });
+  };
+
   const handleOpenPreview = async (kind: 'report' | 'certificate') => {
     setIsPreviewLoading(true);
     try {
-      let studentObj: {
-        id: string;
-        name: string;
-        programId?: string;
-        classroomId?: string;
-        photoUrl?: string;
-        handwrittenNameUrl?: string;
-      } = {
-        id: '1001',
-        name: 'أحمد بن سالم النموذجي',
-        programId: programs[0]?.id,
-        photoUrl: draft.certificate.samplePhotoUrl || '',
-        handwrittenNameUrl: draft.certificate.sampleHandwrittenNameUrl || '',
-      };
-      let stuPron: PracticeHistoryItem[] = [
-        {
-          id: 'p1',
-          wordId: 'w1',
-          word: 'مَدْرَسَةٌ',
-          score: 94,
-          grade: 'ممتاز',
-          timestamp: Date.now(),
-          spokenText: 'مَدْرَسَةٌ',
-        },
-        {
-          id: 'p2',
-          wordId: 'w2',
-          word: 'قَلَمٌ',
-          score: 88,
-          grade: 'جيد جداً',
-          timestamp: Date.now(),
-          spokenText: 'قَلَمٌ',
-        },
-      ];
-      let stuMatch: MatchingHistoryItem[] = [
-        {
-          id: 'm1',
-          timestamp: '2026/01/10',
-          studentId: '1001',
-          studentName: studentObj.name,
-          lessonSubject: matchingSubjects[0]?.subjectName || 'الدرس الأول',
-          completionStatus: 'مكتمل (92%)',
-          exercises: [{ exerciseNumber: 1, formulaString: '(5 - 5 صحيح - 0 خطأ = 100%)', percentage: 100 }],
-        },
-      ];
-      let stuDict: DictationHistoryItem[] = [];
-      let stuWrite: any[] = [];
-      let stuCatch: CatchHistoryItem[] = [];
-      let stuVideo: Record<string, any> = {};
-      let stuAtt: any[] = [
-        {
-          date: new Date().toISOString().slice(0, 10),
-          time: '09:00',
-          studentId: '1001',
-          studentName: studentObj.name,
-          sessionTitle: 'الحصة التأسيسية الأولى',
-        },
-      ];
-
-      if (selectedStudentId !== '__sample__') {
-        const reg = registrants.find((r) => r.id === selectedStudentId);
-        if (reg) {
-          studentObj = {
-            id: reg.id,
-            name: reg.name,
-            programId: reg.programId,
-            classroomId: reg.classroomId,
-            photoUrl: reg.photoUrl,
-            handwrittenNameUrl: reg.handwrittenNameUrl,
-          };
-          if (webhookUrl) {
-            const [sh, mh, dh, wh, ch, vp, att] = await Promise.all([
-              fetchStudentSubmissionsFromSheet(webhookUrl, reg.id, reg.name).catch(() => []),
-              fetchStudentMatchingHistory(webhookUrl, reg.id, reg.name).catch(() => []),
-              fetchStudentDictationHistory(webhookUrl, reg.id, reg.name).catch(() => []),
-              fetchStudentWritingHistory(webhookUrl, reg.id, reg.name).catch(() => []),
-              fetchStudentCatchHistory(webhookUrl, reg.id, reg.name).catch(() => []),
-              fetchStudentVideoProgress(webhookUrl, reg.id, reg.name).catch(() => ({})),
-              fetchAttendanceRecordsFromSheets(webhookUrl, { studentId: reg.id }).catch(() => ({
-                records: [],
-              })),
-            ]);
-            stuPron = sh || [];
-            stuMatch = mh || [];
-            stuDict = dh || [];
-            stuWrite = wh || [];
-            stuCatch = ch || [];
-            stuVideo = vp || {};
-            stuAtt = att?.records || [];
-          } else {
-            stuPron = [];
-            stuMatch = [];
-            stuAtt = [];
-          }
-        }
-      }
-
-      const summary = buildStudentFullReportSummary({
-        student: studentObj,
-        schedule: normalizedSchedule,
-        attendanceRecords: stuAtt,
-        curriculum,
-        studentHistory: stuPron,
-        matchingSubjects,
-        matchingHistory: stuMatch,
-        dictationSubjects,
-        dictationHistory: stuDict,
-        writingTemplates,
-        writingHistory: stuWrite,
-        catchSubjects,
-        catchHistory: stuCatch,
-        videoLessons,
-        videoProgressMap: stuVideo,
-      });
+      const targetReg =
+        selectedStudentId !== '__sample__'
+          ? registrants.find((r) => r.id === selectedStudentId) || null
+          : null;
+      const summary = await loadStudentSummaryForAdmin(targetReg);
 
       if (kind === 'report') {
         setPreviewDoc({
@@ -1502,14 +1709,23 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }),
         });
       } else {
+        const effectiveCert =
+          subTab === 'certificate'
+            ? activeCert
+            : resolveCertificateConfigForStudent(
+                draft,
+                summary.programId,
+                summary.classroomId
+              );
         setPreviewDoc({
           title: `معاينة الشهادة - ${summary.studentName}`,
-          orientation: draft.certificate.orientation,
+          orientation: effectiveCert.orientation,
           html: buildCertificateHtml({
             summary,
             pdfSettings: draft,
             platformTitle,
             homeLogoUrl,
+            certConfigOverride: subTab === 'certificate' ? activeCert : undefined,
           }),
         });
       }
@@ -1518,15 +1734,80 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
     }
   };
 
+  const handleQuickSendEmail = async (kind: 'report' | 'certificate') => {
+    const cleanEmail = quickEmailTo.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setStatusMsg({
+        type: 'warn',
+        text: 'يرجى إدخال بريد إلكتروني صالح أولاً قبل الإرسال.',
+      });
+      return;
+    }
+    setIsSendingQuickEmail(kind);
+    setStatusMsg(null);
+    try {
+      const targetReg =
+        selectedStudentId !== '__sample__'
+          ? registrants.find((r) => r.id === selectedStudentId) || null
+          : null;
+      const summary = await loadStudentSummaryForAdmin(targetReg);
+      const emailCfg =
+        draft.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!;
+      const docHtml =
+        kind === 'report'
+          ? buildFullReportHtml({
+              summary,
+              pdfSettings: draft,
+              platformTitle,
+              homeLogoUrl,
+            })
+          : buildCertificateHtml({
+              summary,
+              pdfSettings: draft,
+              platformTitle,
+              homeLogoUrl,
+              certConfigOverride: subTab === 'certificate' ? activeCert : undefined,
+            });
+      const rawSubject =
+        kind === 'report' ? emailCfg.reportSubject : emailCfg.certSubject;
+      const rawBody =
+        kind === 'report' ? emailCfg.reportBody : emailCfg.certBody;
+      const subject = interpolateCertificatePlaceholders(rawSubject, summary);
+      const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
+      const fileName =
+        kind === 'report'
+          ? `Report_${summary.studentId}_${summary.studentName}.pdf`
+          : `Certificate_${summary.studentId}_${summary.studentName}.pdf`;
+
+      const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
+        toEmail: cleanEmail,
+        subject,
+        bodyText,
+        pdfHtml: docHtml,
+        fileName,
+        attachPdf: emailCfg.attachPdf !== false,
+        academyName: platformTitle || 'المنصة التعليمية',
+      });
+
+      setStatusMsg({
+        type: res.success ? 'success' : res.needsScriptUpdate ? 'warn' : 'error',
+        text: res.success
+          ? `تم إرسال ${kind === 'report' ? 'تقرير التقييم الشامل' : 'شهادة إتمام البرنامج'} إلى (${cleanEmail}) ${res.pdfAttached ? 'مع مرفق PDF' : ''}! ${
+              typeof res.remainingQuota === 'number'
+                ? `(المتبقي من حصة الإرسال اليومية: ${res.remainingQuota})`
+                : ''
+            }`
+          : res.error || 'تعذر إرسال البريد الإلكتروني.',
+      });
+    } finally {
+      setIsSendingQuickEmail(null);
+    }
+  };
+
   const appendCertToken = (token: string) => {
-    updateDraft((prev) => ({
-      ...prev,
-      certificate: {
-        ...prev.certificate,
-        bodyText: prev.certificate.bodyText
-          ? `${prev.certificate.bodyText} ${token}`
-          : token,
-      },
+    updateActiveCert((prevCert) => ({
+      ...prevCert,
+      bodyText: prevCert.bodyText ? `${prevCert.bodyText} ${token}` : token,
     }));
   };
 
@@ -1544,7 +1825,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 نظام تقارير نهاية البرنامج والشهادات التفاعلية (PDF)
               </h2>
               <p className="text-xs text-slate-500">
-                تحكم كامل من المتصفح في تصميم التقرير الشامل والشهادات وصلاحيات الفتح والطباعة بجودة A4 عالية
+                تحكم كامل في تصميم التقرير والشهادات (عام أو مخصص لكل برنامج/فصل)، التصدير الجماعي وإرسال PDF بالإيميل
               </p>
             </div>
           </div>
@@ -1579,44 +1860,87 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           </div>
         </div>
 
-        {/* Live Student Picker + Instant PDF Preview */}
-        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-            <span className="text-xs font-extrabold text-slate-700 shrink-0">
-              معاينة وتصدير لطالب:
-            </span>
-            <select
-              value={selectedStudentId}
-              onChange={(e) => setSelectedStudentId(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 min-w-[200px] flex-1 sm:flex-initial"
-            >
-              <option value="__sample__">طالب تجريبي (بيانات نموذجية للمعاينة)</option>
-              {registrants.map((reg) => (
-                <option key={reg.id} value={reg.id}>
-                  {reg.name} (#{reg.id})
-                </option>
-              ))}
-            </select>
+        {/* Live Student Picker + Instant PDF Preview + Quick Email */}
+        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+              <span className="text-xs font-extrabold text-slate-700 shrink-0">
+                معاينة وتصدير لطالب:
+              </span>
+              <select
+                value={selectedStudentId}
+                onChange={(e) => setSelectedStudentId(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 min-w-[200px] flex-1 sm:flex-initial"
+              >
+                <option value="__sample__">طالب تجريبي (بيانات نموذجية للمعاينة)</option>
+                {registrants.map((reg) => (
+                  <option key={reg.id} value={reg.id}>
+                    {reg.name} (#{reg.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleOpenPreview('report')}
+                disabled={isPreviewLoading}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                {isPreviewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>معاينة التقرير (PDF)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenPreview('certificate')}
+                disabled={isPreviewLoading}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                {isPreviewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
+                <span>معاينة الشهادة (PDF)</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
+            <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1 shrink-0">
+              <Mail className="w-3.5 h-3.5 text-sky-600" />
+              <span>إرسال فوري بالبريد الإلكتروني:</span>
+            </span>
+            <input
+              type="email"
+              dir="ltr"
+              value={quickEmailTo}
+              onChange={(e) => setQuickEmailTo(e.target.value)}
+              placeholder="student@example.com"
+              className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-mono"
+            />
             <button
               type="button"
-              onClick={() => handleOpenPreview('report')}
-              disabled={isPreviewLoading}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              disabled={isSendingQuickEmail !== null || !webhookUrl}
+              onClick={() => handleQuickSendEmail('report')}
+              className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
             >
-              {isPreviewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
-              <span>معاينة التقرير الشامل (PDF)</span>
+              {isSendingQuickEmail === 'report' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>إرسال التقرير (PDF)</span>
             </button>
             <button
               type="button"
-              onClick={() => handleOpenPreview('certificate')}
-              disabled={isPreviewLoading}
-              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              disabled={isSendingQuickEmail !== null || !webhookUrl}
+              onClick={() => handleQuickSendEmail('certificate')}
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
             >
-              {isPreviewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
-              <span>معاينة الشهادة (PDF)</span>
+              {isSendingQuickEmail === 'certificate' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>إرسال الشهادة (PDF)</span>
             </button>
           </div>
         </div>
@@ -1636,7 +1960,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         )}
 
         {/* Sub-tabs */}
-        <div className="grid grid-cols-3 gap-2 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
           <button
             type="button"
             onClick={() => setSubTab('access')}
@@ -1672,6 +1996,18 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           >
             <Award className="w-4 h-4" />
             <span>مصمم الشهادات</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('batch_email')}
+            className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              subTab === 'batch_email'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Mail className="w-4 h-4" />
+            <span>إصدار الفصول والإيميل</span>
           </button>
         </div>
       </div>
@@ -2133,10 +2469,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             : null;
         const activePhotoUrlRaw = selectedReg
           ? selectedReg.photoUrl || ''
-          : draft.certificate.samplePhotoUrl || '';
+          : activeCert.samplePhotoUrl || '';
         const activeHwNameUrlRaw = selectedReg
           ? selectedReg.handwrittenNameUrl || ''
-          : draft.certificate.sampleHandwrittenNameUrl || '';
+          : activeCert.sampleHandwrittenNameUrl || '';
         const activePhotoPreview = activePhotoUrlRaw
           ? getDirectImageUrl(activePhotoUrlRaw)
           : '';
@@ -2145,51 +2481,143 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           : '';
 
         const sp =
-          draft.certificate.studentPhoto ||
+          activeCert.studentPhoto ||
           DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto;
-        const moveStudentPhoto = (dx: number, dy: number) => {
-          updateDraft((p) => {
-            const cur =
-              p.certificate.studentPhoto ||
-              DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto;
-            return {
-              ...p,
-              certificate: {
-                ...p.certificate,
-                studentPhoto: {
-                  ...cur,
-                  posX: Math.max(0, Math.min(100, Number((cur.posX + dx).toFixed(1)))),
-                  posY: Math.max(0, Math.min(100, Number((cur.posY + dy).toFixed(1)))),
-                },
+
+        // Determine currently selected canvas target ('photo' | 'sig:id' | 'stamp:id')
+        const activeSigTarget = selectedCanvasTarget.startsWith('sig:')
+          ? activeCert.signatures.find((s) => s.id === selectedCanvasTarget.slice(4)) || null
+          : null;
+        const activeStampTarget = selectedCanvasTarget.startsWith('stamp:')
+          ? activeCert.stamps.find((s) => s.id === selectedCanvasTarget.slice(6)) || null
+          : null;
+
+        const targetPosX = activeSigTarget
+          ? Number(activeSigTarget.posX ?? 50)
+          : activeStampTarget
+          ? Number(activeStampTarget.posX ?? 20)
+          : Number(sp.posX);
+        const targetPosY = activeSigTarget
+          ? Number(activeSigTarget.posY ?? 82)
+          : activeStampTarget
+          ? Number(activeStampTarget.posY ?? 80)
+          : Number(sp.posY);
+
+        const setCanvasTargetPosition = (
+          targetKey: string,
+          nextX: number,
+          nextY: number
+        ) => {
+          const clampedX = Math.max(0, Math.min(100, Number(nextX.toFixed(1))));
+          const clampedY = Math.max(0, Math.min(100, Number(nextY.toFixed(1))));
+          if (targetKey.startsWith('sig:')) {
+            const sid = targetKey.slice(4);
+            updateActiveCert((c) => ({
+              ...c,
+              signatures: c.signatures.map((s) =>
+                s.id === sid
+                  ? { ...s, freePosition: true, posX: clampedX, posY: clampedY }
+                  : s
+              ),
+            }));
+          } else if (targetKey.startsWith('stamp:')) {
+            const stid = targetKey.slice(6);
+            updateActiveCert((c) => ({
+              ...c,
+              stamps: c.stamps.map((st) =>
+                st.id === stid
+                  ? { ...st, freePosition: true, posX: clampedX, posY: clampedY }
+                  : st
+              ),
+            }));
+          } else {
+            updateActiveCert((c) => ({
+              ...c,
+              studentPhoto: {
+                ...(c.studentPhoto || DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto),
+                posX: clampedX,
+                posY: clampedY,
               },
-            };
-          });
+            }));
+          }
+        };
+
+        const moveCanvasTarget = (dx: number, dy: number) => {
+          setCanvasTargetPosition(
+            selectedCanvasTarget,
+            targetPosX + dx,
+            targetPosY + dy
+          );
         };
 
         const handlePointerMoveOnCanvas = (clientX: number, clientY: number) => {
-          if (!isDraggingPhotoRef.current || !certCanvasRef.current) return;
+          const dragKey = draggingTargetRef.current;
+          if (!dragKey || !certCanvasRef.current) return;
           const rect = certCanvasRef.current.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return;
-          const xPct = Math.max(
-            0,
-            Math.min(100, Number((((clientX - rect.left) / rect.width) * 100).toFixed(1)))
-          );
-          const yPct = Math.max(
-            0,
-            Math.min(100, Number((((clientY - rect.top) / rect.height) * 100).toFixed(1)))
-          );
-          updateDraft((p) => ({
-            ...p,
-            certificate: {
-              ...p.certificate,
-              studentPhoto: {
-                ...(p.certificate.studentPhoto ||
-                  DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto),
-                posX: xPct,
-                posY: yPct,
-              },
-            },
-          }));
+          const xPct = ((clientX - rect.left) / rect.width) * 100;
+          const yPct = ((clientY - rect.top) / rect.height) * 100;
+          setCanvasTargetPosition(dragKey, xPct, yPct);
+        };
+
+        const handleUploadSelectedStudentImage = async (
+          field: 'photo' | 'hw',
+          file?: File | null
+        ) => {
+          if (!file) return;
+          setUploadingCertField(field);
+          setStatusMsg(null);
+          try {
+            const prepared = await prepareCertImageForDriveUpload(file);
+            const prefix = field === 'hw' ? 'handwritten_name' : 'student_photo';
+            const cleanName = `${prefix}_${selectedReg?.id || 'sample'}_${Date.now()}_${prepared.fileName}`;
+            const res = await uploadPortalFileToDrive(
+              webhookUrl,
+              prepared.base64Data,
+              prepared.mimeType,
+              cleanName,
+              STUDENT_AUDIO_DRIVE_FOLDER_ID
+            );
+            if (res.success && res.url) {
+              const uploadedUrl = res.url;
+              if (selectedReg) {
+                setRegistrants((prev) =>
+                  prev.map((r) =>
+                    r.id === selectedReg.id
+                      ? field === 'photo'
+                        ? { ...r, photoUrl: uploadedUrl }
+                        : { ...r, handwrittenNameUrl: uploadedUrl }
+                      : r
+                  )
+                );
+              } else {
+                updateActiveCert((c) =>
+                  field === 'photo'
+                    ? { ...c, samplePhotoUrl: uploadedUrl }
+                    : { ...c, sampleHandwrittenNameUrl: uploadedUrl }
+                );
+              }
+              setStatusMsg({
+                type: 'success',
+                text:
+                  field === 'hw'
+                    ? 'تم رفع صورة الخط اليدوي إلى Drive! اضغط «حفظ للطالب» لتثبيتها في الشيت.'
+                    : 'تم رفع الصورة الشخصية إلى Drive! اضغط «حفظ للطالب» لتثبيتها في الشيت.',
+              });
+            } else {
+              setStatusMsg({
+                type: 'error',
+                text: res.error || 'تعذر رفع الصورة إلى Google Drive.',
+              });
+            }
+          } catch (err: any) {
+            setStatusMsg({
+              type: 'error',
+              text: err?.message || 'حدث خطأ أثناء رفع الصورة.',
+            });
+          } finally {
+            setUploadingCertField(null);
+          }
         };
 
         const handleSaveSelectedStudentPhotos = async () => {
@@ -2208,6 +2636,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               classroomId: selectedReg.classroomId || '',
               photoUrl: selectedReg.photoUrl || '',
               handwrittenNameUrl: selectedReg.handwrittenNameUrl || '',
+              email: selectedReg.email || '',
             });
             setStatusMsg({
               type: res.success ? 'success' : res.needsScriptUpdate ? 'warn' : 'error',
@@ -2220,22 +2649,39 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
         };
 
-        const previewBgSrc = draft.certificate.backgroundUrl
-          ? getDirectImageUrl(draft.certificate.backgroundUrl)
+        const previewBgSrc = activeCert.backgroundUrl
+          ? getDirectImageUrl(activeCert.backgroundUrl)
           : '';
-        const previewFrameSrc = draft.certificate.frameUrl
-          ? getDirectImageUrl(draft.certificate.frameUrl)
+        const previewFrameSrc = activeCert.frameUrl
+          ? getDirectImageUrl(activeCert.frameUrl)
+          : '';
+        const previewFooterSrc = activeCert.footerImageUrl
+          ? getDirectImageUrl(activeCert.footerImageUrl)
           : '';
         const hasCustomArtworkPreview = Boolean(previewBgSrc || previewFrameSrc);
         const showClassicBorderPreview =
-          draft.certificate.showDefaultBorder !== undefined
-            ? draft.certificate.showDefaultBorder
+          activeCert.showDefaultBorder !== undefined
+            ? activeCert.showDefaultBorder
             : !hasCustomArtworkPreview;
+
+        const scopedProgObj =
+          (activeScopeMeta.programIdForScope &&
+            programs.find((p) => p.id === activeScopeMeta.programIdForScope)) ||
+          (selectedReg?.programId &&
+            programs.find((p) => p.id === selectedReg.programId)) ||
+          programs[0];
+        const scopedClsObj =
+          (activeScopeMeta.classroomIdForScope &&
+            classrooms.find((c) => c.id === activeScopeMeta.classroomIdForScope)) ||
+          (selectedReg?.classroomId &&
+            classrooms.find((c) => c.id === selectedReg.classroomId)) ||
+          classrooms.find((c) => c.programId === scopedProgObj?.id);
 
         const miniSummary = {
           studentId: selectedReg?.id || '1001',
           studentName: selectedReg?.name || 'أحمد بن سالم النموذجي',
-          programName: programs[0]?.name || 'البرنامج التدريبي',
+          programName: scopedProgObj?.name || 'البرنامج التدريبي',
+          classroomName: scopedClsObj?.name || 'الفصل الأساسي',
           overallPct: 94,
           gradeLabelAr: 'ممتاز',
           issuedDateFormatted: new Date().toLocaleDateString('ar-SA'),
@@ -2255,8 +2701,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       src={activeHwNamePreview}
                       alt={miniSummary.studentName}
                       style={{
-                        height: `${Math.max(12, Math.round((draft.certificate.handwrittenNameHeight || 74) * 0.52))}px`,
-                        maxWidth: `${Math.max(40, Math.round((draft.certificate.handwrittenNameMaxWidth || 320) * 0.52))}px`,
+                        height: `${Math.max(12, Math.round((activeCert.handwrittenNameHeight || 74) * 0.52))}px`,
+                        maxWidth: `${Math.max(40, Math.round((activeCert.handwrittenNameMaxWidth || 320) * 0.52))}px`,
                       }}
                       className="inline-block object-contain align-middle mx-1"
                     />
@@ -2268,13 +2714,136 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </React.Fragment>
             ));
 
+        const flowSignatures = activeCert.signatures.filter((s) => !s.freePosition);
+        const freeSignatures = activeCert.signatures.filter((s) => Boolean(s.freePosition));
+        const flowStamps = activeCert.stamps.filter((s) => !s.freePosition);
+        const freeStamps = activeCert.stamps.filter((s) => Boolean(s.freePosition));
+
         return (
         <div className="space-y-4">
+          {/* Scope Switcher Banner: Default vs Per-Program vs Per-Classroom */}
+          <div className="bg-gradient-to-l from-amber-50 via-white to-indigo-50/70 rounded-3xl p-4 sm:p-5 border border-amber-200 shadow-2xs space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-amber-600" />
+                  <span>نطاق تصميم الشهادة (عام أو مخصص لكل برنامج / فصل)</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  أولوية التطبيق التلقائية للطالب: <strong>تصميم الفصل</strong> ← ثم <strong>تصميم البرنامج</strong> ← ثم <strong>التصميم العام الافتراضي</strong>.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={certScopeKey}
+                  onChange={(e) => {
+                    setCertScopeKey(e.target.value);
+                    setSelectedCanvasTarget('photo');
+                  }}
+                  className="px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-extrabold text-slate-900 min-w-[240px]"
+                >
+                  <option value="__default__">التصميم العام الافتراضي (لجميع البرامج والفصول)</option>
+                  {programs.map((prog) => {
+                    const key = `program:${prog.id}`;
+                    const hasCustom = Boolean(draft.certificateOverrides?.[key]);
+                    return (
+                      <option key={key} value={key}>
+                        برنامج: {prog.name} {hasCustom ? '✓ (تصميم مخصص)' : '(يرث العام)'}
+                      </option>
+                    );
+                  })}
+                  {classrooms.map((cls) => {
+                    const key = `classroom:${cls.id}`;
+                    const pName = programs.find((p) => p.id === cls.programId)?.name;
+                    const hasCustom = Boolean(draft.certificateOverrides?.[key]);
+                    return (
+                      <option key={key} value={key}>
+                        فصل: {pName ? `${pName} ← ` : ''}{cls.name}{' '}
+                        {hasCustom ? '✓ (تصميم مخصص)' : '(يرث التصميم)'}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+
+            {certScopeKey !== '__default__' && (
+              <div className="p-3 rounded-2xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-bold text-slate-700">
+                  {activeScopeMeta.isCustomized ? (
+                    <span className="text-emerald-700">
+                      ✓ يوجد تصميم مستقل ومخصص لـ <strong>{activeScopeMeta.scopeLabel}</strong> (أي تعديل أدناه يحفظ لهذا النطاق فقط).
+                    </span>
+                  ) : (
+                    <span className="text-amber-800">
+                      ℹ <strong>{activeScopeMeta.scopeLabel}</strong> يرث التصميم العام حالياً. ابدأ التعديل أدناه أو اضغط «إنشاء تصميم مستقل» لتخصيصه بخلفية ونص مختلفين.
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!activeScopeMeta.isCustomized ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((p) => ({
+                          ...p,
+                          certificateOverrides: {
+                            ...(p.certificateOverrides || {}),
+                            [certScopeKey]: normalizeCertificateConfig(
+                              JSON.parse(JSON.stringify(activeCert))
+                            ),
+                          },
+                        }))
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                    >
+                      إنشاء تصميم مستقل (نسخ من الحالي)
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateDraft((p) => ({
+                            ...p,
+                            certificateOverrides: {
+                              ...(p.certificateOverrides || {}),
+                              [certScopeKey]: normalizeCertificateConfig(
+                                JSON.parse(JSON.stringify(p.certificate))
+                              ),
+                            },
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] cursor-pointer"
+                      >
+                        نسخ من التصميم العام
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateDraft((p) => {
+                            const nextOverrides = { ...(p.certificateOverrides || {}) };
+                            delete nextOverrides[certScopeKey];
+                            return { ...p, certificateOverrides: nextOverrides };
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer"
+                      >
+                        إلغاء التخصيص والعودة للموروث
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900">
-                  إعدادات تصميم شهادة إتمام البرنامج
+                  إعدادات تصميم شهادة إتمام البرنامج ({activeScopeMeta.scopeLabel})
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   تمت إزالة الشعار التلقائي من أعلى الشهادة لتتمكن من استخدام تصميم خلفية جاهز بكامل الصفحة.
@@ -2286,12 +2855,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     type="checkbox"
                     checked={showClassicBorderPreview}
                     onChange={(e) =>
-                      updateDraft((p) => ({
-                        ...p,
-                        certificate: {
-                          ...p.certificate,
-                          showDefaultBorder: e.target.checked,
-                        },
+                      updateActiveCert((c) => ({
+                        ...c,
+                        showDefaultBorder: e.target.checked,
                       }))
                     }
                     className="w-4 h-4 accent-emerald-600"
@@ -2301,12 +2867,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={draft.certificate.enabled}
+                    checked={activeCert.enabled}
                     onChange={(e) =>
-                      updateDraft((p) => ({
-                        ...p,
-                        certificate: { ...p.certificate, enabled: e.target.checked },
-                      }))
+                      updateActiveCert((c) => ({ ...c, enabled: e.target.checked }))
                     }
                     className="w-4 h-4 accent-amber-500"
                   />
@@ -2319,14 +2882,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">اتجاه الصفحة</label>
                 <select
-                  value={draft.certificate.orientation}
+                  value={activeCert.orientation}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        orientation: e.target.value === 'portrait' ? 'portrait' : 'landscape',
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      orientation: e.target.value === 'portrait' ? 'portrait' : 'landscape',
                     }))
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
@@ -2339,14 +2899,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 <label className="text-xs font-bold text-slate-700">الهامش العلوي (px)</label>
                 <input
                   type="number"
-                  value={draft.certificate.marginTop}
+                  value={activeCert.marginTop}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        marginTop: Number(e.target.value) || 40,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      marginTop: Number(e.target.value) || 40,
                     }))
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
@@ -2356,14 +2913,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 <label className="text-xs font-bold text-slate-700">الهوامش الجانبية (px)</label>
                 <input
                   type="number"
-                  value={draft.certificate.marginSide}
+                  value={activeCert.marginSide}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        marginSide: Number(e.target.value) || 50,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      marginSide: Number(e.target.value) || 50,
                     }))
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
@@ -2373,14 +2927,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 <label className="text-xs font-bold text-slate-700">الهامش السفلي (px)</label>
                 <input
                   type="number"
-                  value={draft.certificate.marginBottom}
+                  value={activeCert.marginBottom}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        marginBottom: Number(e.target.value) || 40,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      marginBottom: Number(e.target.value) || 40,
                     }))
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
@@ -2388,30 +2939,78 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Subject Title Controls */}
+            {/* Subject Title Controls + Vertical Shift */}
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="text-xs font-extrabold text-slate-800">عنوان الشهادة</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-slate-800">عنوان الشهادة</span>
+                <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
+                  <span className="text-[11px] font-bold text-slate-600">موضع العنوان (عمودي):</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        subjectOffsetY: (c.subjectOffsetY || 0) - 6,
+                      }))
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                    <span>أعلى</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        subjectOffsetY: (c.subjectOffsetY || 0) + 6,
+                      }))
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                    <span>أسفل</span>
+                  </button>
+                  <input
+                    type="number"
+                    value={activeCert.subjectOffsetY || 0}
+                    onChange={(e) =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        subjectOffsetY: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
+                    title="إزاحة العنوان بالبكسل (px)"
+                  />
+                  {(activeCert.subjectOffsetY || 0) !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveCert((c) => ({ ...c, subjectOffsetY: 0 }))
+                      }
+                      className="text-[10px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
+                    >
+                      تصفير
+                    </button>
+                  )}
+                </div>
+              </div>
               <input
                 type="text"
-                value={draft.certificate.subjectText}
+                value={activeCert.subjectText}
                 onChange={(e) =>
-                  updateDraft((p) => ({
-                    ...p,
-                    certificate: { ...p.certificate, subjectText: e.target.value },
-                  }))
+                  updateActiveCert((c) => ({ ...c, subjectText: e.target.value }))
                 }
                 className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
               />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <select
-                  value={draft.certificate.subjectFontFamily}
+                  value={activeCert.subjectFontFamily}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        subjectFontFamily: e.target.value as PdfFontFamily,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      subjectFontFamily: e.target.value as PdfFontFamily,
                     }))
                   }
                   className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
@@ -2422,28 +3021,22 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </select>
                 <input
                   type="number"
-                  value={draft.certificate.subjectFontSize}
+                  value={activeCert.subjectFontSize}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        subjectFontSize: Number(e.target.value) || 32,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      subjectFontSize: Number(e.target.value) || 32,
                     }))
                   }
                   className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
                   title="حجم الخط"
                 />
                 <select
-                  value={draft.certificate.subjectAlign}
+                  value={activeCert.subjectAlign}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        subjectAlign: e.target.value as PdfTextAlign,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      subjectAlign: e.target.value as PdfTextAlign,
                     }))
                   }
                   className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
@@ -2454,25 +3047,71 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </select>
                 <input
                   type="color"
-                  value={draft.certificate.subjectColor}
+                  value={activeCert.subjectColor}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: { ...p.certificate, subjectColor: e.target.value },
-                    }))
+                    updateActiveCert((c) => ({ ...c, subjectColor: e.target.value }))
                   }
                   className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
                 />
               </div>
             </div>
 
-            {/* Body Text Controls + Placeholders + Handwritten Name Image Size */}
+            {/* Body Text Controls + Vertical Shift + Placeholders + Handwritten Name Image Size */}
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-slate-800">نص الشهادة التلقائي</span>
-                <span className="text-[11px] text-slate-500">
-                  انقر على أي متغير لإدراجه في نص الشهادة (بما في ذلك صورة الاسم بالخط اليدوي):
-                </span>
+                <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
+                  <span className="text-[11px] font-bold text-slate-600">موضع النص (عمودي):</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        bodyOffsetY: (c.bodyOffsetY || 0) - 6,
+                      }))
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                    <span>أعلى</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        bodyOffsetY: (c.bodyOffsetY || 0) + 6,
+                      }))
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                    <span>أسفل</span>
+                  </button>
+                  <input
+                    type="number"
+                    value={activeCert.bodyOffsetY || 0}
+                    onChange={(e) =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        bodyOffsetY: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
+                    title="إزاحة النص بالبكسل (px)"
+                  />
+                  {(activeCert.bodyOffsetY || 0) !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveCert((c) => ({ ...c, bodyOffsetY: 0 }))
+                      }
+                      className="text-[10px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
+                    >
+                      تصفير
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {CERT_PLACEHOLDERS.map((tok) => (
@@ -2492,25 +3131,19 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </div>
               <textarea
                 rows={4}
-                value={draft.certificate.bodyText}
+                value={activeCert.bodyText}
                 onChange={(e) =>
-                  updateDraft((p) => ({
-                    ...p,
-                    certificate: { ...p.certificate, bodyText: e.target.value },
-                  }))
+                  updateActiveCert((c) => ({ ...c, bodyText: e.target.value }))
                 }
                 className="w-full p-3 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
               />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <select
-                  value={draft.certificate.bodyFontFamily}
+                  value={activeCert.bodyFontFamily}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        bodyFontFamily: e.target.value as PdfFontFamily,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      bodyFontFamily: e.target.value as PdfFontFamily,
                     }))
                   }
                   className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
@@ -2521,27 +3154,21 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </select>
                 <input
                   type="number"
-                  value={draft.certificate.bodyFontSize}
+                  value={activeCert.bodyFontSize}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        bodyFontSize: Number(e.target.value) || 18,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      bodyFontSize: Number(e.target.value) || 18,
                     }))
                   }
                   className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
                 />
                 <select
-                  value={draft.certificate.bodyAlign}
+                  value={activeCert.bodyAlign}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        bodyAlign: e.target.value as PdfTextAlign,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      bodyAlign: e.target.value as PdfTextAlign,
                     }))
                   }
                   className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
@@ -2552,12 +3179,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </select>
                 <input
                   type="color"
-                  value={draft.certificate.bodyColor}
+                  value={activeCert.bodyColor}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: { ...p.certificate, bodyColor: e.target.value },
-                    }))
+                    updateActiveCert((c) => ({ ...c, bodyColor: e.target.value }))
                   }
                   className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
                 />
@@ -2580,17 +3204,14 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         key={preset.label}
                         type="button"
                         onClick={() =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: {
-                              ...p.certificate,
-                              handwrittenNameHeight: preset.h,
-                              handwrittenNameMaxWidth: preset.w,
-                            },
+                          updateActiveCert((c) => ({
+                            ...c,
+                            handwrittenNameHeight: preset.h,
+                            handwrittenNameMaxWidth: preset.w,
                           }))
                         }
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                          draft.certificate.handwrittenNameHeight === preset.h
+                          activeCert.handwrittenNameHeight === preset.h
                             ? 'bg-emerald-700 text-white border-emerald-700'
                             : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50'
                         }`}
@@ -2607,14 +3228,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       type="range"
                       min={24}
                       max={220}
-                      value={draft.certificate.handwrittenNameHeight || 74}
+                      value={activeCert.handwrittenNameHeight || 74}
                       onChange={(e) =>
-                        updateDraft((p) => ({
-                          ...p,
-                          certificate: {
-                            ...p.certificate,
-                            handwrittenNameHeight: Number(e.target.value) || 74,
-                          },
+                        updateActiveCert((c) => ({
+                          ...c,
+                          handwrittenNameHeight: Number(e.target.value) || 74,
                         }))
                       }
                       className="flex-1 accent-emerald-600 cursor-pointer"
@@ -2623,14 +3241,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       type="number"
                       min={24}
                       max={260}
-                      value={draft.certificate.handwrittenNameHeight || 74}
+                      value={activeCert.handwrittenNameHeight || 74}
                       onChange={(e) =>
-                        updateDraft((p) => ({
-                          ...p,
-                          certificate: {
-                            ...p.certificate,
-                            handwrittenNameHeight: Number(e.target.value) || 74,
-                          },
+                        updateActiveCert((c) => ({
+                          ...c,
+                          handwrittenNameHeight: Number(e.target.value) || 74,
                         }))
                       }
                       className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono text-center"
@@ -2642,14 +3257,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       type="range"
                       min={80}
                       max={600}
-                      value={draft.certificate.handwrittenNameMaxWidth || 320}
+                      value={activeCert.handwrittenNameMaxWidth || 320}
                       onChange={(e) =>
-                        updateDraft((p) => ({
-                          ...p,
-                          certificate: {
-                            ...p.certificate,
-                            handwrittenNameMaxWidth: Number(e.target.value) || 320,
-                          },
+                        updateActiveCert((c) => ({
+                          ...c,
+                          handwrittenNameMaxWidth: Number(e.target.value) || 320,
                         }))
                       }
                       className="flex-1 accent-emerald-600 cursor-pointer"
@@ -2658,14 +3270,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       type="number"
                       min={80}
                       max={600}
-                      value={draft.certificate.handwrittenNameMaxWidth || 320}
+                      value={activeCert.handwrittenNameMaxWidth || 320}
                       onChange={(e) =>
-                        updateDraft((p) => ({
-                          ...p,
-                          certificate: {
-                            ...p.certificate,
-                            handwrittenNameMaxWidth: Number(e.target.value) || 320,
-                          },
+                        updateActiveCert((c) => ({
+                          ...c,
+                          handwrittenNameMaxWidth: Number(e.target.value) || 320,
                         }))
                       }
                       className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono text-center"
@@ -2678,16 +3287,16 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Student Photo Position & Size + Live Interactive Canvas + Quick Student Images */}
+            {/* Interactive Live Canvas & Multi-Target Positioning (Photo + Free Signatures + Free Stamps) */}
             <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs sm:text-sm font-extrabold text-indigo-950 flex items-center gap-1.5">
                     <Move className="w-4 h-4 text-indigo-600" />
-                    <span>الصورة الشخصية للطالب وموضعها على الشهادة</span>
+                    <span>المعاينة الحية وتحريك العناصر (الصورة الشخصية، التواقيع، والأختام)</span>
                   </h4>
                   <p className="text-[11px] text-slate-600 mt-0.5">
-                    حرّك الصورة في الاتجاهات الأربعة بالأسهم أو اسحبها مباشرة فوق المعاينة الحية لتثبيتها بدقة على تصميمك.
+                    اختر العنصر المراد تحريكه أو اسحبه مباشرة بالماوس فوق المعاينة — ويمكن وضع الختم فوق التوقيع مباشرة!
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-2 text-xs font-extrabold text-indigo-950 cursor-pointer">
@@ -2695,15 +3304,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     type="checkbox"
                     checked={sp.enabled !== false}
                     onChange={(e) =>
-                      updateDraft((p) => ({
-                        ...p,
-                        certificate: {
-                          ...p.certificate,
-                          studentPhoto: {
-                            ...(p.certificate.studentPhoto ||
-                              DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto),
-                            enabled: e.target.checked,
-                          },
+                      updateActiveCert((c) => ({
+                        ...c,
+                        studentPhoto: {
+                          ...(c.studentPhoto ||
+                            DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto),
+                          enabled: e.target.checked,
                         },
                       }))
                     }
@@ -2713,13 +3319,97 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </label>
               </div>
 
+              {/* Active Target Selector Strip */}
+              <div className="flex flex-wrap items-center gap-1.5 bg-white p-2 rounded-2xl border border-indigo-200/80">
+                <span className="text-[11px] font-extrabold text-slate-700 px-1">
+                  العنصر المحدد للتحريك:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCanvasTarget('photo')}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border cursor-pointer transition-all ${
+                    selectedCanvasTarget === 'photo'
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50'
+                  }`}
+                >
+                  الصورة الشخصية
+                </button>
+                {activeCert.signatures.map((sig) => {
+                  const key = `sig:${sig.id}`;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        if (!sig.freePosition) {
+                          updateActiveCert((c) => ({
+                            ...c,
+                            signatures: c.signatures.map((s) =>
+                              s.id === sig.id
+                                ? { ...s, freePosition: true, posX: s.posX ?? 75, posY: s.posY ?? 82 }
+                                : s
+                            ),
+                          }));
+                        }
+                        setSelectedCanvasTarget(key);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border cursor-pointer transition-all ${
+                        selectedCanvasTarget === key
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50'
+                      }`}
+                    >
+                      توقيع: {sig.title || 'توقيع'} {sig.freePosition ? '📌' : ''}
+                    </button>
+                  );
+                })}
+                {activeCert.stamps.map((stp) => {
+                  const key = `stamp:${stp.id}`;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        if (!stp.freePosition) {
+                          updateActiveCert((c) => ({
+                            ...c,
+                            stamps: c.stamps.map((st) =>
+                              st.id === stp.id
+                                ? { ...st, freePosition: true, posX: st.posX ?? 25, posY: st.posY ?? 80 }
+                                : st
+                            ),
+                          }));
+                        }
+                        setSelectedCanvasTarget(key);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border cursor-pointer transition-all ${
+                        selectedCanvasTarget === key
+                          ? 'bg-amber-500 text-slate-950 border-amber-500'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50'
+                      }`}
+                    >
+                      ختم: {stp.title || 'ختم'} {stp.freePosition ? '📌' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                 {/* Controls Column */}
                 <div className="lg:col-span-5 space-y-3">
                   {/* 4-Way Movement Pad */}
                   <div className="p-3 rounded-2xl bg-white border border-indigo-200/80 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-slate-800">تحريك بالاتجاهات الأربعة</span>
+                      <span className="text-xs font-extrabold text-slate-800">
+                        تحريك بالاتجاهات الأربعة (
+                        {activeSigTarget
+                          ? `توقيع: ${activeSigTarget.title}`
+                          : activeStampTarget
+                          ? `ختم: ${activeStampTarget.title}`
+                          : 'الصورة الشخصية'}
+                        )
+                      </span>
                       <div className="flex items-center gap-1 text-[10px]">
                         <span className="font-bold text-slate-500">الخطوة:</span>
                         {[1, 2, 5].map((st) => (
@@ -2744,7 +3434,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         <div />
                         <button
                           type="button"
-                          onClick={() => moveStudentPhoto(0, -photoMoveStep)}
+                          onClick={() => moveCanvasTarget(0, -photoMoveStep)}
                           title="تحريك للأعلى"
                           className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
                         >
@@ -2753,18 +3443,18 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         <div />
                         <button
                           type="button"
-                          onClick={() => moveStudentPhoto(-photoMoveStep, 0)}
+                          onClick={() => moveCanvasTarget(-photoMoveStep, 0)}
                           title="تحريك لليسار"
                           className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
                         >
                           <ArrowLeft className="w-4 h-4" />
                         </button>
                         <div className="p-1.5 rounded-xl bg-slate-100 text-[10px] font-mono font-bold text-slate-600 flex items-center justify-center">
-                          {Math.round(sp.posX)},{Math.round(sp.posY)}
+                          {Math.round(targetPosX)},{Math.round(targetPosY)}
                         </div>
                         <button
                           type="button"
-                          onClick={() => moveStudentPhoto(photoMoveStep, 0)}
+                          onClick={() => moveCanvasTarget(photoMoveStep, 0)}
                           title="تحريك لليمين"
                           className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
                         >
@@ -2773,7 +3463,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         <div />
                         <button
                           type="button"
-                          onClick={() => moveStudentPhoto(0, photoMoveStep)}
+                          onClick={() => moveCanvasTarget(0, photoMoveStep)}
                           title="تحريك للأسفل"
                           className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
                         >
@@ -2790,18 +3480,13 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                               type="number"
                               min={0}
                               max={100}
-                              value={sp.posX}
+                              value={targetPosX}
                               onChange={(e) =>
-                                updateDraft((p) => ({
-                                  ...p,
-                                  certificate: {
-                                    ...p.certificate,
-                                    studentPhoto: {
-                                      ...sp,
-                                      posX: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                                    },
-                                  },
-                                }))
+                                setCanvasTargetPosition(
+                                  selectedCanvasTarget,
+                                  Number(e.target.value) || 0,
+                                  targetPosY
+                                )
                               }
                               className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono"
                             />
@@ -2812,18 +3497,13 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                               type="number"
                               min={0}
                               max={100}
-                              value={sp.posY}
+                              value={targetPosY}
                               onChange={(e) =>
-                                updateDraft((p) => ({
-                                  ...p,
-                                  certificate: {
-                                    ...p.certificate,
-                                    studentPhoto: {
-                                      ...sp,
-                                      posY: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                                    },
-                                  },
-                                }))
+                                setCanvasTargetPosition(
+                                  selectedCanvasTarget,
+                                  targetPosX,
+                                  Number(e.target.value) || 0
+                                )
                               }
                               className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono"
                             />
@@ -2832,22 +3512,16 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         <div className="flex flex-wrap gap-1">
                           {[
                             { label: 'أعلى يمين', x: 85, y: 20 },
-                            { label: 'أعلى وسط', x: 50, y: 18 },
                             { label: 'أعلى يسار', x: 15, y: 20 },
-                            { label: 'أسفل يمين', x: 85, y: 78 },
-                            { label: 'أسفل يسار', x: 15, y: 78 },
+                            { label: 'أسفل يمين', x: 80, y: 80 },
+                            { label: 'أسفل وسط', x: 50, y: 82 },
+                            { label: 'أسفل يسار', x: 20, y: 80 },
                           ].map((q) => (
                             <button
                               key={q.label}
                               type="button"
                               onClick={() =>
-                                updateDraft((p) => ({
-                                  ...p,
-                                  certificate: {
-                                    ...p.certificate,
-                                    studentPhoto: { ...sp, posX: q.x, posY: q.y },
-                                  },
-                                }))
+                                setCanvasTargetPosition(selectedCanvasTarget, q.x, q.y)
                               }
                               className="px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-[10px] font-bold text-slate-700 cursor-pointer"
                             >
@@ -2859,8 +3533,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Size, Shape & Border */}
+                  {/* Size, Shape & Border (for Student Photo) */}
                   <div className="p-3 rounded-2xl bg-white border border-indigo-200/80 space-y-2.5">
+                    <div className="text-[11px] font-extrabold text-slate-800">
+                      حجم وشكل الصورة الشخصية للطالب
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="text-[10px] font-bold text-slate-500 block mb-0.5">العرض (px)</label>
@@ -2870,12 +3547,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                           max={260}
                           value={sp.width}
                           onChange={(e) =>
-                            updateDraft((p) => ({
-                              ...p,
-                              certificate: {
-                                ...p.certificate,
-                                studentPhoto: { ...sp, width: Number(e.target.value) || 96 },
-                              },
+                            updateActiveCert((c) => ({
+                              ...c,
+                              studentPhoto: { ...sp, width: Number(e.target.value) || 96 },
                             }))
                           }
                           className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
@@ -2889,12 +3563,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                           max={300}
                           value={sp.height}
                           onChange={(e) =>
-                            updateDraft((p) => ({
-                              ...p,
-                              certificate: {
-                                ...p.certificate,
-                                studentPhoto: { ...sp, height: Number(e.target.value) || 112 },
-                              },
+                            updateActiveCert((c) => ({
+                              ...c,
+                              studentPhoto: { ...sp, height: Number(e.target.value) || 112 },
                             }))
                           }
                           className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
@@ -2905,14 +3576,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       <select
                         value={sp.shape}
                         onChange={(e) =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: {
-                              ...p.certificate,
-                              studentPhoto: {
-                                ...sp,
-                                shape: e.target.value as 'rounded' | 'circle' | 'square',
-                              },
+                          updateActiveCert((c) => ({
+                            ...c,
+                            studentPhoto: {
+                              ...sp,
+                              shape: e.target.value as 'rounded' | 'circle' | 'square',
                             },
                           }))
                         }
@@ -2928,12 +3596,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         max={10}
                         value={sp.borderWidth}
                         onChange={(e) =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: {
-                              ...p.certificate,
-                              studentPhoto: { ...sp, borderWidth: Number(e.target.value) || 0 },
-                            },
+                          updateActiveCert((c) => ({
+                            ...c,
+                            studentPhoto: { ...sp, borderWidth: Number(e.target.value) || 0 },
                           }))
                         }
                         title="سُمك الإطار px"
@@ -2943,12 +3608,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         type="color"
                         value={sp.borderColor}
                         onChange={(e) =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: {
-                              ...p.certificate,
-                              studentPhoto: { ...sp, borderColor: e.target.value },
-                            },
+                          updateActiveCert((c) => ({
+                            ...c,
+                            studentPhoto: { ...sp, borderColor: e.target.value },
                           }))
                         }
                         title="لون الإطار"
@@ -2957,7 +3619,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Quick Photo & Handwritten Name URL Editor for Selected / Sample Student */}
+                  {/* Quick Photo & Handwritten Name URL + Upload for Selected / Sample Student */}
                   <div className="p-3 rounded-2xl bg-white border border-indigo-200/80 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-extrabold text-slate-900">
@@ -2996,15 +3658,31 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                                 )
                               );
                             } else {
-                              updateDraft((p) => ({
-                                ...p,
-                                certificate: { ...p.certificate, samplePhotoUrl: val },
-                              }));
+                              updateActiveCert((c) => ({ ...c, samplePhotoUrl: val }));
                             }
                           }}
                           placeholder="رابط الصورة الشخصية للطالب (https://...)"
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
                         />
+                        <label className="px-2 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0">
+                          {uploadingCertField === 'photo' ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Upload className="w-3 h-3" />
+                          )}
+                          <span>رفع</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={uploadingCertField !== null}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              void handleUploadSelectedStudentImage('photo', f);
+                            }}
+                          />
+                        </label>
                         {activePhotoPreview && (
                           <img
                             src={activePhotoPreview}
@@ -3029,18 +3707,34 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                                 )
                               );
                             } else {
-                              updateDraft((p) => ({
-                                ...p,
-                                certificate: {
-                                  ...p.certificate,
-                                  sampleHandwrittenNameUrl: val,
-                                },
+                              updateActiveCert((c) => ({
+                                ...c,
+                                sampleHandwrittenNameUrl: val,
                               }));
                             }
                           }}
                           placeholder="رابط صورة الاسم بخط اليد (https://...)"
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
                         />
+                        <label className="px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0">
+                          {uploadingCertField === 'hw' ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Upload className="w-3 h-3" />
+                          )}
+                          <span>رفع</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={uploadingCertField !== null}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              void handleUploadSelectedStudentImage('hw', f);
+                            }}
+                          />
+                        </label>
                         {activeHwNamePreview && (
                           <img
                             src={activeHwNamePreview}
@@ -3056,29 +3750,29 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 {/* Live Interactive Certificate Preview Canvas */}
                 <div className="lg:col-span-7 space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
-                    <span>معاينة حيّة لموضع الصورة وتنسيق الشهادة (اسحب الصورة أو استخدم الأسهم)</span>
+                    <span>معاينة حيّة لموضع الصور والختم والتوقيع والتذييل (اسحب العناصر أو استخدم الأسهم)</span>
                     <span className="font-mono text-indigo-700">
-                      X:{Math.round(sp.posX)}% · Y:{Math.round(sp.posY)}%
+                      X:{Math.round(targetPosX)}% · Y:{Math.round(targetPosY)}%
                     </span>
                   </div>
                   <div
                     ref={certCanvasRef}
                     onPointerMove={(e) => handlePointerMoveOnCanvas(e.clientX, e.clientY)}
                     onPointerUp={() => {
-                      isDraggingPhotoRef.current = false;
+                      draggingTargetRef.current = null;
                     }}
                     onPointerLeave={() => {
-                      isDraggingPhotoRef.current = false;
+                      draggingTargetRef.current = null;
                     }}
                     className={`relative w-full mx-auto overflow-hidden bg-[#fffdf8] rounded-xl shadow-md select-none border border-slate-300 ${
-                      draft.certificate.orientation === 'portrait'
+                      activeCert.orientation === 'portrait'
                         ? 'aspect-[210/297] max-w-[380px]'
                         : 'aspect-[297/210]'
                     }`}
                     style={{
-                      padding: `${Math.round(draft.certificate.marginTop * 0.45)}px ${Math.round(
-                        draft.certificate.marginSide * 0.45
-                      )}px ${Math.round(draft.certificate.marginBottom * 0.45)}px`,
+                      padding: `${Math.round(activeCert.marginTop * 0.45)}px ${Math.round(
+                        activeCert.marginSide * 0.45
+                      )}px ${Math.round(activeCert.marginBottom * 0.45)}px`,
                     }}
                   >
                     {previewBgSrc && (
@@ -3102,33 +3796,77 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     <div className="relative z-10 h-full flex flex-col justify-between gap-1 pointer-events-none">
                       <div
                         style={{
-                          fontFamily: draft.certificate.subjectFontFamily,
-                          fontSize: `${Math.max(10, Math.round(draft.certificate.subjectFontSize * 0.5))}px`,
-                          textAlign: draft.certificate.subjectAlign,
-                          color: draft.certificate.subjectColor,
+                          fontFamily: activeCert.subjectFontFamily,
+                          fontSize: `${Math.max(10, Math.round(activeCert.subjectFontSize * 0.5))}px`,
+                          textAlign: activeCert.subjectAlign,
+                          color: activeCert.subjectColor,
+                          transform: `translateY(${Math.round((activeCert.subjectOffsetY || 0) * 0.5)}px)`,
                         }}
-                        className="font-bold leading-tight"
+                        className="font-bold leading-tight shrink-0"
                       >
-                        {renderMiniLineSegments(draft.certificate.subjectText)}
+                        {renderMiniLineSegments(activeCert.subjectText)}
                       </div>
                       <div
                         style={{
-                          fontFamily: draft.certificate.bodyFontFamily,
-                          fontSize: `${Math.max(7, Math.round(draft.certificate.bodyFontSize * 0.52))}px`,
-                          textAlign: draft.certificate.bodyAlign,
-                          color: draft.certificate.bodyColor,
+                          fontFamily: activeCert.bodyFontFamily,
+                          fontSize: `${Math.max(7, Math.round(activeCert.bodyFontSize * 0.52))}px`,
+                          textAlign: activeCert.bodyAlign,
+                          color: activeCert.bodyColor,
+                          transform: `translateY(${Math.round((activeCert.bodyOffsetY || 0) * 0.5)}px)`,
                         }}
                         className="whitespace-pre-line font-semibold leading-relaxed my-auto"
                       >
-                        {renderMiniLineSegments(draft.certificate.bodyText)}
+                        {renderMiniLineSegments(activeCert.bodyText)}
                       </div>
-                      <div className="flex items-end justify-around gap-2 text-[8px] font-bold text-slate-600">
-                        {draft.certificate.signatures.map((sig) => (
-                          <div key={sig.id} className="text-center">
-                            {sig.title}
-                          </div>
-                        ))}
-                      </div>
+
+                      {/* Bottom Row: Flow Signatures & Flow Stamps */}
+                      {(flowSignatures.length > 0 || flowStamps.length > 0) && (
+                        <div className="flex items-end justify-around gap-2 text-[8px] font-bold text-slate-600 shrink-0">
+                          {flowSignatures.map((sig) => (
+                            <div key={sig.id} className="text-center flex flex-col items-center gap-0.5">
+                              {sig.url ? (
+                                <img
+                                  src={getDirectImageUrl(sig.url)}
+                                  alt=""
+                                  style={{ maxWidth: `${Math.max(36, Math.round((sig.width || 120) * 0.5))}px`, maxHeight: '26px' }}
+                                  className="object-contain"
+                                />
+                              ) : (
+                                <div className="w-14 h-3 border-b border-dashed border-slate-400" />
+                              )}
+                              <span>{sig.title}</span>
+                            </div>
+                          ))}
+                          {flowStamps.map((stp) => (
+                            <div key={stp.id} className="text-center flex flex-col items-center gap-0.5">
+                              {stp.url && (
+                                <img
+                                  src={getDirectImageUrl(stp.url)}
+                                  alt=""
+                                  style={{ maxWidth: `${Math.max(28, Math.round((stp.width || 95) * 0.5))}px`, maxHeight: '32px' }}
+                                  className="object-contain"
+                                />
+                              )}
+                              <span>{stp.title}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Footer Image in Live Preview */}
+                      {previewFooterSrc && (
+                        <div className="text-center shrink-0 mt-0.5">
+                          <img
+                            src={previewFooterSrc}
+                            alt=""
+                            style={{
+                              maxHeight: `${Math.max(14, Math.round((activeCert.footerImageHeight || 46) * 0.5))}px`,
+                              maxWidth: '100%',
+                            }}
+                            className="mx-auto object-contain"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Draggable Student Photo Marker */}
@@ -3136,7 +3874,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       <div
                         onPointerDown={(e) => {
                           e.preventDefault();
-                          isDraggingPhotoRef.current = true;
+                          setSelectedCanvasTarget('photo');
+                          draggingTargetRef.current = 'photo';
                         }}
                         title="اسحب لتغيير موضع الصورة الشخصية"
                         style={{
@@ -3155,7 +3894,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                               ? `${Math.max(1, Math.round(sp.borderWidth * 0.7))}px solid ${sp.borderColor}`
                               : 'none',
                         }}
-                        className="absolute -translate-x-1/2 -translate-y-1/2 z-20 overflow-hidden bg-white shadow-md cursor-grab active:cursor-grabbing flex items-center justify-center ring-2 ring-indigo-500/40"
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 overflow-hidden bg-white shadow-md cursor-grab active:cursor-grabbing flex items-center justify-center ${
+                          selectedCanvasTarget === 'photo'
+                            ? 'ring-2 ring-indigo-600'
+                            : 'ring-1 ring-indigo-400/50'
+                        }`}
                       >
                         {activePhotoPreview ? (
                           <img
@@ -3171,6 +3914,87 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         )}
                       </div>
                     )}
+
+                    {/* Draggable Free-Positioned Signatures (z-20) */}
+                    {freeSignatures.map((sig) => {
+                      const tKey = `sig:${sig.id}`;
+                      const sx = Number(sig.posX ?? 75);
+                      const sy = Number(sig.posY ?? 82);
+                      return (
+                        <div
+                          key={tKey}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            setSelectedCanvasTarget(tKey);
+                            draggingTargetRef.current = tKey;
+                          }}
+                          title={`اسحب لتحريك توقيع: ${sig.title}`}
+                          style={{ left: `${sx}%`, top: `${sy}%` }}
+                          className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 cursor-grab active:cursor-grabbing px-1 py-0.5 rounded flex flex-col items-center gap-0.5 ${
+                            selectedCanvasTarget === tKey
+                              ? 'ring-2 ring-emerald-500 bg-emerald-50/40'
+                              : 'hover:ring-1 hover:ring-emerald-400'
+                          }`}
+                        >
+                          {sig.url ? (
+                            <img
+                              src={getDirectImageUrl(sig.url)}
+                              alt={sig.title}
+                              style={{
+                                maxWidth: `${Math.max(36, Math.round((sig.width || 120) * 0.5))}px`,
+                                maxHeight: '34px',
+                              }}
+                              className="object-contain pointer-events-none"
+                            />
+                          ) : (
+                            <div className="w-14 h-3 border-b border-dashed border-slate-500 pointer-events-none" />
+                          )}
+                          <span className="text-[7px] font-extrabold text-slate-700 whitespace-nowrap pointer-events-none">
+                            {sig.title}
+                          </span>
+                        </div>
+                      );
+                    })}
+
+                    {/* Draggable Free-Positioned Stamps (z-30 so stamp overlaps signature cleanly) */}
+                    {freeStamps.map((stp) => {
+                      const tKey = `stamp:${stp.id}`;
+                      const stx = Number(stp.posX ?? 25);
+                      const sty = Number(stp.posY ?? 80);
+                      return (
+                        <div
+                          key={tKey}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            setSelectedCanvasTarget(tKey);
+                            draggingTargetRef.current = tKey;
+                          }}
+                          title={`اسحب لتحريك ختم: ${stp.title}`}
+                          style={{ left: `${stx}%`, top: `${sty}%` }}
+                          className={`absolute -translate-x-1/2 -translate-y-1/2 z-30 cursor-grab active:cursor-grabbing p-0.5 rounded-full flex flex-col items-center ${
+                            selectedCanvasTarget === tKey
+                              ? 'ring-2 ring-amber-500 bg-amber-50/30'
+                              : 'hover:ring-1 hover:ring-amber-400'
+                          }`}
+                        >
+                          {stp.url ? (
+                            <img
+                              src={getDirectImageUrl(stp.url)}
+                              alt={stp.title}
+                              style={{
+                                maxWidth: `${Math.max(28, Math.round((stp.width || 95) * 0.5))}px`,
+                                maxHeight: '44px',
+                              }}
+                              className="object-contain pointer-events-none"
+                            />
+                          ) : (
+                            <div className="px-2 py-1 rounded-full border border-dashed border-amber-600 text-[7px] font-extrabold text-amber-800 bg-amber-50/70 pointer-events-none">
+                              {stp.title || 'ختم'}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -3183,7 +4007,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 { key: 'frameUrl' as const, label: 'رابط إطار الشهادة المزخرف (اختياري PNG شفاف)' },
                 { key: 'footerImageUrl' as const, label: 'رابط صورة تذييل الشهادة (اختياري)' },
               ].map((fld) => {
-                const rawVal = draft.certificate[fld.key];
+                const rawVal = activeCert[fld.key];
                 const previewSrc = rawVal ? getDirectImageUrl(rawVal) : '';
                 return (
                   <div key={fld.key} className="space-y-1">
@@ -3194,10 +4018,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         dir="ltr"
                         value={rawVal}
                         onChange={(e) =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: { ...p.certificate, [fld.key]: e.target.value },
-                          }))
+                          updateActiveCert((c) => ({ ...c, [fld.key]: e.target.value }))
                         }
                         placeholder="https://..."
                         className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
@@ -3218,14 +4039,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 <label className="text-xs font-bold text-slate-700">ارتفاع صورة التذييل (px)</label>
                 <input
                   type="number"
-                  value={draft.certificate.footerImageHeight}
+                  value={activeCert.footerImageHeight}
                   onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: {
-                        ...p.certificate,
-                        footerImageHeight: Number(e.target.value) || 46,
-                      },
+                    updateActiveCert((c) => ({
+                      ...c,
+                      footerImageHeight: Number(e.target.value) || 46,
                     }))
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
@@ -3233,7 +4051,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Signatures & Stamps Managers */}
+            {/* Signatures & Stamps Managers (with Free-Position / Move on Canvas Toggle) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
               {/* Signatures */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
@@ -3242,20 +4060,20 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      updateDraft((p) => ({
-                        ...p,
-                        certificate: {
-                          ...p.certificate,
-                          signatures: [
-                            ...p.certificate.signatures,
-                            {
-                              id: `sig_${Date.now()}`,
-                              title: 'توقيع جديد',
-                              url: '',
-                              width: 120,
-                            },
-                          ],
-                        },
+                      updateActiveCert((c) => ({
+                        ...c,
+                        signatures: [
+                          ...c.signatures,
+                          {
+                            id: `sig_${Date.now()}`,
+                            title: 'توقيع جديد',
+                            url: '',
+                            width: 120,
+                            freePosition: false,
+                            posX: 75,
+                            posY: 82,
+                          },
+                        ],
                       }))
                     }
                     className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
@@ -3265,7 +4083,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   </button>
                 </div>
 
-                {draft.certificate.signatures.map((sig, sIdx) => (
+                {activeCert.signatures.map((sig, sIdx) => (
                   <div
                     key={sig.id}
                     className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2"
@@ -3275,10 +4093,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         type="text"
                         value={sig.title}
                         onChange={(e) =>
-                          updateDraft((p) => {
-                            const next = p.certificate.signatures.slice();
+                          updateActiveCert((c) => {
+                            const next = c.signatures.slice();
                             next[sIdx] = { ...sig, title: e.target.value };
-                            return { ...p, certificate: { ...p.certificate, signatures: next } };
+                            return { ...c, signatures: next };
                           })
                         }
                         placeholder="المسمى (مثال: المعلم المشرف)"
@@ -3288,10 +4106,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         type="number"
                         value={sig.width}
                         onChange={(e) =>
-                          updateDraft((p) => {
-                            const next = p.certificate.signatures.slice();
+                          updateActiveCert((c) => {
+                            const next = c.signatures.slice();
                             next[sIdx] = { ...sig, width: Number(e.target.value) || 120 };
-                            return { ...p, certificate: { ...p.certificate, signatures: next } };
+                            return { ...c, signatures: next };
                           })
                         }
                         className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
@@ -3299,15 +4117,15 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       />
                       <button
                         type="button"
-                        onClick={() =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: {
-                              ...p.certificate,
-                              signatures: p.certificate.signatures.filter((_, i) => i !== sIdx),
-                            },
-                          }))
-                        }
+                        onClick={() => {
+                          if (selectedCanvasTarget === `sig:${sig.id}`) {
+                            setSelectedCanvasTarget('photo');
+                          }
+                          updateActiveCert((c) => ({
+                            ...c,
+                            signatures: c.signatures.filter((_, i) => i !== sIdx),
+                          }));
+                        }}
                         className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -3318,15 +4136,62 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       dir="ltr"
                       value={sig.url}
                       onChange={(e) =>
-                        updateDraft((p) => {
-                          const next = p.certificate.signatures.slice();
+                        updateActiveCert((c) => {
+                          const next = c.signatures.slice();
                           next[sIdx] = { ...sig, url: e.target.value };
-                          return { ...p, certificate: { ...p.certificate, signatures: next } };
+                          return { ...c, signatures: next };
                         })
                       }
                       placeholder="رابط صورة التوقيع (PNG/Drive)"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
                     />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextFree = !sig.freePosition;
+                          updateActiveCert((c) => {
+                            const next = c.signatures.slice();
+                            next[sIdx] = {
+                              ...sig,
+                              freePosition: nextFree,
+                              posX: sig.posX ?? 75,
+                              posY: sig.posY ?? 82,
+                            };
+                            return { ...c, signatures: next };
+                          });
+                          if (nextFree) setSelectedCanvasTarget(`sig:${sig.id}`);
+                          else if (selectedCanvasTarget === `sig:${sig.id}`) {
+                            setSelectedCanvasTarget('photo');
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer ${
+                          sig.freePosition
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50'
+                        }`}
+                      >
+                        <Move className="w-3 h-3" />
+                        <span>
+                          {sig.freePosition
+                            ? `تحريك حر (${Math.round(sig.posX ?? 75)}%, ${Math.round(sig.posY ?? 82)}%)`
+                            : 'تفعيل التحريك الحر بالمعاينة'}
+                        </span>
+                      </button>
+                      {sig.freePosition && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCanvasTarget(`sig:${sig.id}`)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                            selectedCanvasTarget === `sig:${sig.id}`
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                          }`}
+                        >
+                          تحديد للتحريك الآن
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -3338,20 +4203,20 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      updateDraft((p) => ({
-                        ...p,
-                        certificate: {
-                          ...p.certificate,
-                          stamps: [
-                            ...p.certificate.stamps,
-                            {
-                              id: `stp_${Date.now()}`,
-                              title: 'الختم الرسمي',
-                              url: '',
-                              width: 95,
-                            },
-                          ],
-                        },
+                      updateActiveCert((c) => ({
+                        ...c,
+                        stamps: [
+                          ...c.stamps,
+                          {
+                            id: `stp_${Date.now()}`,
+                            title: 'الختم الرسمي',
+                            url: '',
+                            width: 95,
+                            freePosition: false,
+                            posX: 25,
+                            posY: 80,
+                          },
+                        ],
                       }))
                     }
                     className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
@@ -3361,7 +4226,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   </button>
                 </div>
 
-                {draft.certificate.stamps.map((stp, stIdx) => (
+                {activeCert.stamps.map((stp, stIdx) => (
                   <div
                     key={stp.id}
                     className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2"
@@ -3371,10 +4236,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         type="text"
                         value={stp.title}
                         onChange={(e) =>
-                          updateDraft((p) => {
-                            const next = p.certificate.stamps.slice();
+                          updateActiveCert((c) => {
+                            const next = c.stamps.slice();
                             next[stIdx] = { ...stp, title: e.target.value };
-                            return { ...p, certificate: { ...p.certificate, stamps: next } };
+                            return { ...c, stamps: next };
                           })
                         }
                         placeholder="عنوان الختم"
@@ -3384,10 +4249,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         type="number"
                         value={stp.width}
                         onChange={(e) =>
-                          updateDraft((p) => {
-                            const next = p.certificate.stamps.slice();
+                          updateActiveCert((c) => {
+                            const next = c.stamps.slice();
                             next[stIdx] = { ...stp, width: Number(e.target.value) || 95 };
-                            return { ...p, certificate: { ...p.certificate, stamps: next } };
+                            return { ...c, stamps: next };
                           })
                         }
                         className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
@@ -3395,15 +4260,15 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       />
                       <button
                         type="button"
-                        onClick={() =>
-                          updateDraft((p) => ({
-                            ...p,
-                            certificate: {
-                              ...p.certificate,
-                              stamps: p.certificate.stamps.filter((_, i) => i !== stIdx),
-                            },
-                          }))
-                        }
+                        onClick={() => {
+                          if (selectedCanvasTarget === `stamp:${stp.id}`) {
+                            setSelectedCanvasTarget('photo');
+                          }
+                          updateActiveCert((c) => ({
+                            ...c,
+                            stamps: c.stamps.filter((_, i) => i !== stIdx),
+                          }));
+                        }}
                         className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -3414,21 +4279,716 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       dir="ltr"
                       value={stp.url}
                       onChange={(e) =>
-                        updateDraft((p) => {
-                          const next = p.certificate.stamps.slice();
+                        updateActiveCert((c) => {
+                          const next = c.stamps.slice();
                           next[stIdx] = { ...stp, url: e.target.value };
-                          return { ...p, certificate: { ...p.certificate, stamps: next } };
+                          return { ...c, stamps: next };
                         })
                       }
                       placeholder="رابط صورة الختم (PNG/Drive)"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
                     />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextFree = !stp.freePosition;
+                          updateActiveCert((c) => {
+                            const next = c.stamps.slice();
+                            next[stIdx] = {
+                              ...stp,
+                              freePosition: nextFree,
+                              posX: stp.posX ?? 25,
+                              posY: stp.posY ?? 80,
+                            };
+                            return { ...c, stamps: next };
+                          });
+                          if (nextFree) setSelectedCanvasTarget(`stamp:${stp.id}`);
+                          else if (selectedCanvasTarget === `stamp:${stp.id}`) {
+                            setSelectedCanvasTarget('photo');
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer ${
+                          stp.freePosition
+                            ? 'bg-amber-500 text-slate-950 border-amber-500'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50'
+                        }`}
+                      >
+                        <Move className="w-3 h-3" />
+                        <span>
+                          {stp.freePosition
+                            ? `تحريك حر فوق التوقيع (${Math.round(stp.posX ?? 25)}%, ${Math.round(stp.posY ?? 80)}%)`
+                            : 'تفعيل التحريك الحر (لوضع الختم فوق التوقيع)'}
+                        </span>
+                      </button>
+                      {stp.freePosition && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCanvasTarget(`stamp:${stp.id}`)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                            selectedCanvasTarget === `stamp:${stp.id}`
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                          }`}
+                        >
+                          تحديد للتحريك الآن
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
           </div>
         </div>
+        );
+      })()}
+
+      {/* ============================================================
+          SUB-TAB 4: CLASSROOM BATCH CERTIFICATES & EMAIL PDF EXPORT
+         ============================================================ */}
+      {subTab === 'batch_email' && (() => {
+        const defaultProg = programs.find((p) => p.isDefault) || programs[0];
+        const availableClassroomsForFilter =
+          batchProgramFilter === '__ALL__'
+            ? classrooms
+            : classrooms.filter(
+                (c) => (c.programId || defaultProg?.id) === batchProgramFilter
+              );
+
+        const filteredBatchStudents = registrants.filter((r) => {
+          const rProgId = r.programId || defaultProg?.id || '';
+          if (batchProgramFilter !== '__ALL__' && rProgId !== batchProgramFilter) {
+            return false;
+          }
+          const progClassrooms = classrooms.filter(
+            (c) => (c.programId || defaultProg?.id) === rProgId
+          );
+          const defCls =
+            progClassrooms.find((c) => c.isDefault) || progClassrooms[0];
+          const rClsId = r.classroomId || defCls?.id || '';
+          if (
+            batchClassroomFilter !== '__ALL__' &&
+            rClsId !== batchClassroomFilter
+          ) {
+            return false;
+          }
+          if (batchSearch.trim()) {
+            const q = batchSearch.trim().toLowerCase();
+            return (
+              r.name.toLowerCase().includes(q) ||
+              r.id.toLowerCase().includes(q) ||
+              getEffectiveEmail(r).toLowerCase().includes(q)
+            );
+          }
+          return true;
+        });
+
+        const selectedSet = new Set(batchSelectedIds);
+        const visibleSelectedStudents = filteredBatchStudents.filter((r) =>
+          selectedSet.has(r.id)
+        );
+        const emailCfg =
+          draft.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!;
+
+        const handleSaveRowEmail = async (reg: StudentRegistrant) => {
+          if (!webhookUrl) return;
+          const nextEmail = getEffectiveEmail(reg);
+          setSavingEmailStudentId(reg.id);
+          try {
+            const res = await updateIDRegistrantInSheet(webhookUrl, {
+              originalId: reg.id,
+              id: reg.id,
+              name: reg.name,
+              status: reg.status || 'مفعّل',
+              maxDevices: reg.maxDevices || 1,
+              requireLocation: Boolean(reg.requireLocation),
+              programId: reg.programId || '',
+              classroomId: reg.classroomId || '',
+              photoUrl: reg.photoUrl || '',
+              handwrittenNameUrl: reg.handwrittenNameUrl || '',
+              email: nextEmail,
+            });
+            if (res.success) {
+              setRegistrants((prev) =>
+                prev.map((x) => (x.id === reg.id ? { ...x, email: nextEmail } : x))
+              );
+              setStatusMsg({
+                type: 'success',
+                text: `تم حفظ البريد الإلكتروني للطالب (${reg.name}) في العمود O بنجاح.`,
+              });
+            } else {
+              setStatusMsg({
+                type: res.needsScriptUpdate ? 'warn' : 'error',
+                text: res.message,
+              });
+            }
+          } finally {
+            setSavingEmailStudentId(null);
+          }
+        };
+
+        const handleBatchExportCertificatesPdf = async () => {
+          if (visibleSelectedStudents.length === 0) {
+            setStatusMsg({
+              type: 'warn',
+              text: 'يرجى تحديد طالب واحد على الأقل من الجدول لإصدار شهاداته.',
+            });
+            return;
+          }
+          setBatchBusy('pdf');
+          setBatchResults([]);
+          try {
+            const items: Array<{ summary: ReturnType<typeof buildStudentFullReportSummary> }> = [];
+            for (let i = 0; i < visibleSelectedStudents.length; i++) {
+              const stu = visibleSelectedStudents[i];
+              setBatchProgressText(
+                `جاري تجهيز بيانات الشهادة (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+              );
+              const summary = await loadStudentSummaryForAdmin(stu);
+              items.push({ summary });
+            }
+            const firstCert = resolveCertificateConfigForStudent(
+              draft,
+              items[0].summary.programId,
+              items[0].summary.classroomId
+            );
+            const progLabel =
+              batchProgramFilter === '__ALL__'
+                ? 'كل البرامج'
+                : programs.find((p) => p.id === batchProgramFilter)?.name || '';
+            const clsLabel =
+              batchClassroomFilter === '__ALL__'
+                ? 'كل الفصول'
+                : classrooms.find((c) => c.id === batchClassroomFilter)?.name || '';
+            const batchTitle = `شهادات ${[progLabel, clsLabel].filter(Boolean).join(' - ')}`;
+            const html = buildBatchCertificatesHtml({
+              items,
+              pdfSettings: draft,
+              batchTitle,
+              defaultOrientation: firstCert.orientation,
+            });
+            setPreviewDoc({
+              title: `${batchTitle} (${items.length} شهادة)`,
+              orientation: firstCert.orientation,
+              html,
+            });
+          } finally {
+            setBatchBusy(null);
+            setBatchProgressText('');
+          }
+        };
+
+        const handleBatchSendEmails = async () => {
+          if (visibleSelectedStudents.length === 0) {
+            setStatusMsg({
+              type: 'warn',
+              text: 'يرجى تحديد طالب واحد على الأقل لإرسال المستندات عبر البريد الإلكتروني.',
+            });
+            return;
+          }
+          if (!webhookUrl) {
+            setStatusMsg({
+              type: 'error',
+              text: 'رابط Google Sheets Webhook غير مضبوط.',
+            });
+            return;
+          }
+          setBatchBusy('email');
+          const results: Array<{
+            studentId: string;
+            name: string;
+            email: string;
+            ok: boolean;
+            detail: string;
+          }> = [];
+          setBatchResults([]);
+          let lastQuota: number | undefined;
+
+          try {
+            for (let i = 0; i < visibleSelectedStudents.length; i++) {
+              const stu = visibleSelectedStudents[i];
+              const toEmail = getEffectiveEmail(stu);
+              if (!toEmail || !toEmail.includes('@')) {
+                results.push({
+                  studentId: stu.id,
+                  name: stu.name,
+                  email: toEmail || '—',
+                  ok: false,
+                  detail: 'لا يوجد بريد إلكتروني مسجل للطالب',
+                });
+                setBatchResults([...results]);
+                continue;
+              }
+
+              setBatchProgressText(
+                `جاري تجهيز وإرسال بريد (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+              );
+              const summary = await loadStudentSummaryForAdmin(stu);
+              const sendKinds: Array<'report' | 'certificate'> =
+                batchEmailDocMode === 'both'
+                  ? ['report', 'certificate']
+                  : [batchEmailDocMode];
+
+              for (const k of sendKinds) {
+                const docHtml =
+                  k === 'report'
+                    ? buildFullReportHtml({
+                        summary,
+                        pdfSettings: draft,
+                        platformTitle,
+                        homeLogoUrl,
+                      })
+                    : buildCertificateHtml({
+                        summary,
+                        pdfSettings: draft,
+                        platformTitle,
+                        homeLogoUrl,
+                      });
+                const subject = interpolateCertificatePlaceholders(
+                  k === 'report' ? emailCfg.reportSubject : emailCfg.certSubject,
+                  summary
+                );
+                const bodyText = interpolateCertificatePlaceholders(
+                  k === 'report' ? emailCfg.reportBody : emailCfg.certBody,
+                  summary
+                );
+                const fileName =
+                  k === 'report'
+                    ? `Report_${summary.studentId}_${summary.studentName}.pdf`
+                    : `Certificate_${summary.studentId}_${summary.studentName}.pdf`;
+
+                const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
+                  toEmail,
+                  subject,
+                  bodyText,
+                  pdfHtml: docHtml,
+                  fileName,
+                  attachPdf: emailCfg.attachPdf !== false,
+                  academyName: platformTitle || 'المنصة التعليمية',
+                });
+                if (typeof res.remainingQuota === 'number') {
+                  lastQuota = res.remainingQuota;
+                }
+                results.push({
+                  studentId: stu.id,
+                  name: `${stu.name} (${k === 'report' ? 'تقرير' : 'شهادة'})`,
+                  email: toEmail,
+                  ok: res.success,
+                  detail: res.success
+                    ? res.pdfAttached
+                      ? 'تم الإرسال مع ملف PDF'
+                      : 'تم إرسال الرسالة'
+                    : res.error || 'فشل الإرسال',
+                });
+                setBatchResults([...results]);
+              }
+            }
+
+            const okCount = results.filter((r) => r.ok).length;
+            setStatusMsg({
+              type: okCount === results.length ? 'success' : okCount > 0 ? 'warn' : 'error',
+              text: `اكتمل الإرسال الجماعي: نجح ${okCount} من ${results.length}.${
+                typeof lastQuota === 'number'
+                  ? ` المتبقي من حصة Gmail اليومية: ${lastQuota}.`
+                  : ''
+              }`,
+            });
+          } finally {
+            setBatchBusy(null);
+            setBatchProgressText('');
+          }
+        };
+
+        return (
+          <div className="space-y-4">
+            {/* Classroom Filter & Selection */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <Users className="w-4 h-4 text-sky-600" />
+                    <span>تحديد الفصل والطلاب للإصدار الجماعي والإرسال البريدي</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    يُعتمد البريد من عمود المشترك (O) أو تلقائياً من استمارة تسجيل الطالب إن وجد، مع إمكانية تعديله وحفظه مباشرة.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBatchSelectedIds(filteredBatchStudents.map((r) => r.id))
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold cursor-pointer"
+                  >
+                    تحديد الكل ({filteredBatchStudents.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBatchSelectedIds([])}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    إلغاء التحديد
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-600">تصفية حسب البرنامج</label>
+                  <select
+                    value={batchProgramFilter}
+                    onChange={(e) => {
+                      setBatchProgramFilter(e.target.value);
+                      setBatchClassroomFilter('__ALL__');
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50"
+                  >
+                    <option value="__ALL__">جميع البرامج ({programs.length})</option>
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-600">تصفية حسب الفصل</label>
+                  <select
+                    value={batchClassroomFilter}
+                    onChange={(e) => setBatchClassroomFilter(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50"
+                  >
+                    <option value="__ALL__">جميع الفصول ({availableClassroomsForFilter.length})</option>
+                    {availableClassroomsForFilter.map((c) => {
+                      const pName = programs.find((p) => p.id === c.programId)?.name;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {batchProgramFilter === '__ALL__' && pName ? `${pName} ← ` : ''}
+                          {c.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-600">بحث بالاسم أو ID أو الإيميل</label>
+                  <input
+                    type="text"
+                    value={batchSearch}
+                    onChange={(e) => setBatchSearch(e.target.value)}
+                    placeholder="اكتب للبحث السريع..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Students Table */}
+              <div className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100">
+                {filteredBatchStudents.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400">
+                    لا يوجد طلاب مطابقون لهذه التصفية.
+                  </div>
+                ) : (
+                  filteredBatchStudents.map((stu) => {
+                    const checked = selectedSet.has(stu.id);
+                    const effEmail = getEffectiveEmail(stu);
+                    const stuProg =
+                      programs.find((p) => p.id === (stu.programId || defaultProg?.id)) ||
+                      defaultProg;
+                    const stuCls = classrooms.find((c) => c.id === stu.classroomId);
+                    const isDirtyEmail =
+                      batchEmailOverrides[stu.id] !== undefined &&
+                      batchEmailOverrides[stu.id].trim() !== (stu.email || '').trim();
+
+                    return (
+                      <div
+                        key={stu.id}
+                        className={`p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors ${
+                          checked ? 'bg-sky-50/70' : 'bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBatchSelectedIds((prev) =>
+                                prev.includes(stu.id)
+                                  ? prev.filter((x) => x !== stu.id)
+                                  : [...prev, stu.id]
+                              )
+                            }
+                            className="p-1 text-indigo-700 cursor-pointer shrink-0"
+                          >
+                            {checked ? (
+                              <CheckSquare className="w-4 h-4 text-sky-600" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-400" />
+                            )}
+                          </button>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px] font-mono font-bold shrink-0">
+                            #{stu.id}
+                          </span>
+                          <span className="text-xs font-extrabold text-slate-900 truncate">
+                            {stu.name}
+                          </span>
+                          {stuProg && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold shrink-0">
+                              {stuProg.name}
+                              {stuCls ? ` · ${stuCls.name}` : ''}
+                            </span>
+                          )}
+                          {stu.photoUrl && (
+                            <span className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold shrink-0">
+                              صورة ✓
+                            </span>
+                          )}
+                          {stu.handwrittenNameUrl && (
+                            <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold shrink-0">
+                              خط يد ✓
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:w-72 shrink-0">
+                          <input
+                            type="email"
+                            dir="ltr"
+                            value={effEmail}
+                            onChange={(e) =>
+                              setBatchEmailOverrides((prev) => ({
+                                ...prev,
+                                [stu.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="student@example.com"
+                            className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono"
+                          />
+                          {isDirtyEmail && webhookUrl && (
+                            <button
+                              type="button"
+                              disabled={savingEmailStudentId === stu.id}
+                              onClick={() => handleSaveRowEmail(stu)}
+                              title="حفظ البريد في ورقة ID registrants"
+                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer shrink-0 flex items-center gap-1"
+                            >
+                              {savingEmailStudentId === stu.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Save className="w-3 h-3" />
+                              )}
+                              <span>حفظ</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-xs font-extrabold text-slate-700">
+                  تم تحديد <span className="text-sky-700 font-mono">{visibleSelectedStudents.length}</span> طالب من أصل {filteredBatchStudents.length}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={batchBusy !== null || visibleSelectedStudents.length === 0}
+                  onClick={handleBatchExportCertificatesPdf}
+                  className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  {batchBusy === 'pdf' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Award className="w-4 h-4" />
+                  )}
+                  <span>تصدير شهادات المحددين (ملف PDF واحد متعدد الصفحات)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Email Templates & Batch Send Card */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-sky-600" />
+                    <span>إعدادات رسائل البريد الإلكتروني والإرسال الجماعي (PDF مرفق)</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    يُحوّل النظام التقرير أو الشهادة إلى ملف PDF رسمي ويرفقه برسالة البريد الإلكتروني عبر Google Apps Script (حصة Gmail اليومية ~100 رسالة في الحساب المجاني).
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={emailCfg.attachPdf !== false}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          attachPdf: e.target.checked,
+                        },
+                      }))
+                    }
+                    className="w-4 h-4 accent-sky-600"
+                  />
+                  <span>إرفاق ملف PDF مع الرسالة</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800">قالب رسالة التقرير الشامل</div>
+                  <input
+                    type="text"
+                    value={emailCfg.reportSubject}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          reportSubject: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="عنوان رسالة التقرير"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                  />
+                  <textarea
+                    rows={3}
+                    value={emailCfg.reportBody}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          reportBody: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full p-2.5 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
+                  />
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800">قالب رسالة الشهادة</div>
+                  <input
+                    type="text"
+                    value={emailCfg.certSubject}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          certSubject: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="عنوان رسالة الشهادة"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                  />
+                  <textarea
+                    rows={3}
+                    value={emailCfg.certBody}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          certBody: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full p-2.5 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
+                  />
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-500">
+                المتغيرات المدعومة في العنوان والنص:{' '}
+                <code className="font-mono text-slate-700">
+                  {'{{اسم_الطالب}}'} · {'{{رقم_الطالب}}'} · {'{{اسم_البرنامج}}'} · {'{{اسم_الفصل}}'} · {'{{النسبة_العامة}}'} · {'{{التقدير}}'} · {'{{تاريخ_الاصدار}}'}
+                </code>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold text-sky-950">المستند المراد إرساله:</span>
+                  {(
+                    [
+                      { key: 'certificate', label: 'الشهادة فقط' },
+                      { key: 'report', label: 'تقرير التقييم الشامل فقط' },
+                      { key: 'both', label: 'كلاهما (رسالتان: التقرير + الشهادة)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setBatchEmailDocMode(opt.key)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                        batchEmailDocMode === opt.key
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-sky-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
+                  onClick={handleBatchSendEmails}
+                  className="px-5 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                >
+                  {batchBusy === 'email' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  <span>إرسال للمحددين بالبريد الإلكتروني ({visibleSelectedStudents.length})</span>
+                </button>
+              </div>
+
+              {batchProgressText && (
+                <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-900 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>{batchProgressText}</span>
+                </div>
+              )}
+
+              {batchResults.length > 0 && (
+                <div className="max-h-56 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100 text-xs">
+                  {batchResults.map((res, idx) => (
+                    <div
+                      key={`${res.studentId}_${idx}`}
+                      className={`px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                        res.ok ? 'bg-emerald-50/50 text-emerald-900' : 'bg-rose-50/60 text-rose-900'
+                      }`}
+                    >
+                      <div className="font-bold">
+                        #{res.studentId} — {res.name}{' '}
+                        <span className="font-mono text-[11px] text-slate-600" dir="ltr">
+                          ({res.email})
+                        </span>
+                      </div>
+                      <div className="font-extrabold">
+                        {res.ok ? '✓ ' : '✗ '}
+                        {res.detail}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         );
       })()}
 

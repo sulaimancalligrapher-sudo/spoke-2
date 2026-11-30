@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbxott1fhPFIKPPKYO5U7zpfU3lCcHNtG1ze-RTl9qLycy7RkgIMGYCrtGjwfGjq7lsjAw/exec';
+  'https://script.google.com/macros/s/AKfycbyB_G-j7__x_HVJ88nRbNvfXptC-ZEP6th7J7_pHbJAtj_QpACjvRGKTHHXiz84PtRydw/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -661,12 +661,13 @@ function normalizeRegistrantRow(r: any): StudentRegistrant {
     telegramLinked: r?.telegramLinked !== undefined ? Boolean(r.telegramLinked) : undefined,
     photoUrl: r?.photoUrl ? String(r.photoUrl).trim() : undefined,
     handwrittenNameUrl: r?.handwrittenNameUrl ? String(r.handwrittenNameUrl).trim() : undefined,
+    email: r?.email ? String(r.email).trim() : undefined,
   };
 }
 
 /**
- * Initialize or ensure sheet "ID registrants" exists with 11 columns
- * (ID, Name, Status, MaxDevices, DevicesJSON, RequireLocation, DirectLoginUrl, QRImage, ProgramId, TelegramDirectUrl, TelegramQRImage)
+ * Initialize or ensure sheet "ID registrants" exists with 15 columns
+ * (ID, Name, Status, MaxDevices, DevicesJSON, RequireLocation, DirectLoginUrl, QRImage, ProgramId, TelegramDirectUrl, TelegramQRImage, ClassroomId, PhotoUrl, HandwrittenNameUrl, Email)
  */
 export async function ensureIDRegistrantsSheet(
   webhookUrl: string
@@ -683,7 +684,7 @@ export async function ensureIDRegistrantsSheet(
   return {
     success: res.success,
     supportsDeviceSecurity: Boolean(res.data?.registrantHandled),
-    message: res.message || (res.success ? 'تم تجهيز وتحديث الأعمدة الـ 11 لورقة ID registrants بنجاح' : (res.error || 'خطأ في الاتصال')),
+    message: res.message || (res.success ? 'تم تجهيز وتحديث الأعمدة الـ 15 لورقة ID registrants بنجاح' : (res.error || 'خطأ في الاتصال')),
   };
 }
 
@@ -764,6 +765,7 @@ export async function addIDRegistrantToSheet(
     classroomId?: string;
     photoUrl?: string;
     handwrittenNameUrl?: string;
+    email?: string;
   }
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   const cleanId = normalizeDigits(payload.id);
@@ -786,6 +788,7 @@ export async function addIDRegistrantToSheet(
     classroomId: payload.classroomId ? String(payload.classroomId).trim() : '',
     photoUrl: payload.photoUrl ? String(payload.photoUrl).trim() : '',
     handwrittenNameUrl: payload.handwrittenNameUrl ? String(payload.handwrittenNameUrl).trim() : '',
+    email: payload.email ? String(payload.email).trim() : '',
     appBaseUrl: getAppOriginBaseUrl(),
   });
 
@@ -800,7 +803,7 @@ export async function addIDRegistrantToSheet(
 }
 
 /**
- * Update an existing registrant (ID, Name, Status, MaxDevices, RequireLocation, ProgramId, ClassroomId, PhotoUrl, HandwrittenNameUrl) in sheet "ID registrants"
+ * Update an existing registrant (ID, Name, Status, MaxDevices, RequireLocation, ProgramId, ClassroomId, PhotoUrl, HandwrittenNameUrl, Email) in sheet "ID registrants"
  */
 export async function updateIDRegistrantInSheet(
   webhookUrl: string,
@@ -815,6 +818,7 @@ export async function updateIDRegistrantInSheet(
     classroomId?: string;
     photoUrl?: string;
     handwrittenNameUrl?: string;
+    email?: string;
   }
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
@@ -833,6 +837,7 @@ export async function updateIDRegistrantInSheet(
     photoUrl: payload.photoUrl !== undefined ? String(payload.photoUrl || '').trim() : undefined,
     handwrittenNameUrl:
       payload.handwrittenNameUrl !== undefined ? String(payload.handwrittenNameUrl || '').trim() : undefined,
+    email: payload.email !== undefined ? String(payload.email || '').trim() : undefined,
     appBaseUrl: getAppOriginBaseUrl(),
   });
   if (!res.success) {
@@ -4001,7 +4006,7 @@ function getLessonsSheet(ss) {
   return sheet;
 }
 
-// دالة مساعدة لضمان ترويسة الأعمدة الـ 14 لورقة المشتركين "ID registrants"
+// دالة مساعدة لضمان ترويسة الأعمدة الـ 15 لورقة المشتركين "ID registrants"
 function ensureIDRegistrantsHeadersGS(sheet) {
   var expected = [
     "ID",
@@ -4017,25 +4022,29 @@ function ensureIDRegistrantsHeadersGS(sheet) {
     "QR الدخول السريع لتيليغرام",
     "ID الفصل",
     "رابط الصورة الشخصية",
-    "رابط صورة الاسم بالخط"
+    "رابط صورة الاسم بالخط",
+    "البريد الإلكتروني"
   ];
   if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, 14).setValues([expected])
+    sheet.getRange(1, 1, 1, 15).setValues([expected])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
     return;
   }
   var existingCols = Math.max(2, sheet.getLastColumn());
   if (existingCols < 9) {
-    sheet.getRange(1, 1, 1, 14).setValues([expected])
+    sheet.getRange(1, 1, 1, 15).setValues([expected])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 11) {
-    sheet.getRange(1, 10, 1, 5).setValues([[expected[9], expected[10], expected[11], expected[12], expected[13]]])
+    sheet.getRange(1, 10, 1, 6).setValues([[expected[9], expected[10], expected[11], expected[12], expected[13], expected[14]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 12) {
-    sheet.getRange(1, 12, 1, 3).setValues([[expected[11], expected[12], expected[13]]])
+    sheet.getRange(1, 12, 1, 4).setValues([[expected[11], expected[12], expected[13], expected[14]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 14) {
-    sheet.getRange(1, 13, 1, 2).setValues([[expected[12], expected[13]]])
+    sheet.getRange(1, 13, 1, 3).setValues([[expected[12], expected[13], expected[14]]])
+      .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
+  } else if (existingCols < 15) {
+    sheet.getRange(1, 15).setValue(expected[14])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   }
 }
@@ -4181,7 +4190,7 @@ function readAllRegistrantsGS(sheet) {
   var lastR = sheet.getLastRow();
   var list = [];
   if (lastR <= 1) return list;
-  var colCount = Math.max(14, sheet.getLastColumn());
+  var colCount = Math.max(15, sheet.getLastColumn());
   var vals = sheet.getRange(2, 1, lastR - 1, colCount).getValues();
   var baseUrl = getAppBaseUrlGS();
   var botUserFromCfg = "";
@@ -4205,6 +4214,7 @@ function readAllRegistrantsGS(sheet) {
       var clsId = String(vals[i][11] || "").trim();
       var photoUrl = String(vals[i][12] || "").trim();
       var hwNameUrl = String(vals[i][13] || "").trim();
+      var stuEmail = String(vals[i][14] || "").trim();
       list.push({
         rowNumber: i + 2,
         id: rId,
@@ -4220,7 +4230,8 @@ function readAllRegistrantsGS(sheet) {
         telegramDirectUrl: tgDirectUrl,
         telegramQrImageUrl: tgQrUrl,
         photoUrl: photoUrl,
-        handwrittenNameUrl: hwNameUrl
+        handwrittenNameUrl: hwNameUrl,
+        email: stuEmail
       });
     }
   }
@@ -4233,7 +4244,7 @@ function getIDRegistrantsSheet(ss) {
   if (!sheet) {
     sheet = ss.insertSheet("ID registrants");
     ensureIDRegistrantsHeadersGS(sheet);
-    sheet.appendRow(["1001", "أحمد علي", "مفعّل", 1, "[]", "مسموح", "", "", "", "", "", "", "", ""]);
+    sheet.appendRow(["1001", "أحمد علي", "مفعّل", 1, "[]", "مسموح", "", "", "", "", "", "", "", "", ""]);
   } else {
     ensureIDRegistrantsHeadersGS(sheet);
   }
@@ -8077,8 +8088,11 @@ function doGet(e) {
           status: r.status,
           maxDevices: r.maxDevices,
           devices: r.devices,
+          programId: r.programId || "",
+          classroomId: r.classroomId || "",
           photoUrl: r.photoUrl || "",
-          handwrittenNameUrl: r.handwrittenNameUrl || ""
+          handwrittenNameUrl: r.handwrittenNameUrl || "",
+          email: r.email || ""
         };
       });
       return ContentService.createTextOutput(JSON.stringify({
@@ -10079,6 +10093,68 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // (E-0-B) إرسال تقرير التقييم (PDF) أو الشهادة (PDF) عبر البريد الإلكتروني مع مرفق PDF
+    if (data.action === "send_pdf_document_email") {
+      var toAddrPdf = String(data.toEmail || "").trim();
+      var subjPdf = String(data.subject || "مستند تعليمي (PDF)").trim();
+      var bodyHtmlPdf = String(data.bodyHtml || "").trim();
+      var bodyTextPdf = String(data.bodyText || "").trim();
+      var pdfHtmlSrc = String(data.pdfHtml || "").trim();
+      var fileNamePdf = String(data.fileName || "document").replace(/[\\/?%*:|"<>]/g, "_");
+      var attachPdfFlag = data.attachPdf !== false;
+      var portalTitlePdf = String(data.academyName || "المنصة التعليمية").trim();
+      if (!toAddrPdf || toAddrPdf.indexOf("@") === -1) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          emailHandled: true,
+          error: "البريد الإلكتروني غير صالح."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      try {
+        var safeTextHtml = (bodyTextPdf || subjPdf)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/\\n/g, "<br/>");
+        var optsPdf = {
+          to: toAddrPdf,
+          name: portalTitlePdf,
+          subject: subjPdf,
+          body: bodyTextPdf || subjPdf,
+          htmlBody: bodyHtmlPdf || ('<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;padding:20px;background:#f8fafc;color:#0f172a;"><div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:20px;"><p style="margin:0;line-height:1.8;font-size:14px;">' + safeTextHtml + '</p></div></div>')
+        };
+        var pdfAttachedOk = false;
+        var pdfConvErr = "";
+        if (attachPdfFlag && pdfHtmlSrc) {
+          try {
+            var htmlBlob = Utilities.newBlob(pdfHtmlSrc, "text/html", fileNamePdf + ".html");
+            var pdfBlob = htmlBlob.getAs("application/pdf");
+            pdfBlob.setName(fileNamePdf + ".pdf");
+            optsPdf.attachments = [pdfBlob];
+            pdfAttachedOk = true;
+          } catch (convErr) {
+            pdfConvErr = String(convErr && convErr.message ? convErr.message : convErr);
+          }
+        }
+        MailApp.sendEmail(optsPdf);
+        var remQuotaPdf = -1;
+        try { remQuotaPdf = MailApp.getRemainingDailyQuota(); } catch (qErr) {}
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          emailHandled: true,
+          pdfAttached: pdfAttachedOk,
+          pdfConvertError: pdfConvErr,
+          remainingQuota: remQuotaPdf
+        })).setMimeType(ContentService.MimeType.JSON);
+      } catch (sendPdfErr) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          emailHandled: true,
+          error: String(sendPdfErr && sendPdfErr.message ? sendPdfErr.message : sendPdfErr)
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
     // (E-1) اختبار وتشخيص إرسال البريد الإلكتروني (MailApp) من لوحة الإدارة
     if (data.action === "test_welcome_email") {
       var toEmailTest = String(data.toEmail || "").trim();
@@ -10369,7 +10445,8 @@ function doPost(e) {
       // 1. إضافة المشترك فوراً في ورقة ID registrants على البرنامج الافتراضي (المرحلة الأولى)
       var tgCfgSub = readTelegramConfigGS(ss);
       var cleanBotUser = String(tgCfgSub.botUsername || data.botUsername || "").replace(/^@/, "").trim();
-      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramId, "", "", stage1ClassroomId]);
+      var regEmail = String(data.email || "").trim();
+      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramId, "", "", stage1ClassroomId, "", "", regEmail]);
       var createdRegRowNum = regSheetSub.getLastRow();
       var syncSubRes = syncRegistrantLinkAndQrCellsGS(regSheetSub, createdRegRowNum, newRegId, regStudentName, activeBaseUrlSub, cleanBotUser);
       var createdDirectUrl = String(syncSubRes.directLoginUrl || "").trim();
@@ -10380,7 +10457,6 @@ function doPost(e) {
       // 2. حفظ تفاصيل الطلب في ورقة طلبات_التسجيل
       var ansMap = (data.answers && typeof data.answers === "object") ? data.answers : {};
       var attList = Array.isArray(data.attachments) ? data.attachments : [];
-      var regEmail = String(data.email || "").trim();
       var regPhone = String(data.phone || "").trim();
       var regTgUser = String(data.telegramUsername || "").trim();
       var stage1StatusLabel = "المرحلة 1 - في القسم الافتراضي (" + stage1ProgramName + ")";
@@ -10566,7 +10642,8 @@ function doPost(e) {
           programId: stage1ProgramId,
           classroomId: stage1ClassroomId || undefined,
           telegramDirectUrl: tgDeepLink,
-          telegramQrImageUrl: createdTgQrUrl
+          telegramQrImageUrl: createdTgQrUrl,
+          email: regEmail
         }
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -11242,7 +11319,8 @@ function doPost(e) {
           telegramQrImageUrl: r.telegramQrImageUrl || "",
           telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, r.id, r.name)),
           photoUrl: r.photoUrl || "",
-          handwrittenNameUrl: r.handwrittenNameUrl || ""
+          handwrittenNameUrl: r.handwrittenNameUrl || "",
+          email: r.email || ""
         };
       });
       return ContentService.createTextOutput(JSON.stringify({
@@ -11367,7 +11445,8 @@ function doPost(e) {
           telegramQrImageUrl: matchedRow.telegramQrImageUrl || "",
           telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, matchedRow.id, matchedRow.name)),
           photoUrl: matchedRow.photoUrl || "",
-          handwrittenNameUrl: matchedRow.handwrittenNameUrl || ""
+          handwrittenNameUrl: matchedRow.handwrittenNameUrl || "",
+          email: matchedRow.email || ""
         }
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -11389,6 +11468,7 @@ function doPost(e) {
         var newClsId = String(data.classroomId || "").trim();
         var newPhotoUrl = String(data.photoUrl || "").trim();
         var newHwNameUrl = String(data.handwrittenNameUrl || "").trim();
+        var newEmailAddr = String(data.email || "").trim();
         var existingRows = readAllRegistrantsGS(regSheet);
         var existingRow = null;
         for (var k = 0; k < existingRows.length; k++) {
@@ -11406,8 +11486,9 @@ function doPost(e) {
           regSheet.getRange(targetRowNum, 12).setValue(newClsId);
           if (data.photoUrl !== undefined) regSheet.getRange(targetRowNum, 13).setValue(newPhotoUrl);
           if (data.handwrittenNameUrl !== undefined) regSheet.getRange(targetRowNum, 14).setValue(newHwNameUrl);
+          if (data.email !== undefined) regSheet.getRange(targetRowNum, 15).setValue(newEmailAddr);
         } else {
-          regSheet.appendRow([newId, newName, newStatus, newMax, "[]", newReqLoc, "", "", newProgId, "", "", newClsId, newPhotoUrl, newHwNameUrl]);
+          regSheet.appendRow([newId, newName, newStatus, newMax, "[]", newReqLoc, "", "", newProgId, "", "", newClsId, newPhotoUrl, newHwNameUrl, newEmailAddr]);
           targetRowNum = regSheet.getLastRow();
         }
         syncRegistrantLinkAndQrCellsGS(regSheet, targetRowNum, newId, newName, activeBaseUrl, activeBotReg);
@@ -11426,11 +11507,11 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         registrantHandled: true,
-        message: "تم إعداد وحفظ ورقة ID registrants بالأعمدة الـ 14 بنجاح"
+        message: "تم إعداد وحفظ ورقة ID registrants بالأعمدة الـ 15 بنجاح"
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // (0-د) تعديل بيانات مشترك (ID، الاسم، الحالة، عدد الأجهزة، إجبار الموقع، البرنامج، الفصل، الرابط وQR)
+    // (0-د) تعديل بيانات مشترك (ID، الاسم، الحالة، عدد الأجهزة، إجبار الموقع، البرنامج، الفصل، الصور، الإيميل، الرابط وQR)
     if (data.action === "update_registrant") {
       if (data.appBaseUrl) saveAppBaseUrlGS(data.appBaseUrl);
       var regSheet = getIDRegistrantsSheet(ss);
@@ -11469,11 +11550,14 @@ function doPost(e) {
       var nextHwNameUrl = data.handwrittenNameUrl !== undefined
         ? String(data.handwrittenNameUrl || "").trim()
         : (targetRow.handwrittenNameUrl || "");
+      var nextEmailVal = data.email !== undefined
+        ? String(data.email || "").trim()
+        : (targetRow.email || "");
       regSheet.getRange(targetRow.rowNumber, 1, 1, 4).setValues([[nextId, nextName, nextStatus, nextMax]]);
       regSheet.getRange(targetRow.rowNumber, 6).setValue(nextReqLoc);
       regSheet.getRange(targetRow.rowNumber, 9).setValue(nextProgId);
       regSheet.getRange(targetRow.rowNumber, 12).setValue(nextClsId);
-      regSheet.getRange(targetRow.rowNumber, 13, 1, 2).setValues([[nextPhotoUrl, nextHwNameUrl]]);
+      regSheet.getRange(targetRow.rowNumber, 13, 1, 3).setValues([[nextPhotoUrl, nextHwNameUrl, nextEmailVal]]);
       var activeBaseUrlUpd = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
       var activeBotUpd = String(readTelegramConfigGS(ss).botUsername || data.botUsername || "").replace(/^@/, "").trim();
       syncRegistrantLinkAndQrCellsGS(regSheet, targetRow.rowNumber, nextId, nextName, activeBaseUrlUpd, activeBotUpd);

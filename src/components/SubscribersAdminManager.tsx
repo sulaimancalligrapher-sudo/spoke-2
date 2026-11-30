@@ -28,6 +28,8 @@ import {
   Layers,
   Send,
   ExternalLink,
+  Upload,
+  Mail,
 } from 'lucide-react';
 import { StudentRegistrant } from '../types';
 import {
@@ -45,9 +47,81 @@ import {
   resetRegistrantDevicesInSheet,
   deleteIDRegistrantFromSheet,
   normalizeDigits,
+  STUDENT_AUDIO_DRIVE_FOLDER_ID,
 } from '../utils/googleSheets';
-import { buildTelegramBotStartLink, getSavedPortalBotUsername } from '../utils/portalSheets';
+import {
+  buildTelegramBotStartLink,
+  getSavedPortalBotUsername,
+  uploadPortalFileToDrive,
+} from '../utils/portalSheets';
 import { getDirectImageUrl } from '../utils/mediaUrl';
+
+async function prepareImageFileForDriveUpload(file: File): Promise<{
+  base64Data: string;
+  mimeType: string;
+  fileName: string;
+}> {
+  const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
+  const readDataUrl = () =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة'));
+      reader.readAsDataURL(file);
+    });
+
+  const rawDataUrl = await readDataUrl();
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = rawDataUrl;
+  });
+
+  if (!img) {
+    return {
+      base64Data: rawDataUrl.split(',')[1] || rawDataUrl,
+      mimeType: file.type || (isPng ? 'image/png' : 'image/jpeg'),
+      fileName: file.name,
+    };
+  }
+
+  const maxSide = 1400;
+  const needsResize = img.width > maxSide || img.height > maxSide;
+
+  if (!needsResize && (isPng || file.size <= 1_400_000)) {
+    return {
+      base64Data: rawDataUrl.split(',')[1] || rawDataUrl,
+      mimeType: file.type || (isPng ? 'image/png' : 'image/jpeg'),
+      fileName: file.name,
+    };
+  }
+
+  const scale = needsResize ? Math.min(maxSide / img.width, maxSide / img.height) : 1;
+  const targetW = Math.max(1, Math.round(img.width * scale));
+  const targetH = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return {
+      base64Data: rawDataUrl.split(',')[1] || rawDataUrl,
+      mimeType: file.type || (isPng ? 'image/png' : 'image/jpeg'),
+      fileName: file.name,
+    };
+  }
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+  const outMime = isPng ? 'image/png' : 'image/jpeg';
+  const outDataUrl = isPng
+    ? canvas.toDataURL('image/png')
+    : canvas.toDataURL('image/jpeg', 0.88);
+  return {
+    base64Data: outDataUrl.split(',')[1] || outDataUrl,
+    mimeType: outMime,
+    fileName: file.name,
+  };
+}
 
 interface SubscribersAdminManagerProps {
   webhookUrl: string;
@@ -102,7 +176,11 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const [newClassroomId, setNewClassroomId] = useState<string>('');
   const [newPhotoUrl, setNewPhotoUrl] = useState<string>('');
   const [newHandwrittenNameUrl, setNewHandwrittenNameUrl] = useState<string>('');
+  const [newEmail, setNewEmail] = useState<string>('');
   const [isAdding, setIsAdding] = useState(false);
+  const [uploadingField, setUploadingField] = useState<
+    'add_photo' | 'add_hw' | 'edit_photo' | 'edit_hw' | null
+  >(null);
 
   // Row-level busy state
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
@@ -122,6 +200,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     classroomId: string;
     photoUrl: string;
     handwrittenNameUrl: string;
+    email: string;
   } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -176,10 +255,66 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       return (
         r.id.toLowerCase().includes(q) ||
         r.name.toLowerCase().includes(q) ||
+        (r.email || '').toLowerCase().includes(q) ||
         (r.devices || []).some((d) => (d.location || '').toLowerCase().includes(q))
       );
     });
   }, [registrants, searchQuery, statusFilter]);
+
+  const handleUploadSubscriberImage = async (
+    field: 'add_photo' | 'add_hw' | 'edit_photo' | 'edit_hw',
+    file?: File | null
+  ) => {
+    if (!file) return;
+    setUploadingField(field);
+    setStatusBanner(null);
+    try {
+      const prepared = await prepareImageFileForDriveUpload(file);
+      const isHw = field === 'add_hw' || field === 'edit_hw';
+      const prefix = isHw ? 'handwritten_name' : 'student_photo';
+      const targetId =
+        field === 'edit_photo' || field === 'edit_hw'
+          ? editingRow?.id || 'student'
+          : newId.trim() || 'new';
+      const cleanName = `${prefix}_${targetId}_${Date.now()}_${prepared.fileName}`;
+      const res = await uploadPortalFileToDrive(
+        webhookUrl,
+        prepared.base64Data,
+        prepared.mimeType,
+        cleanName,
+        STUDENT_AUDIO_DRIVE_FOLDER_ID
+      );
+      if (res.success && res.url) {
+        const uploadedUrl = res.url;
+        if (field === 'add_photo') setNewPhotoUrl(uploadedUrl);
+        else if (field === 'add_hw') setNewHandwrittenNameUrl(uploadedUrl);
+        else if (field === 'edit_photo')
+          setEditingRow((prev) => (prev ? { ...prev, photoUrl: uploadedUrl } : prev));
+        else if (field === 'edit_hw')
+          setEditingRow((prev) =>
+            prev ? { ...prev, handwrittenNameUrl: uploadedUrl } : prev
+          );
+        setStatusBanner({
+          type: 'success',
+          text: isHw
+            ? 'تم رفع صورة الاسم بالخط اليدوي إلى Google Drive وتعبئة الرابط بنجاح!'
+            : 'تم رفع الصورة الشخصية إلى Google Drive وتعبئة الرابط بنجاح!',
+        });
+      } else {
+        setStatusBanner({
+          type: 'error',
+          text: res.error || 'تعذر رفع الصورة إلى Google Drive. تأكد من صلاحية رابط Webhook.',
+        });
+      }
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || 'حدث خطأ أثناء تجهيز ورفع الصورة.',
+      });
+    } finally {
+      setUploadingField(null);
+    }
+  };
 
   const handleInitOrUpgradeSheet = async () => {
     setLoading(true);
@@ -189,8 +324,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       setStatusBanner({
         type: res.supportsDeviceSecurity ? 'success' : 'warning',
         text: res.supportsDeviceSecurity
-          ? 'تم تجهيز وترقية أعمدة ورقة ID registrants (11 عموداً تشمل البرنامج التدريبي، الموقع، الرابط المباشر وQR، ورابط وQR الدخول السريع لتيليغرام) بنجاح!'
-          : 'تم إرسال الطلب، ولكن يرجى نشر النسخة الجديدة من Google Apps Script (New Version) لتفعيل الأعمدة الإحدى عشرة.',
+          ? 'تم تجهيز وترقية أعمدة ورقة ID registrants (15 عموداً تشمل الصورة الشخصية، صورة الخط اليدوي، البريد الإلكتروني، البرنامج والفصل، والروابط وQR) بنجاح!'
+          : 'تم إرسال الطلب، ولكن يرجى نشر النسخة الجديدة من Google Apps Script (New Version) لتفعيل الأعمدة الخمسة عشر.',
       });
       await loadRegistrants();
     } else {
@@ -217,6 +352,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       classroomId: newClassroomId,
       photoUrl: newPhotoUrl.trim(),
       handwrittenNameUrl: newHandwrittenNameUrl.trim(),
+      email: newEmail.trim(),
     });
 
     if (res.success) {
@@ -229,6 +365,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       setNewClassroomId('');
       setNewPhotoUrl('');
       setNewHandwrittenNameUrl('');
+      setNewEmail('');
       setStatusBanner({
         type: res.needsScriptUpdate ? 'warning' : 'success',
         text: res.needsScriptUpdate
@@ -257,6 +394,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       classroomId: student.classroomId || '',
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
+      email: student.email || '',
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -289,6 +427,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       classroomId: student.classroomId || '',
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
+      email: student.email || '',
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -324,6 +463,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       classroomId: nextClsId,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
+      email: student.email || '',
     });
     const assignedProg =
       programsList.find((p) => p.id === nextProgramId) || defaultProgram;
@@ -362,6 +502,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       classroomId: nextClassroomId,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
+      email: student.email || '',
     });
     const clsObj = classroomsList.find((c) => c.id === nextClassroomId);
     if (res.success) {
@@ -744,17 +885,50 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
+                البريد الإلكتروني للطالب (اختياري) — العمود O
+              </label>
+              <input
+                type="email"
+                dir="ltr"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="student@example.com"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 رابط الصورة الشخصية للشهادة (اختياري) — العمود M
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   dir="ltr"
                   value={newPhotoUrl}
                   onChange={(e) => setNewPhotoUrl(e.target.value)}
                   placeholder="https://... (Drive أو رابط مباشر)"
-                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
+                <label className="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0">
+                  {uploadingField === 'add_photo' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>رفع صورة</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingField !== null}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleUploadSubscriberImage('add_photo', f);
+                    }}
+                  />
+                </label>
                 {newPhotoUrl.trim() && (
                   <img
                     src={getDirectImageUrl(newPhotoUrl.trim())}
@@ -769,15 +943,34 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 رابط صورة الاسم بالخط اليدوي للشهادة (اختياري) — العمود N
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   dir="ltr"
                   value={newHandwrittenNameUrl}
                   onChange={(e) => setNewHandwrittenNameUrl(e.target.value)}
                   placeholder="https://... (PNG شفاف)"
-                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
+                <label className="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0">
+                  {uploadingField === 'add_hw' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>رفع صورة</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingField !== null}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleUploadSubscriberImage('add_hw', f);
+                    }}
+                  />
+                </label>
                 {newHandwrittenNameUrl.trim() && (
                   <img
                     src={getDirectImageUrl(newHandwrittenNameUrl.trim())}
@@ -912,6 +1105,16 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                               className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold"
                             >
                               خط يد ✓
+                            </span>
+                          )}
+                          {student.email && (
+                            <span
+                              title={student.email}
+                              dir="ltr"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-mono"
+                            >
+                              <Mail className="w-2.5 h-2.5" />
+                              <span className="truncate max-w-[140px]">{student.email}</span>
                             </span>
                           )}
                           <button
@@ -1122,6 +1325,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                                 classroomId: student.classroomId || '',
                                 photoUrl: student.photoUrl || '',
                                 handwrittenNameUrl: student.handwrittenNameUrl || '',
+                                email: student.email || '',
                               })
                             }
                             title="تعديل البيانات"
@@ -1212,7 +1416,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       {/* Edit Subscriber Modal */}
       {editingRow && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+          <div className="bg-white rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-100 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-sm font-extrabold text-slate-900">تعديل بيانات المشترك</h3>
               <button
@@ -1368,9 +1572,25 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
+                  البريد الإلكتروني للطالب (لإرسال التقرير والشهادة) — العمود O
+                </label>
+                <input
+                  type="email"
+                  dir="ltr"
+                  value={editingRow.email}
+                  onChange={(e) =>
+                    setEditingRow({ ...editingRow, email: e.target.value })
+                  }
+                  placeholder="student@example.com"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
                   رابط الصورة الشخصية للطالب (للشهادة) — العمود M
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <input
                     type="text"
                     dir="ltr"
@@ -1379,8 +1599,27 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                       setEditingRow({ ...editingRow, photoUrl: e.target.value })
                     }
                     placeholder="https://... (Drive أو رابط مباشر)"
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-[11px] font-mono"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-[11px] font-mono"
                   />
+                  <label className="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0">
+                    {uploadingField === 'edit_photo' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>رفع صورة</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingField !== null}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleUploadSubscriberImage('edit_photo', f);
+                      }}
+                    />
+                  </label>
                   {editingRow.photoUrl.trim() && (
                     <img
                       src={getDirectImageUrl(editingRow.photoUrl.trim())}
@@ -1395,7 +1634,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   رابط صورة الاسم بخط اليد (لمتغير {'{{صورة_الاسم}}'}) — العمود N
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <input
                     type="text"
                     dir="ltr"
@@ -1404,8 +1643,27 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                       setEditingRow({ ...editingRow, handwrittenNameUrl: e.target.value })
                     }
                     placeholder="https://... (PNG شفاف)"
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-[11px] font-mono"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-[11px] font-mono"
                   />
+                  <label className="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0">
+                    {uploadingField === 'edit_hw' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>رفع صورة</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingField !== null}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleUploadSubscriberImage('edit_hw', f);
+                      }}
+                    />
+                  </label>
                   {editingRow.handwrittenNameUrl.trim() && (
                     <img
                       src={getDirectImageUrl(editingRow.handwrittenNameUrl.trim())}

@@ -71,6 +71,7 @@ import {
   isProgramEndedForStudent,
   normalizeCourseScheduleData,
   printHtmlViaIframe,
+  resolveCertificateConfigForStudent,
 } from '../utils/courseSchedule';
 
 export interface PdfPreviewModalProps {
@@ -994,7 +995,11 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                         onClick={() =>
                           setPdfPreview({
                             title: `شهادة إتمام البرنامج - ${studentFullSummary.studentName}`,
-                            orientation: pdfSettings.certificate.orientation,
+                            orientation: resolveCertificateConfigForStudent(
+                              pdfSettings,
+                              studentFullSummary.programId,
+                              studentFullSummary.classroomId
+                            ).orientation,
                             html: buildCertificateHtml({
                               summary: studentFullSummary,
                               pdfSettings,
@@ -1449,7 +1454,11 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                             onClick={() =>
                               setPdfPreview({
                                 title: `شهادة إتمام البرنامج - ${studentFullSummary.studentName}`,
-                                orientation: pdfSettings.certificate.orientation,
+                                orientation: resolveCertificateConfigForStudent(
+                                  pdfSettings,
+                                  studentFullSummary.programId,
+                                  studentFullSummary.classroomId
+                                ).orientation,
                                 html: buildCertificateHtml({
                                   summary: studentFullSummary,
                                   pdfSettings,

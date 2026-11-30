@@ -16,6 +16,8 @@ import {
   PdfSignatureConfig,
   PdfStampConfig,
   PdfCertStudentPhotoConfig,
+  PdfCertificateConfig,
+  PdfEmailExportConfig,
   PdfProgramReleaseOverride,
 } from '../types';
 import { DrawingTemplate } from '../arWriting/types/drawing';
@@ -2481,19 +2483,39 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     subjectAlign: 'center',
     subjectFontFamily: 'Amiri',
     subjectColor: '#065f46',
+    subjectOffsetY: 0,
     bodyText:
       'تشهد إدارة البرنامج التدريبي بأن الطالب/ة ({{اسم_الطالب}}) رقم المشترك ({{رقم_الطالب}})\nقد أتمّ متطلبات ({{اسم_البرنامج}}) بتقدير ({{التقدير}}) وبنسبة إجمالية ({{النسبة_العامة}})،\nوأنجز {{عدد_الدروس_المكتملة}} درساً بمعدل حضور {{ايام_الحضور}} يوماً.\nسائلين الله له/لها دوام التوفيق والتميّز.\nصدر بتاريخ: {{تاريخ_الاصدار}}',
     bodyFontSize: 19,
     bodyAlign: 'center',
     bodyFontFamily: 'Cairo',
     bodyColor: '#1e293b',
+    bodyOffsetY: 0,
     marginTop: 54,
     marginSide: 60,
     marginBottom: 42,
     signatures: [
-      { id: 'sig_1', title: 'مدير البرنامج / المعلم المشرف', url: '', width: 120 },
+      {
+        id: 'sig_1',
+        title: 'مدير البرنامج / المعلم المشرف',
+        url: '',
+        width: 120,
+        freePosition: false,
+        posX: 28,
+        posY: 78,
+      },
     ],
-    stamps: [{ id: 'stp_1', title: 'الختم الرسمي', url: '', width: 95 }],
+    stamps: [
+      {
+        id: 'stp_1',
+        title: 'الختم الرسمي',
+        url: '',
+        width: 95,
+        freePosition: false,
+        posX: 72,
+        posY: 78,
+      },
+    ],
     studentPhoto: {
       enabled: true,
       posX: 85,
@@ -2509,6 +2531,16 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     samplePhotoUrl: '',
     sampleHandwrittenNameUrl: '',
   },
+  certificateOverrides: {},
+  emailConfig: {
+    reportSubject: 'تقرير الأداء الشامل - {{اسم_الطالب}} ({{اسم_البرنامج}})',
+    reportBody:
+      'السلام عليكم ورحمة الله وبركاته،\nمرفق لكم تقرير الأداء الشامل للطالب/ة: {{اسم_الطالب}} في {{اسم_البرنامج}} ({{اسم_الفصل}}).\nالنسبة العامة: {{النسبة_العامة}} — التقدير: {{التقدير}}.\nتاريخ الإصدار: {{تاريخ_الاصدار}}.',
+    certSubject: 'شهادة إتمام البرنامج - {{اسم_الطالب}} ({{اسم_البرنامج}})',
+    certBody:
+      'السلام عليكم ورحمة الله وبركاته،\nمبارك لكم! مرفق لكم شهادة إتمام البرنامج للطالب/ة: {{اسم_الطالب}} في {{اسم_البرنامج}} ({{اسم_الفصل}}).\nتاريخ الإصدار: {{تاريخ_الاصدار}}.',
+    attachPdf: true,
+  },
 };
 
 const VALID_RELEASE_MODES = new Set<PdfReleaseControlMode>([
@@ -2519,6 +2551,158 @@ const VALID_RELEASE_MODES = new Set<PdfReleaseControlMode>([
 ]);
 const VALID_PDF_FONTS = new Set<PdfFontFamily>(['Cairo', 'Amiri', 'Aref Ruqaa']);
 const VALID_PDF_ALIGNS = new Set<PdfTextAlign>(['right', 'center', 'left']);
+
+export function normalizeCertificateConfig(
+  rawCertInput: any,
+  defCert: PdfCertificateConfig = DEFAULT_PDF_REPORT_SETTINGS.certificate
+): PdfCertificateConfig {
+  const rawCert = rawCertInput && typeof rawCertInput === 'object' ? rawCertInput : {};
+
+  const signatures: PdfSignatureConfig[] = Array.isArray(rawCert.signatures)
+    ? rawCert.signatures
+        .filter((s: any) => s && typeof s === 'object')
+        .map((s: any, idx: number) => ({
+          id: String(s.id || `sig_${idx + 1}`),
+          title: String(s.title || ''),
+          url: String(s.url || ''),
+          width: Math.max(40, Math.min(320, Number(s.width) || 120)),
+          freePosition: Boolean(s.freePosition),
+          posX: Math.max(0, Math.min(100, Number(s.posX ?? Math.min(85, 25 + idx * 25)))),
+          posY: Math.max(0, Math.min(100, Number(s.posY ?? 78))),
+        }))
+    : defCert.signatures.map((s) => ({ ...s }));
+
+  const stamps: PdfStampConfig[] = Array.isArray(rawCert.stamps)
+    ? rawCert.stamps
+        .filter((s: any) => s && typeof s === 'object')
+        .map((s: any, idx: number) => ({
+          id: String(s.id || `stp_${idx + 1}`),
+          title: String(s.title || ''),
+          url: String(s.url || ''),
+          width: Math.max(40, Math.min(300, Number(s.width) || 95)),
+          freePosition: Boolean(s.freePosition),
+          posX: Math.max(0, Math.min(100, Number(s.posX ?? Math.min(85, 55 + idx * 18)))),
+          posY: Math.max(0, Math.min(100, Number(s.posY ?? 78))),
+        }))
+    : defCert.stamps.map((s) => ({ ...s }));
+
+  const rawSp = rawCert.studentPhoto || {};
+  const defSp = defCert.studentPhoto;
+  const shapeRaw = String(rawSp.shape || defSp.shape);
+  const shape: PdfCertStudentPhotoConfig['shape'] =
+    shapeRaw === 'circle' || shapeRaw === 'square' ? shapeRaw : 'rounded';
+
+  return {
+    enabled:
+      rawCert.enabled !== undefined ? Boolean(rawCert.enabled) : defCert.enabled,
+    orientation: rawCert.orientation === 'portrait' ? 'portrait' : 'landscape',
+    backgroundUrl: String(rawCert.backgroundUrl || ''),
+    frameUrl: String(rawCert.frameUrl || ''),
+    showDefaultBorder:
+      rawCert.showDefaultBorder !== undefined
+        ? Boolean(rawCert.showDefaultBorder)
+        : undefined,
+    footerImageUrl: String(rawCert.footerImageUrl || ''),
+    footerImageHeight: Math.max(
+      20,
+      Math.min(180, Number(rawCert.footerImageHeight) || defCert.footerImageHeight)
+    ),
+    subjectText:
+      rawCert.subjectText !== undefined
+        ? String(rawCert.subjectText)
+        : defCert.subjectText,
+    subjectFontSize: Math.max(
+      16,
+      Math.min(72, Number(rawCert.subjectFontSize) || defCert.subjectFontSize)
+    ),
+    subjectAlign: VALID_PDF_ALIGNS.has(rawCert.subjectAlign)
+      ? rawCert.subjectAlign
+      : defCert.subjectAlign,
+    subjectFontFamily: VALID_PDF_FONTS.has(rawCert.subjectFontFamily)
+      ? rawCert.subjectFontFamily
+      : defCert.subjectFontFamily,
+    subjectColor: String(rawCert.subjectColor || defCert.subjectColor),
+    subjectOffsetY: Math.max(
+      -300,
+      Math.min(300, Number(rawCert.subjectOffsetY ?? defCert.subjectOffsetY ?? 0) || 0)
+    ),
+    bodyText:
+      rawCert.bodyText !== undefined ? String(rawCert.bodyText) : defCert.bodyText,
+    bodyFontSize: Math.max(
+      11,
+      Math.min(42, Number(rawCert.bodyFontSize) || defCert.bodyFontSize)
+    ),
+    bodyAlign: VALID_PDF_ALIGNS.has(rawCert.bodyAlign)
+      ? rawCert.bodyAlign
+      : defCert.bodyAlign,
+    bodyFontFamily: VALID_PDF_FONTS.has(rawCert.bodyFontFamily)
+      ? rawCert.bodyFontFamily
+      : defCert.bodyFontFamily,
+    bodyColor: String(rawCert.bodyColor || defCert.bodyColor),
+    bodyOffsetY: Math.max(
+      -300,
+      Math.min(300, Number(rawCert.bodyOffsetY ?? defCert.bodyOffsetY ?? 0) || 0)
+    ),
+    marginTop: Math.max(
+      10,
+      Math.min(200, Number(rawCert.marginTop) || defCert.marginTop)
+    ),
+    marginSide: Math.max(
+      10,
+      Math.min(200, Number(rawCert.marginSide) || defCert.marginSide)
+    ),
+    marginBottom: Math.max(
+      10,
+      Math.min(200, Number(rawCert.marginBottom) || defCert.marginBottom)
+    ),
+    signatures,
+    stamps,
+    studentPhoto: {
+      enabled:
+        rawSp.enabled !== undefined ? Boolean(rawSp.enabled) : defSp.enabled,
+      posX: Math.max(0, Math.min(100, Number(rawSp.posX ?? defSp.posX))),
+      posY: Math.max(0, Math.min(100, Number(rawSp.posY ?? defSp.posY))),
+      width: Math.max(36, Math.min(260, Number(rawSp.width) || defSp.width)),
+      height: Math.max(36, Math.min(300, Number(rawSp.height) || defSp.height)),
+      shape,
+      borderWidth: Math.max(
+        0,
+        Math.min(
+          10,
+          rawSp.borderWidth !== undefined ? Number(rawSp.borderWidth) : defSp.borderWidth
+        )
+      ),
+      borderColor: String(rawSp.borderColor || defSp.borderColor),
+    },
+    handwrittenNameHeight: Math.max(
+      24,
+      Math.min(260, Number(rawCert.handwrittenNameHeight) || defCert.handwrittenNameHeight)
+    ),
+    handwrittenNameMaxWidth: Math.max(
+      80,
+      Math.min(600, Number(rawCert.handwrittenNameMaxWidth) || defCert.handwrittenNameMaxWidth)
+    ),
+    samplePhotoUrl: String(rawCert.samplePhotoUrl || ''),
+    sampleHandwrittenNameUrl: String(rawCert.sampleHandwrittenNameUrl || ''),
+  };
+}
+
+export function resolveCertificateConfigForStudent(
+  pdfSettings: PdfReportSettings,
+  programId?: string,
+  classroomId?: string
+): PdfCertificateConfig {
+  const overrides = pdfSettings.certificateOverrides || {};
+  const cleanCid = String(classroomId || '').trim();
+  const cleanPid = String(programId || '').trim();
+  if (cleanCid && overrides[`classroom:${cleanCid}`]) {
+    return overrides[`classroom:${cleanCid}`];
+  }
+  if (cleanPid && overrides[`program:${cleanPid}`]) {
+    return overrides[`program:${cleanPid}`];
+  }
+  return pdfSettings.certificate;
+}
 
 export function normalizePdfReportSettings(raw: any): PdfReportSettings {
   const def = DEFAULT_PDF_REPORT_SETTINGS;
@@ -2556,30 +2740,30 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
 
   const rawSec = raw.includeSections || {};
   const defSec = def.includeSections;
-  const rawCert = raw.certificate || {};
-  const defCert = def.certificate;
+  const normalizedBaseCert = normalizeCertificateConfig(raw.certificate, def.certificate);
 
-  const signatures: PdfSignatureConfig[] = Array.isArray(rawCert.signatures)
-    ? rawCert.signatures
-        .filter((s: any) => s && typeof s === 'object')
-        .map((s: any, idx: number) => ({
-          id: String(s.id || `sig_${idx + 1}`),
-          title: String(s.title || ''),
-          url: String(s.url || ''),
-          width: Math.max(40, Math.min(320, Number(s.width) || 120)),
-        }))
-    : defCert.signatures.map((s) => ({ ...s }));
+  const certificateOverrides: Record<string, PdfCertificateConfig> = {};
+  if (raw.certificateOverrides && typeof raw.certificateOverrides === 'object') {
+    for (const [scopeKey, ovVal] of Object.entries(raw.certificateOverrides)) {
+      if (!scopeKey || !ovVal || typeof ovVal !== 'object') continue;
+      certificateOverrides[scopeKey] = normalizeCertificateConfig(ovVal, normalizedBaseCert);
+    }
+  }
 
-  const stamps: PdfStampConfig[] = Array.isArray(rawCert.stamps)
-    ? rawCert.stamps
-        .filter((s: any) => s && typeof s === 'object')
-        .map((s: any, idx: number) => ({
-          id: String(s.id || `stp_${idx + 1}`),
-          title: String(s.title || ''),
-          url: String(s.url || ''),
-          width: Math.max(40, Math.min(300, Number(s.width) || 95)),
-        }))
-    : defCert.stamps.map((s) => ({ ...s }));
+  const rawEmail = raw.emailConfig && typeof raw.emailConfig === 'object' ? raw.emailConfig : {};
+  const defEmail = def.emailConfig!;
+  const emailConfig: PdfEmailExportConfig = {
+    reportSubject:
+      rawEmail.reportSubject !== undefined ? String(rawEmail.reportSubject) : defEmail.reportSubject,
+    reportBody:
+      rawEmail.reportBody !== undefined ? String(rawEmail.reportBody) : defEmail.reportBody,
+    certSubject:
+      rawEmail.certSubject !== undefined ? String(rawEmail.certSubject) : defEmail.certSubject,
+    certBody:
+      rawEmail.certBody !== undefined ? String(rawEmail.certBody) : defEmail.certBody,
+    attachPdf:
+      rawEmail.attachPdf !== undefined ? Boolean(rawEmail.attachPdf) : defEmail.attachPdf,
+  };
 
   const accentRaw = String(raw.accentColor || def.accentColor);
   const accentColor: PdfReportSettings['accentColor'] =
@@ -2654,95 +2838,9 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
         rawSec.catchAr !== undefined ? Boolean(rawSec.catchAr) : defSec.catchAr,
       video: rawSec.video !== undefined ? Boolean(rawSec.video) : defSec.video,
     },
-    certificate: {
-      enabled:
-        rawCert.enabled !== undefined ? Boolean(rawCert.enabled) : defCert.enabled,
-      orientation: rawCert.orientation === 'portrait' ? 'portrait' : 'landscape',
-      backgroundUrl: String(rawCert.backgroundUrl || ''),
-      frameUrl: String(rawCert.frameUrl || ''),
-      showDefaultBorder:
-        rawCert.showDefaultBorder !== undefined
-          ? Boolean(rawCert.showDefaultBorder)
-          : undefined,
-      footerImageUrl: String(rawCert.footerImageUrl || ''),
-      footerImageHeight: Math.max(
-        20,
-        Math.min(180, Number(rawCert.footerImageHeight) || defCert.footerImageHeight)
-      ),
-      subjectText:
-        rawCert.subjectText !== undefined
-          ? String(rawCert.subjectText)
-          : defCert.subjectText,
-      subjectFontSize: Math.max(
-        16,
-        Math.min(72, Number(rawCert.subjectFontSize) || defCert.subjectFontSize)
-      ),
-      subjectAlign: VALID_PDF_ALIGNS.has(rawCert.subjectAlign)
-        ? rawCert.subjectAlign
-        : defCert.subjectAlign,
-      subjectFontFamily: VALID_PDF_FONTS.has(rawCert.subjectFontFamily)
-        ? rawCert.subjectFontFamily
-        : defCert.subjectFontFamily,
-      subjectColor: String(rawCert.subjectColor || defCert.subjectColor),
-      bodyText:
-        rawCert.bodyText !== undefined ? String(rawCert.bodyText) : defCert.bodyText,
-      bodyFontSize: Math.max(
-        11,
-        Math.min(42, Number(rawCert.bodyFontSize) || defCert.bodyFontSize)
-      ),
-      bodyAlign: VALID_PDF_ALIGNS.has(rawCert.bodyAlign)
-        ? rawCert.bodyAlign
-        : defCert.bodyAlign,
-      bodyFontFamily: VALID_PDF_FONTS.has(rawCert.bodyFontFamily)
-        ? rawCert.bodyFontFamily
-        : defCert.bodyFontFamily,
-      bodyColor: String(rawCert.bodyColor || defCert.bodyColor),
-      marginTop: Math.max(
-        10,
-        Math.min(200, Number(rawCert.marginTop) || defCert.marginTop)
-      ),
-      marginSide: Math.max(
-        10,
-        Math.min(200, Number(rawCert.marginSide) || defCert.marginSide)
-      ),
-      marginBottom: Math.max(
-        10,
-        Math.min(200, Number(rawCert.marginBottom) || defCert.marginBottom)
-      ),
-      signatures,
-      stamps,
-      studentPhoto: (() => {
-        const rawSp = rawCert.studentPhoto || {};
-        const defSp = defCert.studentPhoto;
-        const shapeRaw = String(rawSp.shape || defSp.shape);
-        const shape: PdfCertStudentPhotoConfig['shape'] =
-          shapeRaw === 'circle' || shapeRaw === 'square' ? shapeRaw : 'rounded';
-        return {
-          enabled:
-            rawSp.enabled !== undefined ? Boolean(rawSp.enabled) : defSp.enabled,
-          posX: Math.max(0, Math.min(100, Number(rawSp.posX ?? defSp.posX))),
-          posY: Math.max(0, Math.min(100, Number(rawSp.posY ?? defSp.posY))),
-          width: Math.max(36, Math.min(260, Number(rawSp.width) || defSp.width)),
-          height: Math.max(36, Math.min(300, Number(rawSp.height) || defSp.height)),
-          shape,
-          borderWidth: Math.max(
-            0,
-            Math.min(10, rawSp.borderWidth !== undefined ? Number(rawSp.borderWidth) : defSp.borderWidth)
-          ),
-          borderColor: String(rawSp.borderColor || defSp.borderColor),
-        };
-      })(),
-      handwrittenNameHeight: Math.max(
-        24,
-        Math.min(260, Number(rawCert.handwrittenNameHeight) || defCert.handwrittenNameHeight)
-      ),
-      handwrittenNameMaxWidth: Math.max(
-        80,
-        Math.min(600, Number(rawCert.handwrittenNameMaxWidth) || defCert.handwrittenNameMaxWidth)
-      ),
-      samplePhotoUrl: String(rawCert.samplePhotoUrl || ''),
-      sampleHandwrittenNameUrl: String(rawCert.sampleHandwrittenNameUrl || ''),
-    },
+    certificate: normalizedBaseCert,
+    certificateOverrides,
+    emailConfig,
   };
 }
 
@@ -2975,6 +3073,8 @@ export interface StudentFullReportSummary {
   handwrittenNameUrl?: string;
   programId: string;
   programName: string;
+  classroomId?: string;
+  classroomName?: string;
   issuedDateFormatted: string;
   overallPct: number;
   starsOutOf10: number;
@@ -3059,7 +3159,7 @@ export function buildStudentFullReportSummary(params: {
 }): StudentFullReportSummary {
   const cleanId = normalizeAttDigits(params.student.id || '');
   const cleanName = (params.student.name || 'طالب').trim();
-  const { activeProgram, scopedSchedule } = getScheduleForProgram(
+  const { activeProgram, activeClassroom, scopedSchedule } = getScheduleForProgram(
     params.schedule,
     params.student.programId,
     params.student.classroomId
@@ -3339,6 +3439,8 @@ export function buildStudentFullReportSummary(params: {
     handwrittenNameUrl: (params.student.handwrittenNameUrl || '').trim() || undefined,
     programId: activeProgram.id,
     programName: activeProgram.name,
+    classroomId: activeClassroom.id,
+    classroomName: activeClassroom.name,
     issuedDateFormatted: formatScheduleDateLabel(getTodayLocalISO(), 'ar')
       .formattedDate,
     overallPct,
@@ -3899,6 +4001,7 @@ export function interpolateCertificatePlaceholders(
     | 'studentName'
     | 'studentId'
     | 'programName'
+    | 'classroomName'
     | 'overallPct'
     | 'gradeLabelAr'
     | 'issuedDateFormatted'
@@ -3910,6 +4013,7 @@ export function interpolateCertificatePlaceholders(
     .replace(/\{\{اسم_الطالب\}\}/g, summary.studentName)
     .replace(/\{\{رقم_الطالب\}\}/g, summary.studentId)
     .replace(/\{\{اسم_البرنامج\}\}/g, summary.programName)
+    .replace(/\{\{اسم_الفصل\}\}/g, summary.classroomName || '')
     .replace(/\{\{النسبة_العامة\}\}/g, `${summary.overallPct}%`)
     .replace(/\{\{التقدير\}\}/g, summary.gradeLabelAr)
     .replace(/\{\{تاريخ_الاصدار\}\}/g, summary.issuedDateFormatted)
@@ -3937,14 +4041,13 @@ function renderCertificateRichText(
     .join(replacementHtml);
 }
 
-export function buildCertificateHtml(params: {
+function buildCertificateSheetAssets(params: {
   summary: StudentFullReportSummary;
-  pdfSettings: PdfReportSettings;
-  platformTitle?: string;
-  homeLogoUrl?: string;
-}): string {
-  const { summary, pdfSettings } = params;
-  const cert = pdfSettings.certificate;
+  cert: PdfCertificateConfig;
+  sheetId: string;
+  pageBreakAfter?: boolean;
+}): { scopedCss: string; sheetHtml: string; titleText: string } {
+  const { summary, cert, sheetId, pageBreakAfter = false } = params;
   const isLandscape = cert.orientation !== 'portrait';
   const pageW = isLandscape ? '297mm' : '210mm';
   const pageH = isLandscape ? '210mm' : '297mm';
@@ -3970,46 +4073,59 @@ export function buildCertificateHtml(params: {
   const subjectHtml = renderCertificateRichText(cert.subjectText, summary, hwNameSrc);
   const bodyHtml = renderCertificateRichText(cert.bodyText, summary, hwNameSrc);
 
-  const sigsHtml = (cert.signatures || [])
-    .map((sig) => {
-      const sSrc = resolvePdfImageSrc(sig.url);
-      return `<div class="sig-item">
-        ${sSrc ? `<img src="${escapePdfHtml(sSrc)}" style="width:${sig.width}px;max-height:70px;object-fit:contain;" alt="${escapePdfHtml(sig.title)}" />` : '<div class="sig-line"></div>'}
-        <div class="sig-title">${escapePdfHtml(sig.title)}</div>
-      </div>`;
-    })
+  const renderSigMarkup = (sig: PdfSignatureConfig) => {
+    const sSrc = resolvePdfImageSrc(sig.url);
+    return `${
+      sSrc
+        ? `<img src="${escapePdfHtml(sSrc)}" style="width:${sig.width}px;max-height:70px;object-fit:contain;" alt="${escapePdfHtml(sig.title)}" />`
+        : '<div class="sig-line"></div>'
+    }${sig.title ? `<div class="sig-title">${escapePdfHtml(sig.title)}</div>` : ''}`;
+  };
+
+  const renderStampMarkup = (stp: PdfStampConfig) => {
+    const stSrc = resolvePdfImageSrc(stp.url);
+    if (!stSrc) return '';
+    return `<img src="${escapePdfHtml(stSrc)}" style="width:${stp.width}px;max-height:95px;object-fit:contain;" alt="${escapePdfHtml(stp.title)}" />${
+      stp.title ? `<div class="sig-title">${escapePdfHtml(stp.title)}</div>` : ''
+    }`;
+  };
+
+  const flowSigsHtml = (cert.signatures || [])
+    .filter((s) => !s.freePosition)
+    .map((sig) => `<div class="sig-item">${renderSigMarkup(sig)}</div>`)
     .join('');
 
-  const stampsHtml = (cert.stamps || [])
+  const flowStampsHtml = (cert.stamps || [])
+    .filter((s) => !s.freePosition)
     .map((stp) => {
-      const stSrc = resolvePdfImageSrc(stp.url);
-      if (!stSrc) return '';
-      return `<div class="stamp-item">
-        <img src="${escapePdfHtml(stSrc)}" style="width:${stp.width}px;max-height:95px;object-fit:contain;" alt="${escapePdfHtml(stp.title)}" />
-        ${stp.title ? `<div class="sig-title">${escapePdfHtml(stp.title)}</div>` : ''}
-      </div>`;
+      const inner = renderStampMarkup(stp);
+      return inner ? `<div class="stamp-item">${inner}</div>` : '';
     })
     .join('');
 
-  return `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <title>${escapePdfHtml(subjectTitleText)} - ${escapePdfHtml(summary.studentName)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
-  <style>
-    @page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: 0; }
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: #ffffff;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    .sheet {
+  const freeSigsHtml = (cert.signatures || [])
+    .filter((s) => s.freePosition)
+    .map((sig) => {
+      const x = sig.posX ?? 50;
+      const y = sig.posY ?? 78;
+      return `<div class="free-sig-item" style="left:${x}%;top:${y}%;">${renderSigMarkup(sig)}</div>`;
+    })
+    .join('');
+
+  const freeStampsHtml = (cert.stamps || [])
+    .filter((s) => s.freePosition)
+    .map((stp) => {
+      const inner = renderStampMarkup(stp);
+      if (!inner) return '';
+      const x = stp.posX ?? 50;
+      const y = stp.posY ?? 78;
+      return `<div class="free-stamp-item" style="left:${x}%;top:${y}%;">${inner}</div>`;
+    })
+    .join('');
+
+  const sel = `#${sheetId}`;
+  const scopedCss = `
+    ${sel} {
       position: relative;
       width: ${pageW};
       height: ${pageH};
@@ -4020,25 +4136,10 @@ export function buildCertificateHtml(params: {
       justify-content: space-between;
       padding: ${cert.marginTop}px ${cert.marginSide}px ${cert.marginBottom}px;
       ${shouldDrawDefaultBorder ? 'border: 14px double #b45309; outline: 3px solid #065f46; outline-offset: -22px;' : ''}
+      ${pageBreakAfter ? 'page-break-after: always; break-after: page;' : ''}
+      margin: 0 auto;
     }
-    .layer-bg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      z-index: 0;
-    }
-    .layer-frame {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: fill;
-      z-index: 1;
-      pointer-events: none;
-    }
-    .student-photo-wrap {
+    ${sel} .student-photo-wrap {
       position: absolute;
       left: ${sp.posX}%;
       top: ${sp.posY}%;
@@ -4052,22 +4153,7 @@ export function buildCertificateHtml(params: {
       box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
       background: #ffffff;
     }
-    .student-photo-wrap img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-    .content {
-      position: relative;
-      z-index: 2;
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 14px;
-    }
-    .subject {
+    ${sel} .subject {
       font-family: '${cert.subjectFontFamily}', serif;
       font-size: ${cert.subjectFontSize}px;
       text-align: ${cert.subjectAlign};
@@ -4075,8 +4161,9 @@ export function buildCertificateHtml(params: {
       font-weight: 700;
       margin: 4px 0;
       line-height: 1.35;
+      transform: translateY(${Number(cert.subjectOffsetY) || 0}px);
     }
-    .body-text {
+    ${sel} .body-text {
       font-family: '${cert.bodyFontFamily}', sans-serif;
       font-size: ${cert.bodyFontSize}px;
       text-align: ${cert.bodyAlign};
@@ -4085,8 +4172,9 @@ export function buildCertificateHtml(params: {
       line-height: 1.85;
       font-weight: 600;
       margin: auto 0;
+      transform: translateY(${Number(cert.bodyOffsetY) || 0}px);
     }
-    .handwritten-name-img {
+    ${sel} .handwritten-name-img {
       display: inline-block;
       height: ${cert.handwrittenNameHeight || 74}px;
       max-width: ${cert.handwrittenNameMaxWidth || 320}px;
@@ -4095,49 +4183,15 @@ export function buildCertificateHtml(params: {
       vertical-align: middle;
       margin: 2px 6px;
     }
-    .handwritten-name-fallback {
-      font-weight: 800;
-    }
-    .bottom-row {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-around;
-      gap: 24px;
-      margin-top: 12px;
-    }
-    .sig-item, .stamp-item {
-      text-align: center;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 5px;
-    }
-    .sig-line {
-      width: 130px;
-      height: 26px;
-      border-bottom: 1.5px dashed #64748b;
-    }
-    .sig-title {
-      font-family: 'Cairo', sans-serif;
-      font-size: 12px;
-      font-weight: 800;
-      color: #334155;
-    }
-    .footer-img-wrap {
-      position: relative;
-      z-index: 2;
-      text-align: center;
-      margin-top: 8px;
-    }
-    .footer-img-wrap img {
+    ${sel} .footer-img-wrap img {
       max-width: 100%;
       height: ${cert.footerImageHeight}px;
       object-fit: contain;
     }
-  </style>
-</head>
-<body>
-  <div class="sheet">
+  `;
+
+  const sheetHtml = `
+  <div id="${sheetId}" class="sheet">
     ${bgSrc ? `<img src="${escapePdfHtml(bgSrc)}" class="layer-bg" alt="" />` : ''}
     ${frameSrc ? `<img src="${escapePdfHtml(frameSrc)}" class="layer-frame" alt="" />` : ''}
     ${
@@ -4145,19 +4199,279 @@ export function buildCertificateHtml(params: {
         ? `<div class="student-photo-wrap"><img src="${escapePdfHtml(stuPhotoSrc)}" alt="${escapePdfHtml(summary.studentName)}" /></div>`
         : ''
     }
+    ${freeSigsHtml}
+    ${freeStampsHtml}
     <div class="content">
       <h1 class="subject">${subjectHtml}</h1>
       <div class="body-text">${bodyHtml}</div>
       ${
-        sigsHtml || stampsHtml
-          ? `<div class="bottom-row">${sigsHtml}${stampsHtml}</div>`
+        flowSigsHtml || flowStampsHtml
+          ? `<div class="bottom-row">${flowSigsHtml}${flowStampsHtml}</div>`
           : ''
       }
     </div>
     ${footerSrc ? `<div class="footer-img-wrap"><img src="${escapePdfHtml(footerSrc)}" alt="" /></div>` : ''}
-  </div>
+  </div>`;
+
+  return { scopedCss, sheetHtml, titleText: subjectTitleText };
+}
+
+const CERTIFICATE_BASE_CSS = `
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .layer-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    z-index: 0;
+  }
+  .layer-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .student-photo-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .content {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .handwritten-name-fallback {
+    font-weight: 800;
+  }
+  .bottom-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-around;
+    gap: 24px;
+    margin-top: 12px;
+  }
+  .sig-item, .stamp-item, .free-sig-item, .free-stamp-item {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+  .free-sig-item {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    z-index: 4;
+  }
+  .free-stamp-item {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    z-index: 5;
+  }
+  .sig-line {
+    width: 130px;
+    height: 26px;
+    border-bottom: 1.5px dashed #64748b;
+  }
+  .sig-title {
+    font-family: 'Cairo', sans-serif;
+    font-size: 12px;
+    font-weight: 800;
+    color: #334155;
+  }
+  .footer-img-wrap {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    margin-top: 8px;
+  }
+`;
+
+export function buildCertificateHtml(params: {
+  summary: StudentFullReportSummary;
+  pdfSettings: PdfReportSettings;
+  platformTitle?: string;
+  homeLogoUrl?: string;
+  certConfigOverride?: PdfCertificateConfig;
+}): string {
+  const { summary, pdfSettings } = params;
+  const cert =
+    params.certConfigOverride ||
+    resolveCertificateConfigForStudent(
+      pdfSettings,
+      summary.programId,
+      summary.classroomId
+    );
+  const isLandscape = cert.orientation !== 'portrait';
+  const assets = buildCertificateSheetAssets({
+    summary,
+    cert,
+    sheetId: 'cert-sheet-0',
+    pageBreakAfter: false,
+  });
+
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapePdfHtml(assets.titleText)} - ${escapePdfHtml(summary.studentName)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: 0; }
+    ${CERTIFICATE_BASE_CSS}
+    ${assets.scopedCss}
+  </style>
+</head>
+<body>
+  ${assets.sheetHtml}
 </body>
 </html>`;
+}
+
+export function buildBatchCertificatesHtml(params: {
+  items: Array<{
+    summary: StudentFullReportSummary;
+    certConfigOverride?: PdfCertificateConfig;
+  }>;
+  pdfSettings: PdfReportSettings;
+  batchTitle?: string;
+  defaultOrientation?: 'landscape' | 'portrait';
+}): string {
+  const { items, pdfSettings, batchTitle = 'شهادات الفصل' } = params;
+  if (!items || items.length === 0) return '';
+
+  const firstCert =
+    items[0].certConfigOverride ||
+    resolveCertificateConfigForStudent(
+      pdfSettings,
+      items[0].summary.programId,
+      items[0].summary.classroomId
+    );
+  const fallbackOri =
+    params.defaultOrientation || firstCert.orientation || 'landscape';
+
+  const rendered = items.map((entry, idx) => {
+    const cert =
+      entry.certConfigOverride ||
+      resolveCertificateConfigForStudent(
+        pdfSettings,
+        entry.summary.programId,
+        entry.summary.classroomId
+      );
+    return buildCertificateSheetAssets({
+      summary: entry.summary,
+      cert,
+      sheetId: `cert-sheet-${idx}`,
+      pageBreakAfter: idx < items.length - 1,
+    });
+  });
+
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapePdfHtml(batchTitle)} (${items.length})</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4 ${fallbackOri}; margin: 0; }
+    ${CERTIFICATE_BASE_CSS}
+    ${rendered.map((r) => r.scopedCss).join('\n')}
+  </style>
+</head>
+<body>
+  ${rendered.map((r) => r.sheetHtml).join('\n')}
+</body>
+</html>`;
+}
+
+export async function sendPdfDocumentEmailToStudent(
+  webhookUrl: string,
+  payload: {
+    toEmail: string;
+    subject: string;
+    bodyText: string;
+    bodyHtml?: string;
+    pdfHtml?: string;
+    fileName: string;
+    attachPdf?: boolean;
+    academyName?: string;
+  }
+): Promise<{
+  success: boolean;
+  emailHandled?: boolean;
+  pdfAttached?: boolean;
+  pdfConvertError?: string;
+  remainingQuota?: number;
+  needsScriptUpdate?: boolean;
+  error?: string;
+}> {
+  if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
+    return { success: false, error: 'رابط Google Sheets Webhook غير مضبوط.' };
+  }
+  const cleanEmail = String(payload.toEmail || '').trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { success: false, error: 'البريد الإلكتروني غير صالح أو غير متوفر.' };
+  }
+  try {
+    const res = await fetch(webhookUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'send_pdf_document_email',
+        toEmail: cleanEmail,
+        subject: payload.subject,
+        bodyText: payload.bodyText,
+        bodyHtml: payload.bodyHtml || '',
+        pdfHtml: payload.pdfHtml || '',
+        fileName: payload.fileName,
+        attachPdf: payload.attachPdf !== false,
+        academyName: payload.academyName || 'المنصة التعليمية',
+      }),
+    });
+    const json = await res.json();
+    if (!json || json.emailHandled !== true) {
+      return {
+        success: false,
+        needsScriptUpdate: true,
+        error:
+          'كود Google Apps Script المنشور قديم ولا يدعم إرسال ملفات PDF بالإيميل بعد. انسخ الكود المحدث وانشر New Version.',
+      };
+    }
+    return {
+      success: Boolean(json.success),
+      emailHandled: true,
+      pdfAttached: Boolean(json.pdfAttached),
+      pdfConvertError: json.pdfConvertError ? String(json.pdfConvertError) : undefined,
+      remainingQuota:
+        typeof json.remainingQuota === 'number' ? json.remainingQuota : undefined,
+      error: json.error ? String(json.error) : undefined,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'تعذر الاتصال بخادم البريد في Google Apps Script.',
+    };
+  }
 }
 
 export async function printHtmlViaIframe(html: string): Promise<void> {
