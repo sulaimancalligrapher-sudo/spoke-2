@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  Globe,
   LogIn,
   Menu,
   PackageSearch,
@@ -26,6 +27,12 @@ import {
 } from '../../utils/storeSheets';
 import { getDirectImageUrl } from '../../utils/mediaUrl';
 import { getSavedPortalBotUsername } from '../../utils/portalSheets';
+import type { SupportedLang } from '../../utils/translations';
+import {
+  getLocalizedStoreProductName,
+  getLocalizedStoreSetting,
+  getStoreUiText,
+} from '../../utils/storeI18n';
 import { StorefrontView } from './StorefrontView';
 import { OrdersTrackingView } from './OrdersTrackingView';
 import { ProductModal } from './ProductModal';
@@ -41,6 +48,8 @@ interface StorePortalShellProps {
   initialToast?: string | null;
   onClearInitialToast?: () => void;
   webhookUrl: string;
+  lang?: SupportedLang;
+  onSelectLang?: (lang: SupportedLang) => void;
   onBackToPortal: () => void;
   onOpenStage1Registration: (programTitle?: string) => void;
   onOpenStudentLogin: () => void;
@@ -55,10 +64,21 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   initialToast,
   onClearInitialToast,
   webhookUrl,
+  lang,
+  onSelectLang,
   onBackToPortal,
   onOpenStage1Registration,
   onOpenStudentLogin,
 }) => {
+  const [fallbackLang, setFallbackLang] = useState<SupportedLang>('ar');
+  const activeLang: SupportedLang = lang || fallbackLang;
+  const handleChangeLang = (nextLang: SupportedLang) => {
+    setFallbackLang(nextLang);
+    onSelectLang?.(nextLang);
+  };
+
+  const tUi = (key: string) => getStoreUiText(storeData.settings, key, activeLang);
+
   const [activeView, setActiveView] = useState<'store' | 'orders'>(initialView);
   const [cart, setCart] = useState<StoreCartEntry[]>(() => getLocalStoreCart());
   const [favorites, setFavorites] = useState<string[]>(() => getLocalStoreFavorites());
@@ -118,7 +138,8 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
       return next;
     });
 
-    showToast(`تمت إضافة «${product.name}» إلى السلة`);
+    const pName = getLocalizedStoreProductName(product, activeLang);
+    showToast(`${tUi('toast_added_prefix')} «${pName}» ${tUi('toast_added_suffix')}`);
   };
 
   const handleUpdateQty = (key: string, qty: number) => {
@@ -186,29 +207,34 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
 
   const totalCartItems = useMemo(() => cart.reduce((sum, x) => sum + x.qty, 0), [cart]);
   const botUsername = portalData.settings?.telegramBotUsername || getSavedPortalBotUsername();
+  const storeDisplayName = getLocalizedStoreSetting(storeData.settings, 'store_name', activeLang);
+  const announcementText = getLocalizedStoreSetting(storeData.settings, 'announcement_text', activeLang);
 
   return (
-    <div className="min-h-screen bg-[#F8FAF9] text-slate-800 font-cairo flex flex-col" dir="rtl">
+    <div
+      className="min-h-screen bg-[#F8FAF9] text-slate-800 font-cairo flex flex-col"
+      dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+    >
       {/* Announcement Ribbon */}
-      {storeData.settings.announcement_text && (
+      {announcementText && (
         <div className="bg-emerald-950 text-emerald-50 text-xs font-semibold py-2 px-4 text-center">
-          <span>{storeData.settings.announcement_text}</span>
+          <span>{announcementText}</span>
         </div>
       )}
 
       {/* 3-Zone Top Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Zone 1: Brand + Back to Public Portal */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={onBackToPortal}
               className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              title="العودة للبوابة العامة"
+              title={tUi('header_home_portal')}
             >
-              <ArrowRight className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">البوابة الرئيسية</span>
+              <ArrowRight className={`w-3.5 h-3.5 ${activeLang !== 'ar' ? 'rotate-180' : ''}`} />
+              <span className="hidden sm:inline">{tUi('header_home_portal')}</span>
             </button>
 
             <button
@@ -219,12 +245,12 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
               {portalData.settings?.logoUrl ? (
                 <img
                   src={getDirectImageUrl(portalData.settings.logoUrl)}
-                  alt={storeData.settings.store_name}
+                  alt={storeDisplayName}
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 rounded-xl object-cover border border-slate-200 shrink-0"
                 />
               ) : null}
-              <span className="truncate">{storeData.settings.store_name}</span>
+              <span className="truncate">{storeDisplayName}</span>
             </button>
           </div>
 
@@ -240,7 +266,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
                 activeView === 'store' ? 'text-emerald-800 font-extrabold' : 'hover:text-emerald-800'
               }`}
             >
-              المنتجات والبرامج
+              {tUi('nav_store')}
             </button>
             <button
               type="button"
@@ -253,26 +279,48 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
               }`}
             >
               <PackageSearch className="w-4 h-4" />
-              <span>تتبع الطلبات</span>
+              <span>{tUi('nav_orders')}</span>
             </button>
           </nav>
 
-          {/* Zone 3: Student Login + Cart Button */}
+          {/* Zone 3: Language Switcher + Student Login + Cart Button */}
           <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-extrabold"
+              role="group"
+              aria-label="Language"
+            >
+              <Globe className="w-3.5 h-3.5 text-slate-400 mx-1 hidden sm:block" />
+              {(['ar', 'th', 'en'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleChangeLang(code)}
+                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                    activeLang === code
+                      ? 'bg-emerald-800 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {code === 'ar' ? 'AR' : code === 'th' ? 'TH' : 'EN'}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={onOpenStudentLogin}
               className="hidden sm:inline-flex px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold items-center gap-1.5 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 text-emerald-700" />
-              <span>بوابة المشتركين</span>
+              <span>{tUi('nav_student_portal')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setCartOpen(true)}
-              aria-label="سلة التسوق"
-              title="سلة التسوق"
+              aria-label={tUi('cart_label')}
+              title={tUi('cart_label')}
               className="relative p-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white inline-flex items-center justify-center cursor-pointer"
             >
               <ShoppingCart className="w-5 h-5 text-amber-300" />
@@ -287,7 +335,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-700 cursor-pointer"
-              aria-label="القائمة"
+              aria-label={tUi('menu_label')}
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -308,7 +356,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
                   activeView === 'store' ? 'bg-emerald-800 text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
-                المنتجات والبرامج
+                {tUi('nav_store')}
               </button>
               <button
                 type="button"
@@ -320,7 +368,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
                   activeView === 'orders' ? 'bg-emerald-800 text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
-                تتبع الطلبات
+                {tUi('nav_orders')}
               </button>
             </div>
             <button
@@ -331,7 +379,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
               }}
               className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
             >
-              بوابة المشتركين
+              {tUi('nav_student_portal')}
             </button>
           </div>
         )}
@@ -344,6 +392,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             savedOrders={savedOrders}
             settings={storeData.settings}
             webhookUrl={webhookUrl}
+            lang={activeLang}
             onUpdateSavedOrder={handleUpdateSavedOrder}
           />
         ) : (
@@ -352,6 +401,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             portalPrograms={portalPrograms}
             favorites={favorites}
             botUsername={botUsername}
+            lang={activeLang}
             onSelectProduct={(p) => setSelectedProduct(p)}
             onQuickAdd={(p) => handleAddToCart(p)}
             onToggleFavorite={handleToggleFavorite}
@@ -375,6 +425,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           category={storeData.categories.find((c) => c.id === selectedProduct.category_id)}
           settings={storeData.settings}
           botUsername={botUsername}
+          lang={activeLang}
           isFavorite={favorites.includes(selectedProduct.id)}
           onToggleFavorite={handleToggleFavorite}
           onClose={() => setSelectedProduct(null)}
@@ -389,6 +440,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           recommendedProducts={recommendedForActiveProgram}
           botUsername={botUsername}
           webhookUrl={webhookUrl}
+          lang={activeLang}
           onAddToCart={(prod) => handleAddToCart(prod)}
           onEnrolled={handleProgramEnrolled}
           onOpenStage1Onboarding={(title) => onOpenStage1Registration(title)}
@@ -402,6 +454,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
         storeData={storeData}
         webhookUrl={webhookUrl}
         botUsername={botUsername}
+        lang={activeLang}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}

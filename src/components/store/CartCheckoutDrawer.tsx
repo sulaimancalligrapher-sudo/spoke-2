@@ -20,8 +20,17 @@ import type {
 import {
   createStoreOrderInSheets,
   evaluateStoreCoupon,
+  parseProductVariants,
   resolveVariantUnitPrice,
 } from '../../utils/storeSheets';
+import type { SupportedLang } from '../../utils/translations';
+import {
+  getLocalizedStoreCityDays,
+  getLocalizedStoreCityName,
+  getLocalizedStoreProductName,
+  getLocalizedStoreVariantLabel,
+  getStoreUiText,
+} from '../../utils/storeI18n';
 import { StoreImage } from './StoreImage';
 
 interface CartCheckoutDrawerProps {
@@ -30,6 +39,7 @@ interface CartCheckoutDrawerProps {
   storeData: StorePublicData;
   webhookUrl: string;
   botUsername?: string;
+  lang?: SupportedLang;
   onClose: () => void;
   onUpdateQty: (key: string, qty: number) => void;
   onRemoveItem: (key: string) => void;
@@ -43,6 +53,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   storeData,
   webhookUrl,
   botUsername,
+  lang = 'ar',
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -50,6 +61,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   onOrderCreated,
 }) => {
   const { settings, cities, coupons } = storeData;
+  const tUi = (key: string) => getStoreUiText(settings, key, lang);
   const activeCities = useMemo(() => cities.filter((c) => c.is_active), [cities]);
 
   const [step, setStep] = useState<'cart' | 'checkout' | 'receipt'>('cart');
@@ -72,14 +84,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const [tgNotified, setTgNotified] = useState(false);
   const [copiedIban, setCopiedIban] = useState(false);
 
-  // Sync default city when activeCities changes
   useEffect(() => {
     if (!customerCity && activeCities.length > 0) {
       setCustomerCity(activeCities[0].name);
     }
   }, [activeCities, customerCity]);
 
-  // Pre-fill Telegram info if opened inside Telegram Mini App
   useEffect(() => {
     const tg = (window as unknown as {
       Telegram?: { WebApp?: { initDataUnsafe?: { user?: { first_name?: string; last_name?: string; username?: string } } } };
@@ -105,7 +115,6 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     [items]
   );
 
-  // Re-evaluate coupon when subtotal changes
   const activeCouponDiscount = useMemo(() => {
     if (!appliedCoupon) return 0;
     const check = evaluateStoreCoupon(coupons, appliedCoupon.code, subtotal, settings.currency);
@@ -185,7 +194,14 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       });
 
       if (!res.success || !res.order) {
-        setErrorMsg(res.error || 'تعذر إرسال الطلب حالياً، يرجى المحاولة مرة أخرى.');
+        setErrorMsg(
+          res.error ||
+            (lang === 'th'
+              ? 'ไม่สามารถส่งคำสั่งซื้อได้ในขณะนี้'
+              : lang === 'en'
+              ? 'Unable to place order right now, please try again.'
+              : 'تعذر إرسال الطلب حالياً، يرجى المحاولة مرة أخرى.')
+        );
         return;
       }
 
@@ -202,9 +218,19 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     }
   };
 
+  const selectedCityDisplayName = selectedCityZone
+    ? getLocalizedStoreCityName(selectedCityZone, lang)
+    : customerCity;
+
+  const receiptCityZone = receipt ? cities.find((c) => c.name === receipt.customer_city) : undefined;
+  const receiptCityDisplay = receiptCityZone
+    ? getLocalizedStoreCityName(receiptCityZone, lang)
+    : receipt?.customer_city || '';
+
   return (
     <div
       className="fixed inset-0 z-[95] flex justify-end bg-slate-950/60 backdrop-blur-xs"
+      dir={lang === 'ar' ? 'rtl' : 'ltr'}
       onClick={handleClose}
     >
       <div
@@ -217,17 +243,17 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             <ShoppingCart className="h-5 w-5 text-emerald-800" />
             <h2 className="text-base font-extrabold text-slate-900">
               {step === 'cart'
-                ? `سلة التسوق (${items.reduce((s, x) => s + x.qty, 0)})`
+                ? `${tUi('cart_label')} (${items.reduce((s, x) => s + x.qty, 0)})`
                 : step === 'checkout'
-                ? 'إتمام الطلب والشحن'
-                : 'تأكيد الطلب'}
+                ? tUi('checkout_title')
+                : tUi('receipt_title')}
             </h2>
           </div>
           <button
             type="button"
             onClick={handleClose}
             className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-            aria-label="إغلاق"
+            aria-label={tUi('close_label')}
           >
             <X className="h-5 w-5" />
           </button>
@@ -239,9 +265,11 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             <div className="space-y-5 py-3">
               <div className="flex flex-col items-center text-center space-y-2">
                 <CheckCircle2 className="h-14 w-14 text-emerald-700" />
-                <h3 className="text-xl font-extrabold text-slate-900">تم استلام طلبك بنجاح!</h3>
+                <h3 className="text-xl font-extrabold text-slate-900">
+                  {tUi('receipt_success_heading')}
+                </h3>
                 <p className="text-sm text-slate-600">
-                  رقم الطلب المرجعي:{' '}
+                  {tUi('ref_number_label')}{' '}
                   <span className="font-mono font-extrabold text-slate-900 select-all">
                     {receipt.id}
                   </span>
@@ -250,35 +278,39 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5 text-sm shadow-xs">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">العميل:</span>
+                  <span className="text-slate-500">{tUi('customer_label')}</span>
                   <span className="font-bold text-slate-900">{receipt.customer_name}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">الجوال:</span>
+                  <span className="text-slate-500">{tUi('phone_label')}</span>
                   <span className="tabular-nums font-bold text-slate-900" dir="ltr">
                     {receipt.customer_phone}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">المدينة:</span>
-                  <span className="font-bold text-slate-900">{receipt.customer_city}</span>
+                  <span className="text-slate-500">{tUi('city_label')}</span>
+                  <span className="font-bold text-slate-900">{receiptCityDisplay}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">طريقة الدفع:</span>
+                  <span className="text-slate-500">{tUi('payment_method_label')}</span>
                   <span className="font-bold text-slate-900">
-                    {receipt.payment_method === 'bank_transfer' ? 'تحويل بنكي' : 'الدفع عند الاستلام'}
+                    {receipt.payment_method === 'bank_transfer'
+                      ? tUi('bank_transfer_title')
+                      : tUi('cod_label')}
                   </span>
                 </div>
                 {receipt.discount_amount > 0 && (
                   <div className="flex justify-between text-emerald-700 font-bold">
-                    <span>الخصم ({receipt.coupon_code}):</span>
+                    <span>
+                      {tUi('coupon_discount_label')} ({receipt.coupon_code}):
+                    </span>
                     <span className="tabular-nums">
                       -{receipt.discount_amount} {settings.currency}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between border-t border-slate-200 pt-2.5 text-base">
-                  <span className="font-extrabold text-slate-900">الإجمالي:</span>
+                  <span className="font-extrabold text-slate-900">{tUi('total_label')}</span>
                   <span className="font-extrabold text-emerald-900 tabular-nums">
                     {receipt.total} {settings.currency}
                   </span>
@@ -286,22 +318,20 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               </div>
 
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950 font-semibold leading-relaxed">
-                {tgNotified
-                  ? 'تم إرسال إشعار فوري للإدارة عبر تيليجرام، ويمكنك متابعة حالة الشحن من تبويب «تتبع الطلبات» في أي وقت.'
-                  : 'تم حفظ الطلب في سجل طلباتك، ويمكنك متابعة حالته في أي وقت عبر رقم الطلب ورقم الجوال.'}
+                {tgNotified ? tUi('order_tg_notified') : tUi('order_saved_note')}
               </div>
 
               {tgHandle && (
                 <a
                   href={`https://t.me/${tgHandle}?text=${encodeURIComponent(
-                    `مرحباً، أرسلت طلباً برقم ${receipt.id} بمبلغ ${receipt.total} ${settings.currency}`
+                    `Order ${receipt.id} · ${receipt.total} ${settings.currency}`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-sky-700 transition-colors"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  <span>تأكيد ومتابعة الطلب عبر تيليجرام</span>
+                  <span>{tUi('tg_follow_order_btn')}</span>
                 </a>
               )}
 
@@ -310,19 +340,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 onClick={handleClose}
                 className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
               >
-                متابعة التسوق
+                {tUi('continue_shopping_btn')}
               </button>
             </div>
           ) : items.length === 0 ? (
             <div className="flex h-64 flex-col items-center justify-center text-center space-y-3">
               <ShoppingCart className="h-12 w-12 text-slate-300" />
-              <p className="text-sm font-bold text-slate-500">سلة المشتريات فارغة حالياً.</p>
+              <p className="text-sm font-bold text-slate-500">{tUi('cart_empty')}</p>
             </div>
           ) : step === 'cart' ? (
             <div className="space-y-4">
               <div className="space-y-3">
                 {items.map((item) => {
                   const unitPrice = resolveVariantUnitPrice(item.product, item.variant);
+                  const prodName = getLocalizedStoreProductName(item.product, lang);
+                  const matchedVar = parseProductVariants(item.product.variants).find(
+                    (v) => v.label === item.variant
+                  );
+                  const variantDisplay = matchedVar
+                    ? getLocalizedStoreVariantLabel(matchedVar, lang)
+                    : item.variant;
                   return (
                     <div
                       key={item.key}
@@ -331,26 +368,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shrink-0">
                         <StoreImage
                           src={item.product.image_url}
-                          alt={item.product.name}
+                          alt={prodName}
                           aspectClass="w-full h-full"
                         />
                       </div>
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex items-start justify-between gap-2">
                           <h3 className="text-xs font-extrabold text-slate-900 truncate">
-                            {item.product.name}
+                            {prodName}
                           </h3>
                           <button
                             type="button"
                             onClick={() => onRemoveItem(item.key)}
                             className="text-slate-400 hover:text-rose-600 cursor-pointer p-0.5"
-                            aria-label="حذف"
+                            aria-label="Remove"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        {item.variant && (
-                          <p className="text-[11px] text-slate-500 font-semibold">{item.variant}</p>
+                        {variantDisplay && (
+                          <p className="text-[11px] text-slate-500 font-semibold">{variantDisplay}</p>
                         )}
                         <div className="flex items-center justify-between pt-1">
                           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50">
@@ -358,7 +395,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                               type="button"
                               onClick={() => onUpdateQty(item.key, item.qty - 1)}
                               className="px-2 py-1 text-slate-700 hover:bg-slate-200/70 cursor-pointer"
-                              aria-label="إنقاص"
+                              aria-label={tUi('decrease_qty')}
                             >
                               <Minus className="h-3 w-3" />
                             </button>
@@ -369,7 +406,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                               type="button"
                               onClick={() => onUpdateQty(item.key, item.qty + 1)}
                               className="px-2 py-1 text-slate-700 hover:bg-slate-200/70 cursor-pointer"
-                              aria-label="زيادة"
+                              aria-label={tUi('increase_qty')}
                             >
                               <Plus className="h-3 w-3" />
                             </button>
@@ -388,7 +425,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2 shadow-xs">
                 <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
                   <Tag className="h-3.5 w-3.5 text-amber-600" />
-                  <span>هل لديك كوبون خصم؟</span>
+                  <span>{tUi('coupon_question')}</span>
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -403,7 +440,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     onClick={handleApplyCoupon}
                     className="rounded-xl bg-slate-900 hover:bg-emerald-900 px-3.5 py-2 text-xs font-extrabold text-white cursor-pointer"
                   >
-                    تطبيق
+                    {tUi('coupon_apply')}
                   </button>
                 </div>
                 {couponMessage && (
@@ -426,19 +463,23 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               )}
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الاسم الكامل *</label>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  {tUi('full_name_label')}
+                </label>
                 <input
                   required
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="الاسم الثلاثي"
+                  placeholder={tUi('full_name_placeholder')}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">رقم الجوال *</label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    {tUi('phone_label')}
+                  </label>
                   <input
                     required
                     type="tel"
@@ -451,7 +492,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
-                    معرف تيليجرام (اختياري)
+                    {tUi('tg_username_label')}
                   </label>
                   <input
                     dir="ltr"
@@ -465,7 +506,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  المدينة ومنطقة التوصيل *
+                  {tUi('delivery_city_label')}
                 </label>
                 <select
                   required
@@ -476,58 +517,75 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   {activeCities.length > 0 ? (
                     activeCities.map((c) => (
                       <option key={c.id} value={c.name}>
-                        {c.name} (توصيل {c.delivery_fee} {settings.currency} · {c.estimated_days})
+                        {getLocalizedStoreCityName(c, lang)} ({c.delivery_fee} {settings.currency} ·{' '}
+                        {getLocalizedStoreCityDays(c, lang)})
                       </option>
                     ))
                   ) : (
-                    <option value="الرياض">التوصيل القياسي ({settings.default_delivery_fee} {settings.currency})</option>
+                    <option value="الرياض">
+                      {lang === 'th'
+                        ? `จัดส่งมาตรฐาน (${settings.default_delivery_fee} ${settings.currency})`
+                        : lang === 'en'
+                        ? `Standard Delivery (${settings.default_delivery_fee} ${settings.currency})`
+                        : `التوصيل القياسي (${settings.default_delivery_fee} ${settings.currency})`}
+                    </option>
                   )}
                 </select>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">العنوان التفصيلي *</label>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  {tUi('address_label')}
+                </label>
                 <textarea
                   required
                   rows={2}
                   value={customerAddress}
                   onChange={(e) => setCustomerAddress(e.target.value)}
-                  placeholder="الحي، اسم الشارع، أقرب معلم"
+                  placeholder={tUi('address_placeholder')}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
                 />
               </div>
 
               {/* Payment Method */}
               <div className="space-y-2 pt-1">
-                <label className="block text-xs font-extrabold text-slate-900">طريقة الدفع</label>
+                <label className="block text-xs font-extrabold text-slate-900">
+                  {tUi('payment_method_label')}
+                </label>
                 <div className="grid grid-cols-2 gap-2.5">
                   {settings.cod_enabled && (
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('cod')}
-                      className={`rounded-xl border p-3 text-right cursor-pointer transition-colors ${
+                      className={`rounded-xl border p-3 ${
+                        lang === 'ar' ? 'text-right' : 'text-left'
+                      } cursor-pointer transition-colors ${
                         paymentMethod === 'cod'
                           ? 'border-emerald-800 bg-emerald-50 ring-1 ring-emerald-800'
                           : 'border-slate-300 bg-white'
                       }`}
                     >
                       <span className="block text-xs font-extrabold text-slate-900">
-                        الدفع عند الاستلام
+                        {tUi('cod_label')}
                       </span>
-                      <span className="block text-[11px] text-slate-500 mt-0.5">نقداً للمندوب</span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">{tUi('cod_sub')}</span>
                     </button>
                   )}
                   {settings.bank_transfer_enabled && (
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('bank_transfer')}
-                      className={`rounded-xl border p-3 text-right cursor-pointer transition-colors ${
+                      className={`rounded-xl border p-3 ${
+                        lang === 'ar' ? 'text-right' : 'text-left'
+                      } cursor-pointer transition-colors ${
                         paymentMethod === 'bank_transfer'
                           ? 'border-emerald-800 bg-emerald-50 ring-1 ring-emerald-800'
                           : 'border-slate-300 bg-white'
                       }`}
                     >
-                      <span className="block text-xs font-extrabold text-slate-900">تحويل بنكي</span>
+                      <span className="block text-xs font-extrabold text-slate-900">
+                        {tUi('bank_transfer_sub')}
+                      </span>
                       <span className="block text-[11px] text-slate-500 mt-0.5">
                         {settings.bank_name}
                       </span>
@@ -552,13 +610,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
-                        <span>{copiedIban ? 'تم النسخ' : 'نسخ'}</span>
+                        <span>{copiedIban ? tUi('copied_btn') : tUi('copy_btn')}</span>
                       </button>
                     </div>
                     <input
                       value={bankReference}
                       onChange={(e) => setBankReference(e.target.value)}
-                      placeholder="رقم مرجع الحوالة أو اسم المحول (اختياري)"
+                      placeholder={tUi('bank_ref_placeholder')}
                       className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
                     />
                   </div>
@@ -567,12 +625,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  ملاحظات الطلب (اختياري)
+                  {tUi('order_notes_label')}
                 </label>
                 <input
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="ملاحظات للمندوب أو تغليف خاص"
+                  placeholder={tUi('order_notes_placeholder')}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-emerald-700 focus:outline-none"
                 />
               </div>
@@ -585,14 +643,16 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           <div className="border-t border-slate-200 bg-white p-5 space-y-3">
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-slate-600">
-                <span>المجموع الفرعي</span>
+                <span>{tUi('subtotal_label')}</span>
                 <span className="tabular-nums font-bold text-slate-900">
                   {subtotal} {settings.currency}
                 </span>
               </div>
               {activeCouponDiscount > 0 && (
                 <div className="flex justify-between text-emerald-700 font-bold">
-                  <span>خصم الكوبون ({appliedCoupon?.code})</span>
+                  <span>
+                    {tUi('coupon_discount_label')} ({appliedCoupon?.code})
+                  </span>
                   <span className="tabular-nums">
                     -{activeCouponDiscount} {settings.currency}
                   </span>
@@ -600,19 +660,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               )}
               <div className="flex justify-between text-slate-600">
                 <span>
-                  رسوم التوصيل {step === 'checkout' && customerCity ? `(${customerCity})` : ''}
+                  {tUi('delivery_fee_label')}{' '}
+                  {step === 'checkout' && selectedCityDisplayName ? `(${selectedCityDisplayName})` : ''}
                 </span>
                 <span className="tabular-nums font-bold text-slate-900">
-                  {deliveryFee === 0 ? 'مجاني' : `${deliveryFee} ${settings.currency}`}
+                  {deliveryFee === 0 ? tUi('free_label') : `${deliveryFee} ${settings.currency}`}
                 </span>
               </div>
               {effectiveFreeMin > 0 && subtotal < effectiveFreeMin && (
                 <p className="text-[11px] font-bold text-amber-700">
-                  أضف منتجات بقيمة {effectiveFreeMin - subtotal} {settings.currency} للحصول على شحن مجاني!
+                  {tUi('free_shipping_add_prefix')} {effectiveFreeMin - subtotal} {settings.currency}{' '}
+                  {tUi('free_shipping_add_suffix')}
                 </p>
               )}
               <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-extrabold text-slate-900">
-                <span>الإجمالي النهائي</span>
+                <span>{tUi('final_total_label')}</span>
                 <span className="tabular-nums text-emerald-900">
                   {total} {settings.currency}
                 </span>
@@ -625,7 +687,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 onClick={() => setStep('checkout')}
                 className="w-full rounded-xl bg-emerald-800 hover:bg-emerald-900 py-3.5 text-sm font-extrabold text-white transition-colors cursor-pointer"
               >
-                متابعة لإتمام الطلب
+                {tUi('proceed_checkout_btn')}
               </button>
             ) : (
               <div className="flex gap-2">
@@ -634,7 +696,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   onClick={() => setStep('cart')}
                   className="rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-extrabold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  رجوع للسلة
+                  {tUi('back_to_cart_btn')}
                 </button>
                 <button
                   type="submit"
@@ -642,7 +704,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   disabled={submitting}
                   className="flex-1 rounded-xl bg-emerald-800 hover:bg-emerald-900 py-3 text-sm font-extrabold text-white transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  {submitting ? 'جاري إرسال الطلب...' : 'تأكيد وإرسال الطلب'}
+                  {submitting ? tUi('sending_order') : tUi('confirm_send_order_btn')}
                 </button>
               </div>
             )}

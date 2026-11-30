@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FolderTree,
   GraduationCap,
+  Languages,
   LayoutDashboard,
   MapPin,
   Package,
@@ -51,6 +52,7 @@ import {
 } from '../../utils/portalSheets';
 import { StoreImage } from './StoreImage';
 import { ProductFormModal } from './ProductFormModal';
+import { StoreTranslationsTab, countMissingStoreTranslations } from './StoreTranslationsTab';
 
 interface StoreAdminManagerProps {
   storeData: StorePublicData;
@@ -62,6 +64,7 @@ interface StoreAdminManagerProps {
   onRefreshProgramRequests: () => void;
   onRefreshRegistrants?: () => void;
   webhookUrl: string;
+  geminiApiKey?: string;
   onOpenStorePreview?: () => void;
 }
 
@@ -72,7 +75,8 @@ type StoreAdminTab =
   | 'orders'
   | 'catalog'
   | 'marketing'
-  | 'settings';
+  | 'settings'
+  | 'translations';
 
 const ORDER_STATUS_META: Record<StoreOrderStatus, { label: string; cls: string }> = {
   pending: { label: 'قيد المراجعة', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -98,6 +102,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   onRefreshProgramRequests,
   onRefreshRegistrants,
   webhookUrl,
+  geminiApiKey,
   onOpenStorePreview,
 }) => {
   const [tab, setTab] = useState<StoreAdminTab>('overview');
@@ -150,6 +155,11 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         .filter((i) => i.section === 'programs')
         .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
     [portalData.items]
+  );
+
+  const missingStoreTrCount = useMemo(
+    () => countMissingStoreTranslations(storeData, portalPrograms),
+    [storeData, portalPrograms]
   );
 
   const storeProgramRequests = useMemo(
@@ -396,6 +406,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     { id: 'catalog', label: 'الأقسام والبانرات', icon: <FolderTree className="w-3.5 h-3.5" /> },
     { id: 'marketing', label: 'الكوبونات والتوصيل', icon: <Tag className="w-3.5 h-3.5" /> },
     { id: 'settings', label: 'إعدادات المتجر', icon: <SettingsIcon className="w-3.5 h-3.5" /> },
+    { id: 'translations', label: '🌐 الترجمة', icon: <Languages className="w-3.5 h-3.5" />, badge: missingStoreTrCount || undefined },
   ];
 
   return (
@@ -1714,6 +1725,38 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* TAB 8: STORE TRANSLATIONS */}
+      {tab === 'translations' && (
+        <StoreTranslationsTab
+          storeData={storeData}
+          onUpdateStoreData={onUpdateStoreData}
+          portalData={portalData}
+          onUpdatePortalData={onUpdatePortalData}
+          portalPrograms={portalPrograms}
+          geminiApiKey={geminiApiKey}
+          busy={busy}
+          onSaveAllTranslations={async (nextStore, nextPortal) => {
+            setBusy(true);
+            setBanner(null);
+            try {
+              const [storeRes, portalRes] = await Promise.all([
+                saveStoreDataToSheets(webhookUrl, nextStore),
+                savePortalDataToSheets(webhookUrl, nextPortal),
+              ]);
+              setBanner({
+                success: storeRes.success && portalRes.success,
+                text:
+                  storeRes.success && portalRes.success
+                    ? 'تم حفظ ومزامنة جميع ترجمات المتجر والبرامج إلى الشيت بنجاح!'
+                    : storeRes.message || portalRes.message,
+              });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
       )}
 
       {/* Product Add/Edit Modal */}

@@ -24,6 +24,11 @@ import {
   Film,
   Calendar,
   Layers,
+  Languages,
+  Sparkles as AiSparkles,
+  Search,
+  Loader2,
+  RotateCcw,
 } from 'lucide-react';
 import { HomeBlockType, HomeContentBlock, HomeNavbarControls, HomeSlideItem } from '../types';
 import {
@@ -32,10 +37,21 @@ import {
   sanitizeExternalUrl,
   NAVBAR_CONTROLS_BLOCK_ID,
   DEFAULT_HOME_NAVBAR_CONTROLS,
+  DEFAULT_HOME_UI_TEXTS,
+  HOME_UI_TEXT_METADATA,
+  HomeUiTextsMap,
+  extractHomeUiTexts,
   extractHomeNavbarControls,
+  getLocalHomeUiTexts,
+  saveLocalHomeUiTexts,
   stripSystemHomeBlocks,
   mergeHomeNavbarControlsIntoBlocks,
 } from '../utils/googleSheets';
+import {
+  SupportedLang,
+  translateBatchWithAI,
+  translateSingleWithAI,
+} from '../utils/translations';
 import { CourseProgram, PROGRAM_COLOR_META } from '../utils/courseSchedule';
 import { getDirectImageUrl } from '../utils/mediaUrl';
 import { getPlayableVideoInfo } from '../video/videoSheets';
@@ -117,7 +133,35 @@ const BLOCK_TYPE_META: Record<
 // 1. STUDENT LANDING SHOWCASE (عرض كتل محتوى الصفحة الرئيسية)
 // =========================================================================
 
-const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
+function pickLocalizedHomeText(
+  ar: string | undefined,
+  th: string | undefined,
+  en: string | undefined,
+  lang: SupportedLang
+): string {
+  const cleanAr = String(ar || '').trim();
+  if (lang === 'th') return String(th || '').trim() || cleanAr;
+  if (lang === 'en') return String(en || '').trim() || cleanAr;
+  return cleanAr;
+}
+
+function getHomeStaticUiLabel(
+  uiTexts: HomeUiTextsMap,
+  key: string,
+  lang: SupportedLang
+): string {
+  const entry = uiTexts[key] || DEFAULT_HOME_UI_TEXTS[key];
+  if (!entry) return '';
+  if (lang === 'th') return (entry.th || entry.ar || '').trim();
+  if (lang === 'en') return (entry.en || entry.ar || '').trim();
+  return (entry.ar || '').trim();
+}
+
+const SlideshowCard: React.FC<{
+  block: HomeContentBlock;
+  lang: SupportedLang;
+  uiTexts: HomeUiTextsMap;
+}> = ({ block, lang, uiTexts }) => {
   const slides = block.slides || [];
   const [activeIdx, setActiveIdx] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -140,13 +184,29 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
   const safeSlideLink = sanitizeExternalUrl(current.linkUrl);
   const accent = ACCENT_META[block.accentColor || 'indigo'];
 
+  const blockTitle = pickLocalizedHomeText(block.title, block.titleTh, block.titleEn, lang);
+  const blockBody = pickLocalizedHomeText(block.body, block.bodyTh, block.bodyEn, lang);
+  const blockBadge = pickLocalizedHomeText(block.badgeText, block.badgeTextTh, block.badgeTextEn, lang);
+  const blockBtn = pickLocalizedHomeText(
+    block.buttonLabel,
+    block.buttonLabelTh,
+    block.buttonLabelEn,
+    lang
+  );
+  const slideCaption = pickLocalizedHomeText(
+    current.caption,
+    current.captionTh,
+    current.captionEn,
+    lang
+  );
+
   return (
     <div
       className={`rounded-3xl border shadow-lg overflow-hidden ${accent.cardCls}`}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      {(block.title || block.badgeText) && (
+      {(blockTitle || blockBadge) && (
         <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span className={`w-9 h-9 rounded-xl flex items-center justify-center ${accent.iconBgCls}`}>
@@ -154,14 +214,14 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
             </span>
             <div>
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                {block.title}
+                {blockTitle}
               </h3>
-              {block.body && <p className="text-xs text-slate-500 font-semibold">{block.body}</p>}
+              {blockBody && <p className="text-xs text-slate-500 font-semibold">{blockBody}</p>}
             </div>
           </div>
-          {block.badgeText && (
+          {blockBadge && (
             <span className={`px-3 py-1 rounded-xl text-[11px] font-extrabold border ${accent.badgeCls}`}>
-              {block.badgeText}
+              {blockBadge}
             </span>
           )}
         </div>
@@ -170,15 +230,15 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
       <div className="relative bg-slate-950 aspect-[16/9] sm:aspect-[21/9] w-full overflow-hidden">
         <img
           src={imgSrc}
-          alt={current.caption || block.title || 'صورة العرض'}
+          alt={slideCaption || blockTitle || getHomeStaticUiLabel(uiTexts, 'slide_alt_fallback', lang)}
           className="w-full h-full object-cover"
           loading="lazy"
         />
         <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-slate-950/90 via-slate-950/45 to-transparent p-4 sm:p-5 flex flex-wrap items-end justify-between gap-3">
           <div className="text-white space-y-1 max-w-2xl">
-            {current.caption && (
+            {slideCaption && (
               <p className="text-xs sm:text-sm font-bold leading-relaxed drop-shadow-xs">
-                {current.caption}
+                {slideCaption}
               </p>
             )}
           </div>
@@ -189,7 +249,7 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
               rel="noopener noreferrer"
               className="px-3.5 py-2 rounded-xl bg-white/95 hover:bg-white text-slate-900 text-xs font-extrabold flex items-center gap-1.5 shadow-md transition-transform hover:scale-105"
             >
-              <span>{block.buttonLabel || 'فتح الرابط'}</span>
+              <span>{blockBtn || getHomeStaticUiLabel(uiTexts, 'open_link', lang)}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
@@ -201,7 +261,7 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
               type="button"
               onClick={() => setActiveIdx((prev) => (prev - 1 + slides.length) % slides.length)}
               className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white flex items-center justify-center border border-white/20 cursor-pointer"
-              aria-label="الشريحة السابقة"
+              aria-label={getHomeStaticUiLabel(uiTexts, 'prev_slide', lang)}
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -209,7 +269,7 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
               type="button"
               onClick={() => setActiveIdx((prev) => (prev + 1) % slides.length)}
               className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white flex items-center justify-center border border-white/20 cursor-pointer"
-              aria-label="الشريحة التالية"
+              aria-label={getHomeStaticUiLabel(uiTexts, 'next_slide', lang)}
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -222,7 +282,7 @@ const SlideshowCard: React.FC<{ block: HomeContentBlock }> = ({ block }) => {
                   className={`h-2 rounded-full transition-all cursor-pointer ${
                     idx === activeIdx ? 'w-5 bg-emerald-400' : 'w-2 bg-white/50 hover:bg-white/80'
                   }`}
-                  aria-label={`شريحة ${idx + 1}`}
+                  aria-label={`Slide ${idx + 1}`}
                 />
               ))}
             </div>
@@ -237,12 +297,15 @@ export const HomeContentShowcase: React.FC<{
   blocks: HomeContentBlock[];
   activeProgramId?: string;
   programsList?: CourseProgram[];
-}> = ({ blocks, activeProgramId }) => {
+  lang?: SupportedLang;
+}> = ({ blocks, activeProgramId, lang = 'ar' }) => {
+  const uiTexts = useMemo(() => extractHomeUiTexts(blocks), [blocks]);
+
   const activeBlocks = useMemo(
     () =>
-      [...blocks]
+      stripSystemHomeBlocks(blocks)
         .filter((b) => {
-          if (!b.enabled || b.id === NAVBAR_CONTROLS_BLOCK_ID) return false;
+          if (!b.enabled) return false;
           const targets = (b.programIds || []).filter((id) => id && id !== 'all');
           if (targets.length === 0) return true;
           return activeProgramId ? targets.includes(activeProgramId) : false;
@@ -254,13 +317,17 @@ export const HomeContentShowcase: React.FC<{
   if (activeBlocks.length === 0) return null;
 
   return (
-    <div className="max-w-4xl w-full mx-auto space-y-5">
+    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="max-w-4xl w-full mx-auto space-y-5">
       {activeBlocks.map((block) => {
         const accent = ACCENT_META[block.accentColor || 'emerald'];
         const safeLink = sanitizeExternalUrl(block.linkUrl);
+        const blockTitle = pickLocalizedHomeText(block.title, block.titleTh, block.titleEn, lang);
+        const blockBody = pickLocalizedHomeText(block.body, block.bodyTh, block.bodyEn, lang);
+        const blockBadge = pickLocalizedHomeText(block.badgeText, block.badgeTextTh, block.badgeTextEn, lang);
+        const blockBtn = pickLocalizedHomeText(block.buttonLabel, block.buttonLabelTh, block.buttonLabelEn, lang);
 
         if (block.type === 'slideshow') {
-          return <SlideshowCard key={block.id} block={block} />;
+          return <SlideshowCard key={block.id} block={block} lang={lang} uiTexts={uiTexts} />;
         }
 
         if (block.type === 'video') {
@@ -275,18 +342,18 @@ export const HomeContentShowcase: React.FC<{
                     </span>
                     <div>
                       <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                        {block.title || 'فيديو تعريفي'}
+                        {blockTitle || getHomeStaticUiLabel(uiTexts, 'intro_video_title', lang)}
                       </h3>
-                      {block.body && (
+                      {blockBody && (
                         <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-0.5">
-                          {block.body}
+                          {blockBody}
                         </p>
                       )}
                     </div>
                   </div>
-                  {block.badgeText && (
+                  {blockBadge && (
                     <span className={`px-3 py-1 rounded-xl text-xs font-extrabold border ${accent.badgeCls}`}>
-                      {block.badgeText}
+                      {blockBadge}
                     </span>
                   )}
                 </div>
@@ -295,7 +362,7 @@ export const HomeContentShowcase: React.FC<{
                   <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-200">
                     <iframe
                       src={`https://www.youtube.com/embed/${playable.youtubeId}?rel=0`}
-                      title={block.title || 'فيديو يوتيوب'}
+                      title={blockTitle || getHomeStaticUiLabel(uiTexts, 'intro_video_title', lang)}
                       className="w-full h-full"
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
@@ -305,7 +372,7 @@ export const HomeContentShowcase: React.FC<{
                   <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-200">
                     <iframe
                       src={playable.embedUrl}
-                      title={block.title || 'فيديو تعريفي'}
+                      title={blockTitle || getHomeStaticUiLabel(uiTexts, 'intro_video_title', lang)}
                       className="w-full h-full"
                       allow="autoplay; fullscreen"
                       allowFullScreen
@@ -330,7 +397,7 @@ export const HomeContentShowcase: React.FC<{
                       rel="noopener noreferrer"
                       className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs ${accent.btnCls}`}
                     >
-                      <span>{block.buttonLabel || 'مشاهدة / فتح الرابط'}</span>
+                      <span>{blockBtn || getHomeStaticUiLabel(uiTexts, 'watch_open_link', lang)}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
@@ -349,7 +416,7 @@ export const HomeContentShowcase: React.FC<{
                   {thumbSrc ? (
                     <img
                       src={thumbSrc}
-                      alt={block.title}
+                      alt={blockTitle}
                       className="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0"
                     />
                   ) : (
@@ -360,17 +427,17 @@ export const HomeContentShowcase: React.FC<{
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                        {block.title}
+                        {blockTitle}
                       </h3>
-                      {block.badgeText && (
+                      {blockBadge && (
                         <span className={`px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border ${accent.badgeCls}`}>
-                          {block.badgeText}
+                          {blockBadge}
                         </span>
                       )}
                     </div>
-                    {block.body && (
+                    {blockBody && (
                       <p className="text-xs sm:text-sm text-slate-600 font-semibold leading-relaxed">
-                        {block.body}
+                        {blockBody}
                       </p>
                     )}
                   </div>
@@ -383,7 +450,7 @@ export const HomeContentShowcase: React.FC<{
                     rel="noopener noreferrer"
                     className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm shrink-0 transition-transform hover:scale-[1.02] ${accent.btnCls}`}
                   >
-                    <span>{block.buttonLabel || 'فتح الرابط'}</span>
+                    <span>{blockBtn || getHomeStaticUiLabel(uiTexts, 'open_link', lang)}</span>
                     <ExternalLink className="w-4 h-4" />
                   </a>
                 )}
@@ -400,7 +467,7 @@ export const HomeContentShowcase: React.FC<{
               <div className="w-full aspect-[16/9] max-h-72 overflow-hidden bg-slate-100 border-b border-slate-100">
                 <img
                   src={bannerSrc}
-                  alt={block.title || 'صورة الإعلان'}
+                  alt={blockTitle}
                   width={1280}
                   height={720}
                   className="w-full h-full object-cover"
@@ -415,19 +482,19 @@ export const HomeContentShowcase: React.FC<{
                     <Megaphone className="w-5 h-5" />
                   </span>
                   <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                    {block.title}
+                    {blockTitle}
                   </h3>
                 </div>
-                {block.badgeText && (
+                {blockBadge && (
                   <span className={`px-3 py-1 rounded-xl text-xs font-extrabold border ${accent.badgeCls}`}>
-                    {block.badgeText}
+                    {blockBadge}
                   </span>
                 )}
               </div>
 
-              {block.body && (
+              {blockBody && (
                 <p className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-line font-semibold">
-                  {block.body}
+                  {blockBody}
                 </p>
               )}
 
@@ -439,7 +506,7 @@ export const HomeContentShowcase: React.FC<{
                     rel="noopener noreferrer"
                     className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs ${accent.btnCls}`}
                   >
-                    <span>{block.buttonLabel || 'التفاصيل'}</span>
+                    <span>{blockBtn || getHomeStaticUiLabel(uiTexts, 'details_btn', lang)}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </div>
@@ -463,6 +530,7 @@ interface HomeContentAdminManagerProps {
   onUpdateNavbarControls?: (next: HomeNavbarControls) => void;
   webhookUrl: string;
   coursePrograms?: CourseProgram[];
+  geminiApiKey?: string;
 }
 
 export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = ({
@@ -472,8 +540,20 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
   onUpdateNavbarControls,
   webhookUrl,
   coursePrograms = [],
+  geminiApiKey,
 }) => {
   const userBlocks = useMemo(() => stripSystemHomeBlocks(blocks), [blocks]);
+  const [innerTab, setInnerTab] = useState<'content' | 'translations'>('content');
+  const [homeUiTexts, setHomeUiTexts] = useState<HomeUiTextsMap>(() => getLocalHomeUiTexts());
+  const [trFilter, setTrFilter] = useState<'all' | 'missing' | 'variable' | 'static'>('all');
+  const [trSearch, setTrSearch] = useState('');
+  const [translatingKey, setTranslatingKey] = useState<string | null>(null);
+  const [batchTranslating, setBatchTranslating] = useState(false);
+
+  useEffect(() => {
+    setHomeUiTexts(extractHomeUiTexts(blocks));
+  }, [blocks]);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [blockType, setBlockType] = useState<HomeBlockType>('announcement');
   const [title, setTitle] = useState('');
@@ -582,20 +662,29 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
       });
     }
 
+    const existingBlock = editingId ? userBlocks.find((b) => b.id === editingId) : undefined;
     const nextItem: HomeContentBlock = {
       id: editingId || `home_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       type: blockType,
       title: title.trim() || BLOCK_TYPE_META[blockType].labelAr,
+      titleTh: existingBlock?.titleTh || '',
+      titleEn: existingBlock?.titleEn || '',
       body: body.trim(),
+      bodyTh: existingBlock?.bodyTh || '',
+      bodyEn: existingBlock?.bodyEn || '',
       mediaUrl: mediaUrl.trim(),
       linkUrl: linkUrl.trim(),
       buttonLabel: buttonLabel.trim(),
+      buttonLabelTh: existingBlock?.buttonLabelTh || '',
+      buttonLabelEn: existingBlock?.buttonLabelEn || '',
       badgeText: badgeText.trim(),
+      badgeTextTh: existingBlock?.badgeTextTh || '',
+      badgeTextEn: existingBlock?.badgeTextEn || '',
       accentColor,
       slides: blockType === 'slideshow' ? finalSlides : [],
       enabled,
       sortOrder: editingId
-        ? userBlocks.find((b) => b.id === editingId)?.sortOrder || userBlocks.length + 1
+        ? existingBlock?.sortOrder || userBlocks.length + 1
         : userBlocks.length + 1,
       programIds: targetProgramIds,
     };
@@ -648,7 +737,7 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
     onUpdateNavbarControls?.(nextControls);
     if (webhookUrl && webhookUrl.trim().startsWith('http')) {
       try {
-        const merged = mergeHomeNavbarControlsIntoBlocks(userBlocks, nextControls);
+        const merged = mergeHomeNavbarControlsIntoBlocks(userBlocks, nextControls, homeUiTexts);
         const res = await saveHomeContentToSheets(webhookUrl, merged);
         if (res.needsScriptUpdate) setScriptSupported(false);
         else if (res.cloudSaved) setScriptSupported(true);
@@ -660,7 +749,8 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
     setIsSaving(true);
     setStatusBanner(null);
     try {
-      const payloadBlocks = mergeHomeNavbarControlsIntoBlocks(userBlocks, navbarControls);
+      saveLocalHomeUiTexts(homeUiTexts);
+      const payloadBlocks = mergeHomeNavbarControlsIntoBlocks(userBlocks, navbarControls, homeUiTexts);
       const res = await saveHomeContentToSheets(webhookUrl, payloadBlocks);
       if (res.needsScriptUpdate) setScriptSupported(false);
       else if (res.cloudSaved) setScriptSupported(true);
@@ -694,8 +784,10 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
       } else {
         const cleanBlocks = stripSystemHomeBlocks(res.blocks);
         const extractedControls = extractHomeNavbarControls(res.blocks);
+        const extractedUi = extractHomeUiTexts(res.blocks);
         onUpdateBlocks(cleanBlocks);
         onUpdateNavbarControls?.(extractedControls);
+        setHomeUiTexts(extractedUi);
         setStatusBanner({
           type: 'success',
           message: `تم جلب ${cleanBlocks.length} عناصر وإعدادات الشريط العلوي من ورقة «محتوى_الرئيسية» بنجاح!`,
@@ -703,6 +795,262 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
       }
     } finally {
       setIsPulling(false);
+    }
+  };
+
+  const updateBlockField = (
+    blockId: string,
+    field:
+      | 'title'
+      | 'titleTh'
+      | 'titleEn'
+      | 'body'
+      | 'bodyTh'
+      | 'bodyEn'
+      | 'buttonLabel'
+      | 'buttonLabelTh'
+      | 'buttonLabelEn'
+      | 'badgeText'
+      | 'badgeTextTh'
+      | 'badgeTextEn',
+    value: string
+  ) => {
+    onUpdateBlocks(
+      userBlocks.map((b) => (b.id === blockId ? { ...b, [field]: value } : b))
+    );
+  };
+
+  const updateSlideCaption = (
+    blockId: string,
+    slideIdx: number,
+    field: 'caption' | 'captionTh' | 'captionEn',
+    value: string
+  ) => {
+    onUpdateBlocks(
+      userBlocks.map((b) => {
+        if (b.id !== blockId || !Array.isArray(b.slides)) return b;
+        return {
+          ...b,
+          slides: b.slides.map((sl, i) => (i === slideIdx ? { ...sl, [field]: value } : sl)),
+        };
+      })
+    );
+  };
+
+  const updateUiTextEntry = (
+    key: string,
+    langKey: 'ar' | 'th' | 'en',
+    value: string
+  ) => {
+    setHomeUiTexts((prev) => {
+      const next: HomeUiTextsMap = {
+        ...prev,
+        [key]: {
+          ar: prev[key]?.ar || '',
+          th: prev[key]?.th || '',
+          en: prev[key]?.en || '',
+          [langKey]: value,
+        },
+      };
+      saveLocalHomeUiTexts(next);
+      return next;
+    });
+  };
+
+  const missingHomeTrCount = useMemo(() => {
+    let missing = 0;
+    userBlocks.forEach((b) => {
+      if (b.title?.trim() && (!b.titleTh?.trim() || !b.titleEn?.trim())) missing++;
+      if (b.body?.trim() && (!b.bodyTh?.trim() || !b.bodyEn?.trim())) missing++;
+      if (b.buttonLabel?.trim() && (!b.buttonLabelTh?.trim() || !b.buttonLabelEn?.trim())) missing++;
+      if (b.badgeText?.trim() && (!b.badgeTextTh?.trim() || !b.badgeTextEn?.trim())) missing++;
+      (b.slides || []).forEach((sl) => {
+        if (sl.caption?.trim() && (!sl.captionTh?.trim() || !sl.captionEn?.trim())) missing++;
+      });
+    });
+    HOME_UI_TEXT_METADATA.forEach((m) => {
+      const e = homeUiTexts[m.key];
+      if (e?.ar?.trim() && (!e.th?.trim() || !e.en?.trim())) missing++;
+    });
+    return missing;
+  }, [userBlocks, homeUiTexts]);
+
+  const handleTranslateBlockField = async (
+    blockId: string,
+    sourceText: string,
+    thField: 'titleTh' | 'bodyTh' | 'buttonLabelTh' | 'badgeTextTh',
+    enField: 'titleEn' | 'bodyEn' | 'buttonLabelEn' | 'badgeTextEn'
+  ) => {
+    if (!sourceText.trim()) return;
+    const key = `${blockId}_${thField}`;
+    setTranslatingKey(key);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      onUpdateBlocks(
+        userBlocks.map((b) =>
+          b.id === blockId
+            ? {
+                ...b,
+                [thField]: res.th || b[thField] || '',
+                [enField]: res.en || b[enField] || '',
+              }
+            : b
+        )
+      );
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
+
+  const handleTranslateSlideCaption = async (
+    blockId: string,
+    slideIdx: number,
+    sourceText: string
+  ) => {
+    if (!sourceText.trim()) return;
+    const key = `${blockId}_slide_${slideIdx}`;
+    setTranslatingKey(key);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      onUpdateBlocks(
+        userBlocks.map((b) => {
+          if (b.id !== blockId || !Array.isArray(b.slides)) return b;
+          return {
+            ...b,
+            slides: b.slides.map((sl, i) =>
+              i === slideIdx
+                ? { ...sl, captionTh: res.th || sl.captionTh || '', captionEn: res.en || sl.captionEn || '' }
+                : sl
+            ),
+          };
+        })
+      );
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
+
+  const handleTranslateStaticUiItem = async (uiKey: string, sourceText: string) => {
+    if (!sourceText.trim()) return;
+    const key = `ui_${uiKey}`;
+    setTranslatingKey(key);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      setHomeUiTexts((prev) => {
+        const next: HomeUiTextsMap = {
+          ...prev,
+          [uiKey]: {
+            ar: prev[uiKey]?.ar || sourceText,
+            th: res.th || prev[uiKey]?.th || '',
+            en: res.en || prev[uiKey]?.en || '',
+          },
+        };
+        saveLocalHomeUiTexts(next);
+        return next;
+      });
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
+
+  const handleBatchTranslateMissingHome = async () => {
+    const queue: { id: string; text: string }[] = [];
+    userBlocks.forEach((b) => {
+      if (b.title?.trim() && (!b.titleTh?.trim() || !b.titleEn?.trim())) {
+        queue.push({ id: `blk::${b.id}::title`, text: b.title.trim() });
+      }
+      if (b.body?.trim() && (!b.bodyTh?.trim() || !b.bodyEn?.trim())) {
+        queue.push({ id: `blk::${b.id}::body`, text: b.body.trim() });
+      }
+      if (b.buttonLabel?.trim() && (!b.buttonLabelTh?.trim() || !b.buttonLabelEn?.trim())) {
+        queue.push({ id: `blk::${b.id}::buttonLabel`, text: b.buttonLabel.trim() });
+      }
+      if (b.badgeText?.trim() && (!b.badgeTextTh?.trim() || !b.badgeTextEn?.trim())) {
+        queue.push({ id: `blk::${b.id}::badgeText`, text: b.badgeText.trim() });
+      }
+      (b.slides || []).forEach((sl, sIdx) => {
+        if (sl.caption?.trim() && (!sl.captionTh?.trim() || !sl.captionEn?.trim())) {
+          queue.push({ id: `slide::${b.id}::${sIdx}`, text: sl.caption.trim() });
+        }
+      });
+    });
+    HOME_UI_TEXT_METADATA.forEach((m) => {
+      const e = homeUiTexts[m.key];
+      if (e?.ar?.trim() && (!e.th?.trim() || !e.en?.trim())) {
+        queue.push({ id: `ui::${m.key}`, text: e.ar.trim() });
+      }
+    });
+
+    if (queue.length === 0) {
+      setStatusBanner({
+        type: 'success',
+        message: 'جميع النصوص في محتوى الصفحة الرئيسية مترجمة بالفعل!',
+      });
+      return;
+    }
+
+    setBatchTranslating(true);
+    try {
+      const results: Record<string, { th: string; en: string }> = {};
+      for (let i = 0; i < queue.length; i += 20) {
+        const chunk = queue.slice(i, i + 20);
+        const partial = await translateBatchWithAI(chunk, geminiApiKey);
+        Object.assign(results, partial);
+      }
+
+      const nextBlocks = userBlocks.map((b) => {
+        const titleTr = results[`blk::${b.id}::title`];
+        const bodyTr = results[`blk::${b.id}::body`];
+        const btnTr = results[`blk::${b.id}::buttonLabel`];
+        const badgeTr = results[`blk::${b.id}::badgeText`];
+        const nextSlides = Array.isArray(b.slides)
+          ? b.slides.map((sl, sIdx) => {
+              const slTr = results[`slide::${b.id}::${sIdx}`];
+              if (!slTr) return sl;
+              return {
+                ...sl,
+                captionTh: sl.captionTh?.trim() || slTr.th || '',
+                captionEn: sl.captionEn?.trim() || slTr.en || '',
+              };
+            })
+          : b.slides;
+        return {
+          ...b,
+          titleTh: b.titleTh?.trim() || titleTr?.th || '',
+          titleEn: b.titleEn?.trim() || titleTr?.en || '',
+          bodyTh: b.bodyTh?.trim() || bodyTr?.th || '',
+          bodyEn: b.bodyEn?.trim() || bodyTr?.en || '',
+          buttonLabelTh: b.buttonLabelTh?.trim() || btnTr?.th || '',
+          buttonLabelEn: b.buttonLabelEn?.trim() || btnTr?.en || '',
+          badgeTextTh: b.badgeTextTh?.trim() || badgeTr?.th || '',
+          badgeTextEn: b.badgeTextEn?.trim() || badgeTr?.en || '',
+          slides: nextSlides,
+        };
+      });
+      onUpdateBlocks(nextBlocks);
+
+      setHomeUiTexts((prev) => {
+        const next = { ...prev };
+        HOME_UI_TEXT_METADATA.forEach((m) => {
+          const uiTr = results[`ui::${m.key}`];
+          if (uiTr && next[m.key]) {
+            next[m.key] = {
+              ar: next[m.key].ar,
+              th: next[m.key].th?.trim() || uiTr.th || '',
+              en: next[m.key].en?.trim() || uiTr.en || '',
+            };
+          }
+        });
+        saveLocalHomeUiTexts(next);
+        return next;
+      });
+
+      setStatusBanner({
+        type: 'success',
+        message: `تمت ترجمة ${Object.keys(results).length} نصاً تلقائياً. اضغط «حفظ ومزامنة إلى الشيت» لاعتماد الترجمة سحابياً.`,
+      });
+    } finally {
+      setBatchTranslating(false);
     }
   };
 
@@ -752,12 +1100,52 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
           </div>
         </div>
 
+        {/* Sub-tab Switcher (Content Builder vs Translation Tab) */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => setInnerTab('content')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              innerTab === 'content'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>إدارة العناصر والشريط العلوي</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInnerTab('translations')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              innerTab === 'translations'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>🌐 ترجمة المحتوى والواجهة</span>
+            {missingHomeTrCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black tabular-nums ${
+                  innerTab === 'translations'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                {missingHomeTrCount} ناقص
+              </span>
+            )}
+          </button>
+        </div>
+
         {/* Navbar Visibility Controls (إظهار/إخفاء أزرار الشريط العلوي بأيقونة بدون نص) */}
-        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-extrabold text-slate-800">
-              التحكم بإظهار أزرار الشريط العلوي للطلاب
-            </div>
+        {innerTab === 'content' && (
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-800">
+                التحكم بإظهار أزرار الشريط العلوي للطلاب
+              </div>
             <span className="text-[11px] font-semibold text-slate-500">
               اضغط على أيقونة العين لإظهار أو إخفاء كل زر في الشريط العلوي
             </span>
@@ -829,6 +1217,7 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
             })}
           </div>
         </div>
+        )}
 
         {!scriptSupported && (
           <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-center gap-2">
@@ -868,7 +1257,443 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
         )}
       </div>
 
+      {/* TRANSLATIONS TAB */}
+      {innerTab === 'translations' && (
+        <div className="space-y-5">
+          {/* Toolbar: Search, Filter & Batch AI */}
+          <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={trSearch}
+                  onChange={(e) => setTrSearch(e.target.value)}
+                  placeholder="ابحث في نصوص العناصر أو أزرار الواجهة..."
+                  className="w-full pr-9 pl-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold focus:bg-white focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={batchTranslating || missingHomeTrCount === 0}
+                  onClick={handleBatchTranslateMissingHome}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {batchTranslating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <AiSparkles className="w-4 h-4" />
+                  )}
+                  <span>
+                    {batchTranslating
+                      ? 'جاري الترجمة بالذكاء الاصطناعي...'
+                      : `ترجمة الناقص بالذكاء الاصطناعي (${missingHomeTrCount})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveLocalHomeUiTexts(DEFAULT_HOME_UI_TEXTS);
+                    setHomeUiTexts(DEFAULT_HOME_UI_TEXTS);
+                    setStatusBanner({
+                      type: 'success',
+                      message: 'تمت استعادة النصوص الثابتة الافتراضية لبطاقات الرئيسية.',
+                    });
+                  }}
+                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>ضبط النصوص الثابتة</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'عرض الكل' },
+                  { id: 'missing', label: `ناقص ترجمة (${missingHomeTrCount})` },
+                  { id: 'variable', label: `النصوص المتغيرة (${userBlocks.length})` },
+                  { id: 'static', label: `النصوص الثابتة للواجهة (${HOME_UI_TEXT_METADATA.length})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setTrFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${
+                    trFilter === f.id
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 1. Variable Blocks Translations */}
+          {(trFilter === 'all' || trFilter === 'missing' || trFilter === 'variable') && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  النصوص المتغيرة لبطاقات الرئيسية (العناوين، النصوص، الأزرار، الشرائح)
+                </h3>
+                <span className="text-[11px] font-bold text-slate-500">
+                  التعديل هنا يحدّث العربي واللغتين مباشرةً
+                </span>
+              </div>
+
+              {(() => {
+                const matchedBlocks = userBlocks.filter((b) => {
+                  const q = trSearch.trim().toLowerCase();
+                  const hasMissing =
+                    (b.title?.trim() && (!b.titleTh?.trim() || !b.titleEn?.trim())) ||
+                    (b.body?.trim() && (!b.bodyTh?.trim() || !b.bodyEn?.trim())) ||
+                    (b.buttonLabel?.trim() && (!b.buttonLabelTh?.trim() || !b.buttonLabelEn?.trim())) ||
+                    (b.badgeText?.trim() && (!b.badgeTextTh?.trim() || !b.badgeTextEn?.trim())) ||
+                    (b.slides || []).some((sl) => sl.caption?.trim() && (!sl.captionTh?.trim() || !sl.captionEn?.trim()));
+                  if (trFilter === 'missing' && !hasMissing) return false;
+                  if (!q) return true;
+                  return [
+                    b.title, b.titleTh, b.titleEn,
+                    b.body, b.bodyTh, b.bodyEn,
+                    b.buttonLabel, b.buttonLabelTh, b.buttonLabelEn,
+                    b.badgeText, b.badgeTextTh, b.badgeTextEn,
+                    ...(b.slides || []).flatMap((s) => [s.caption, s.captionTh, s.captionEn]),
+                  ]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q));
+                });
+
+                if (matchedBlocks.length === 0) {
+                  return (
+                    <div className="bg-white rounded-2xl p-6 border border-dashed border-slate-200 text-center text-xs font-bold text-slate-400">
+                      لا توجد عناصر متغيرة مطابقة للبحث أو الفلتر الحالي.
+                    </div>
+                  );
+                }
+
+                return matchedBlocks.map((blk) => {
+                  const tMeta = BLOCK_TYPE_META[blk.type];
+                  const fieldRows: {
+                    label: string;
+                    arKey: 'title' | 'body' | 'buttonLabel' | 'badgeText';
+                    thKey: 'titleTh' | 'bodyTh' | 'buttonLabelTh' | 'badgeTextTh';
+                    enKey: 'titleEn' | 'bodyEn' | 'buttonLabelEn' | 'badgeTextEn';
+                    multiline?: boolean;
+                  }[] = [
+                    { label: 'العنوان', arKey: 'title', thKey: 'titleTh', enKey: 'titleEn' },
+                    { label: 'النص / الوصف', arKey: 'body', thKey: 'bodyTh', enKey: 'bodyEn', multiline: true },
+                    { label: 'نص زر الرابط', arKey: 'buttonLabel', thKey: 'buttonLabelTh', enKey: 'buttonLabelEn' },
+                    { label: 'الوسم / الشارة', arKey: 'badgeText', thKey: 'badgeTextTh', enKey: 'badgeTextEn' },
+                  ];
+                  return (
+                    <div
+                      key={blk.id}
+                      className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${tMeta.pillCls}`}>
+                            {tMeta.labelAr}
+                          </span>
+                          <span className="text-sm font-extrabold text-slate-900">
+                            {blk.title || 'عنصر بدون عنوان'}
+                          </span>
+                        </div>
+                        {!blk.enabled && (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">
+                            مخفي حالياً
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        {fieldRows.map((fr) => {
+                          const arVal = blk[fr.arKey] || '';
+                          const thVal = blk[fr.thKey] || '';
+                          const enVal = blk[fr.enKey] || '';
+                          if (!arVal.trim() && !thVal.trim() && !enVal.trim() && fr.arKey !== 'title') {
+                            return null;
+                          }
+                          const busyKey = `${blk.id}_${fr.thKey}`;
+                          const isTranslating = translatingKey === busyKey;
+                          return (
+                            <div
+                              key={fr.arKey}
+                              className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-extrabold text-slate-700">{fr.label}</span>
+                                <button
+                                  type="button"
+                                  disabled={!arVal.trim() || isTranslating}
+                                  onClick={() =>
+                                    handleTranslateBlockField(blk.id, arVal, fr.thKey, fr.enKey)
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                >
+                                  {isTranslating ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <AiSparkles className="w-3 h-3" />
+                                  )}
+                                  <span>ترجمة تلقائية</span>
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 block mb-1">العربية (AR)</label>
+                                  {fr.multiline ? (
+                                    <textarea
+                                      rows={2}
+                                      value={arVal}
+                                      onChange={(e) => updateBlockField(blk.id, fr.arKey, e.target.value)}
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={arVal}
+                                      onChange={(e) => updateBlockField(blk.id, fr.arKey, e.target.value)}
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                                    />
+                                  )}
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 block mb-1">التايلاندية (ไทย)</label>
+                                  {fr.multiline ? (
+                                    <textarea
+                                      rows={2}
+                                      dir="ltr"
+                                      value={thVal}
+                                      onChange={(e) => updateBlockField(blk.id, fr.thKey, e.target.value)}
+                                      placeholder="คำแปลภาษาไทย..."
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={thVal}
+                                      onChange={(e) => updateBlockField(blk.id, fr.thKey, e.target.value)}
+                                      placeholder="คำแปลภาษาไทย..."
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  )}
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 block mb-1">الإنجليزية (EN)</label>
+                                  {fr.multiline ? (
+                                    <textarea
+                                      rows={2}
+                                      dir="ltr"
+                                      value={enVal}
+                                      onChange={(e) => updateBlockField(blk.id, fr.enKey, e.target.value)}
+                                      placeholder="English translation..."
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={enVal}
+                                      onChange={(e) => updateBlockField(blk.id, fr.enKey, e.target.value)}
+                                      placeholder="English translation..."
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {blk.type === 'slideshow' &&
+                          (blk.slides || []).map((sl, sIdx) => {
+                            if (!sl.caption?.trim() && !sl.captionTh?.trim() && !sl.captionEn?.trim()) {
+                              return null;
+                            }
+                            const slideBusyKey = `${blk.id}_slide_${sIdx}`;
+                            const isSlideTr = translatingKey === slideBusyKey;
+                            return (
+                              <div
+                                key={sIdx}
+                                className="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200/70 space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-extrabold text-indigo-950">
+                                    تعليق الشريحة #{sIdx + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={!sl.caption?.trim() || isSlideTr}
+                                    onClick={() =>
+                                      handleTranslateSlideCaption(blk.id, sIdx, sl.caption || '')
+                                    }
+                                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                  >
+                                    {isSlideTr ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <AiSparkles className="w-3 h-3" />
+                                    )}
+                                    <span>ترجمة الشريحة</span>
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 block mb-1">العربية (AR)</label>
+                                    <input
+                                      type="text"
+                                      value={sl.caption || ''}
+                                      onChange={(e) => updateSlideCaption(blk.id, sIdx, 'caption', e.target.value)}
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 block mb-1">التايلاندية (ไทย)</label>
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={sl.captionTh || ''}
+                                      onChange={(e) => updateSlideCaption(blk.id, sIdx, 'captionTh', e.target.value)}
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 block mb-1">الإنجليزية (EN)</label>
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={sl.captionEn || ''}
+                                      onChange={(e) => updateSlideCaption(blk.id, sIdx, 'captionEn', e.target.value)}
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+
+          {/* 2. Static Home Showcase UI Translations */}
+          {(trFilter === 'all' || trFilter === 'missing' || trFilter === 'static') && (
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    النصوص الثابتة لبطاقات الصفحة الرئيسية
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    تسميات أزرار الفتح والتنقل والشرائح الظاهرة للطلاب داخل بطاقات المحتوى.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {HOME_UI_TEXT_METADATA.filter((meta) => {
+                  const e = homeUiTexts[meta.key];
+                  if (trFilter === 'missing' && e?.ar?.trim() && e.th?.trim() && e.en?.trim()) {
+                    return false;
+                  }
+                  const q = trSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return [meta.labelAr, meta.key, e?.ar, e?.th, e?.en]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q));
+                }).map((meta) => {
+                  const entry = homeUiTexts[meta.key] || { ar: '', th: '', en: '' };
+                  const isBusy = translatingKey === `ui_${meta.key}`;
+                  return (
+                    <div
+                      key={meta.key}
+                      className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-900">{meta.labelAr}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{meta.key}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!entry.ar?.trim() || isBusy}
+                          onClick={() => handleTranslateStaticUiItem(meta.key, entry.ar)}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <AiSparkles className="w-3 h-3" />
+                          )}
+                          <span>ترجمة تلقائية</span>
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">العربية (AR)</label>
+                          <input
+                            type="text"
+                            value={entry.ar}
+                            onChange={(e) => updateUiTextEntry(meta.key, 'ar', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">التايلاندية (ไทย)</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={entry.th}
+                            onChange={(e) => updateUiTextEntry(meta.key, 'th', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">الإنجليزية (EN)</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={entry.en}
+                            onChange={(e) => updateUiTextEntry(meta.key, 'en', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Save Reminder Footer */}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handleSyncToCloud}
+              disabled={isSaving}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSaving ? 'جاري الحفظ...' : 'حفظ ومزامنة جميع الترجمات إلى الشيت'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Editor Grid */}
+      {innerTab === 'content' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Form Builder */}
         <form
@@ -1389,6 +2214,7 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

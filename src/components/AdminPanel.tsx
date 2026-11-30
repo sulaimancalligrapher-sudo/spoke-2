@@ -3137,6 +3137,7 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             navbarControls={homeNavbarControls}
             onUpdateNavbarControls={(next) => onUpdateHomeNavbarControls?.(next)}
             webhookUrl={sheetsConfig.webhookUrl}
+            geminiApiKey={geminiApiKey}
             coursePrograms={
               normalizeCourseScheduleData(
                 courseSchedule || createEmptyCourseSchedule()
@@ -3181,6 +3182,7 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
               ).classrooms || []
             }
             webhookUrl={sheetsConfig.webhookUrl}
+            geminiApiKey={geminiApiKey}
             onRefreshRegistrants={() => {
               onRefreshFromSheets?.();
             }}

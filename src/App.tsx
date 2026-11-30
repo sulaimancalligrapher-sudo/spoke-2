@@ -3144,6 +3144,8 @@ export default function App() {
             initialToast={storeEntryToast}
             onClearInitialToast={() => setStoreEntryToast(null)}
             webhookUrl={sheetsConfig.webhookUrl}
+            lang={currentLang}
+            onSelectLang={handleSelectLang}
             onBackToPortal={() => {
               setStoreEntryToast(null);
               setStoreRouteMode('none');
@@ -3922,6 +3924,7 @@ export default function App() {
               blocks={homeContentBlocks}
               activeProgramId={activeScopedSchedule.activeProgram.id}
               programsList={activeScopedSchedule.programs}
+              lang={currentLang}
             />
           </div>
         ) : appMode === 'matching' ? (

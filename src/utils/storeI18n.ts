@@ -1,0 +1,431 @@
+import type {
+  StoreBanner,
+  StoreCategory,
+  StoreCityZone,
+  StoreProduct,
+  StoreProductVariantOption,
+  StoreSettings,
+} from '../types';
+import type { SupportedLang } from './translations';
+
+export interface StoreUiTextEntry {
+  ar: string;
+  th: string;
+  en: string;
+}
+
+export interface StoreUiTextMeta {
+  key: string;
+  group: string;
+  multiline?: boolean;
+}
+
+export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
+  // الشريط العلوي والتنقل
+  { key: 'header_home_portal', group: 'الشريط العلوي والتنقل' },
+  { key: 'nav_store', group: 'الشريط العلوي والتنقل' },
+  { key: 'nav_orders', group: 'الشريط العلوي والتنقل' },
+  { key: 'nav_student_portal', group: 'الشريط العلوي والتنقل' },
+  { key: 'cart_label', group: 'الشريط العلوي والتنقل' },
+  { key: 'menu_label', group: 'الشريط العلوي والتنقل' },
+  { key: 'toast_added_prefix', group: 'الشريط العلوي والتنقل' },
+  { key: 'toast_added_suffix', group: 'الشريط العلوي والتنقل' },
+
+  // البانر والمميزات
+  { key: 'hero_tag_suffix', group: 'البانر الرئيسي والمميزات' },
+  { key: 'browse_products_btn', group: 'البانر الرئيسي والمميزات' },
+  { key: 'training_programs_btn', group: 'البانر الرئيسي والمميزات' },
+  { key: 'feat_shipping_title', group: 'البانر الرئيسي والمميزات' },
+  { key: 'feat_shipping_desc_prefix', group: 'البانر الرئيسي والمميزات' },
+  { key: 'feat_programs_title', group: 'البانر الرئيسي والمميزات' },
+  { key: 'feat_programs_desc', group: 'البانر الرئيسي والمميزات' },
+  { key: 'feat_tg_title', group: 'البانر الرئيسي والمميزات' },
+  { key: 'feat_tg_desc', group: 'البانر الرئيسي والمميزات' },
+
+  // الكتالوج والمنتجات
+  { key: 'catalog_kicker', group: 'الكتالوج والمنتجات' },
+  { key: 'catalog_title', group: 'الكتالوج والمنتجات' },
+  { key: 'search_placeholder', group: 'الكتالوج والمنتجات' },
+  { key: 'sort_featured', group: 'الكتالوج والمنتجات' },
+  { key: 'sort_price_asc', group: 'الكتالوج والمنتجات' },
+  { key: 'sort_price_desc', group: 'الكتالوج والمنتجات' },
+  { key: 'sort_favorites', group: 'الكتالوج والمنتجات' },
+  { key: 'cat_all', group: 'الكتالوج والمنتجات' },
+  { key: 'no_products_found', group: 'الكتالوج والمنتجات' },
+  { key: 'default_category_label', group: 'الكتالوج والمنتجات' },
+  { key: 'favorite_label', group: 'الكتالوج والمنتجات' },
+  { key: 'out_of_stock', group: 'الكتالوج والمنتجات' },
+  { key: 'low_stock_prefix', group: 'الكتالوج والمنتجات' },
+  { key: 'low_stock_suffix', group: 'الكتالوج والمنتجات' },
+  { key: 'add_to_cart', group: 'الكتالوج والمنتجات' },
+  { key: 'choose_variant', group: 'الكتالوج والمنتجات' },
+  { key: 'ask_tg_product', group: 'الكتالوج والمنتجات' },
+  { key: 'close_label', group: 'الكتالوج والمنتجات' },
+  { key: 'decrease_qty', group: 'الكتالوج والمنتجات' },
+  { key: 'increase_qty', group: 'الكتالوج والمنتجات' },
+
+  // البرامج التدريبية
+  { key: 'programs_kicker', group: 'البرامج التدريبية' },
+  { key: 'programs_title', group: 'البرامج التدريبية' },
+  { key: 'programs_desc', group: 'البرامج التدريبية', multiline: true },
+  { key: 'format_all', group: 'البرامج التدريبية' },
+  { key: 'format_online_live', group: 'البرامج التدريبية' },
+  { key: 'format_in_person', group: 'البرامج التدريبية' },
+  { key: 'format_recorded', group: 'البرامج التدريبية' },
+  { key: 'no_programs_found', group: 'البرامج التدريبية' },
+  { key: 'free_label', group: 'البرامج التدريبية' },
+  { key: 'seats_suffix', group: 'البرامج التدريبية' },
+  { key: 'seats_available_suffix', group: 'البرامج التدريبية' },
+  { key: 'seats_full', group: 'البرامج التدريبية' },
+  { key: 'details_enroll_btn', group: 'البرامج التدريبية' },
+  { key: 'flexible_duration', group: 'البرامج التدريبية' },
+  { key: 'open_start', group: 'البرامج التدريبية' },
+  { key: 'program_badge_default', group: 'البرامج التدريبية' },
+  { key: 'instructor_prefix', group: 'البرامج التدريبية' },
+  { key: 'program_syllabus_heading', group: 'البرامج التدريبية' },
+  { key: 'recommended_products_heading', group: 'البرامج التدريبية' },
+  { key: 'enroll_form_title', group: 'البرامج التدريبية' },
+  { key: 'enroll_form_subtitle', group: 'البرامج التدريبية' },
+  { key: 'stage1_free_note', group: 'البرامج التدريبية' },
+  { key: 'stage1_free_btn', group: 'البرامج التدريبية' },
+  { key: 'applicant_new', group: 'البرامج التدريبية' },
+  { key: 'applicant_existing', group: 'البرامج التدريبية' },
+  { key: 'full_name_label', group: 'البرامج التدريبية' },
+  { key: 'full_name_placeholder', group: 'البرامج التدريبية' },
+  { key: 'student_id_label', group: 'البرامج التدريبية' },
+  { key: 'phone_label', group: 'البرامج التدريبية' },
+  { key: 'tg_username_label', group: 'البرامج التدريبية' },
+  { key: 'payment_method_label', group: 'البرامج التدريبية' },
+  { key: 'bank_transfer_title', group: 'البرامج التدريبية' },
+  { key: 'bank_transfer_note', group: 'البرامج التدريبية' },
+  { key: 'pay_at_attendance_title', group: 'البرامج التدريبية' },
+  { key: 'pay_at_attendance_note', group: 'البرامج التدريبية' },
+  { key: 'bank_ref_placeholder', group: 'البرامج التدريبية' },
+  { key: 'notes_label', group: 'البرامج التدريبية' },
+  { key: 'notes_placeholder', group: 'البرامج التدريبية' },
+  { key: 'submit_enroll_free', group: 'البرامج التدريبية' },
+  { key: 'submit_enroll_paid', group: 'البرامج التدريبية' },
+  { key: 'submitting_enroll', group: 'البرامج التدريبية' },
+  { key: 'enroll_success_title', group: 'البرامج التدريبية' },
+  { key: 'ref_number_label', group: 'البرامج التدريبية' },
+  { key: 'trainee_label', group: 'البرامج التدريبية' },
+  { key: 'program_label', group: 'البرامج التدريبية' },
+  { key: 'fees_label', group: 'البرامج التدريبية' },
+  { key: 'enroll_tg_notified', group: 'البرامج التدريبية', multiline: true },
+  { key: 'enroll_sheet_saved', group: 'البرامج التدريبية', multiline: true },
+  { key: 'tg_confirm_activation', group: 'البرامج التدريبية' },
+  { key: 'close_back_store', group: 'البرامج التدريبية' },
+  { key: 'help_box_title', group: 'البرامج التدريبية' },
+  { key: 'help_box_desc', group: 'البرامج التدريبية', multiline: true },
+  { key: 'help_box_btn', group: 'البرامج التدريبية' },
+
+  // السلة وإتمام الطلب
+  { key: 'cart_empty', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'checkout_title', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'receipt_title', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'receipt_success_heading', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'coupon_question', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'coupon_apply', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'subtotal_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'coupon_discount_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'delivery_fee_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'free_shipping_add_prefix', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'free_shipping_add_suffix', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'final_total_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'proceed_checkout_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'back_to_cart_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'confirm_send_order_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'sending_order', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'customer_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'city_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'delivery_city_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'address_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'address_placeholder', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'order_notes_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'order_notes_placeholder', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'cod_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'cod_sub', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'bank_transfer_sub', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'order_tg_notified', group: 'سلة التسوق وإتمام الطلب', multiline: true },
+  { key: 'order_saved_note', group: 'سلة التسوق وإتمام الطلب', multiline: true },
+  { key: 'tg_follow_order_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'continue_shopping_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'copy_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'copied_btn', group: 'سلة التسوق وإتمام الطلب' },
+
+  // تتبع الطلبات
+  { key: 'orders_title', group: 'تتبع الطلبات' },
+  { key: 'orders_subtitle', group: 'تتبع الطلبات' },
+  { key: 'order_id_label', group: 'تتبع الطلبات' },
+  { key: 'order_phone_label', group: 'تتبع الطلبات' },
+  { key: 'track_order_btn', group: 'تتبع الطلبات' },
+  { key: 'searching_btn', group: 'تتبع الطلبات' },
+  { key: 'search_result_title', group: 'تتبع الطلبات' },
+  { key: 'saved_orders_title', group: 'تتبع الطلبات' },
+  { key: 'no_saved_orders', group: 'تتبع الطلبات' },
+  { key: 'total_label', group: 'تتبع الطلبات' },
+  { key: 'status_pending', group: 'تتبع الطلبات' },
+  { key: 'status_confirmed', group: 'تتبع الطلبات' },
+  { key: 'status_shipped', group: 'تتبع الطلبات' },
+  { key: 'status_delivered', group: 'تتبع الطلبات' },
+  { key: 'status_cancelled', group: 'تتبع الطلبات' },
+];
+
+export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
+  header_home_portal: { ar: 'البوابة الرئيسية', th: 'หน้าแรกสถาบัน', en: 'Main Portal' },
+  nav_store: { ar: 'المنتجات والبرامج', th: 'สินค้าและหลักสูตร', en: 'Products & Programs' },
+  nav_orders: { ar: 'تتبع الطلبات', th: 'ติดตามคำสั่งซื้อ', en: 'Track Orders' },
+  nav_student_portal: { ar: 'بوابة المشتركين', th: 'พอร์ทัลผู้เรียน', en: 'Student Portal' },
+  cart_label: { ar: 'سلة التسوق', th: 'ตะกร้าสินค้า', en: 'Shopping Cart' },
+  menu_label: { ar: 'القائمة', th: 'เมนู', en: 'Menu' },
+  toast_added_prefix: { ar: 'تمت إضافة', th: 'เพิ่ม', en: 'Added' },
+  toast_added_suffix: { ar: 'إلى السلة', th: 'ลงในตะกร้าแล้ว', en: 'to cart' },
+
+  hero_tag_suffix: { ar: 'أدوات أصلية وبرامج متكاملة', th: 'อุปกรณ์แท้และหลักสูตรครบวงจร', en: 'Authentic Supplies & Complete Programs' },
+  browse_products_btn: { ar: 'تصفح المنتجات', th: 'เลือกชมสินค้า', en: 'Browse Products' },
+  training_programs_btn: { ar: 'البرامج التدريبية', th: 'หลักสูตรอบรม', en: 'Training Programs' },
+  feat_shipping_title: { ar: 'تسعيرة شحن لكل مدينة', th: 'ค่าจัดส่งแยกตามพื้นที่', en: 'City-Based Shipping Rates' },
+  feat_shipping_desc_prefix: { ar: 'شحن مجاني للطلبات فوق', th: 'จัดส่งฟรีเมื่อสั่งซื้อครบ', en: 'Free shipping on orders over' },
+  feat_programs_title: { ar: 'تسويق البرامج الموحد', th: 'สมัครหลักสูตรครบวงจร', en: 'Integrated Course Enrollment' },
+  feat_programs_desc: { ar: 'ربط مباشر مع بوابة المشتركين والجدول', th: 'เชื่อมต่อโดยตรงกับพอร์ทัลผู้เรียนและตารางเรียน', en: 'Directly linked to Student Portal & Schedule' },
+  feat_tg_title: { ar: 'تأكيد فوري عبر تيليجرام', th: 'ยืนยันทันทีผ่าน Telegram', en: 'Instant Telegram Confirmation' },
+  feat_tg_desc: { ar: 'متابعة لحظية للطلبات والمقاعد', th: 'ติดตามคำสั่งซื้อและที่นั่งแบบเรียลไทม์', en: 'Real-time order and seat tracking' },
+
+  catalog_kicker: { ar: 'المنتجات والأدوات', th: 'สินค้าและอุปกรณ์', en: 'Products & Tools' },
+  catalog_title: { ar: 'كتالوج مستلزمات الخط والتدريب', th: 'แคตตาล็อกอุปกรณ์คัดลายมือและฝึกอบรม', en: 'Calligraphy & Training Supplies Catalog' },
+  search_placeholder: { ar: 'ابحث بالاسم أو الكود...', th: 'ค้นหาด้วยชื่อหรือรหัสสินค้า...', en: 'Search by name or SKU...' },
+  sort_featured: { ar: 'المميزة أولاً', th: 'สินค้าแนะนำ', en: 'Featured First' },
+  sort_price_asc: { ar: 'السعر: الأقل', th: 'ราคา: ต่ำไปสูง', en: 'Price: Low to High' },
+  sort_price_desc: { ar: 'السعر: الأعلى', th: 'ราคา: สูงไปต่ำ', en: 'Price: High to Low' },
+  sort_favorites: { ar: 'المفضلة', th: 'รายการโปรด', en: 'Favorites' },
+  cat_all: { ar: 'الكل', th: 'ทั้งหมด', en: 'All' },
+  no_products_found: { ar: 'لا توجد منتجات مطابقة لخيارات البحث الحالية.', th: 'ไม่พบสินค้าที่ตรงกับการค้นหาของคุณ', en: 'No products match your current search filters.' },
+  default_category_label: { ar: 'الأدوات والمستلزمات', th: 'อุปกรณ์', en: 'Supplies' },
+  favorite_label: { ar: 'المفضلة', th: 'รายการโปรด', en: 'Favorite' },
+  out_of_stock: { ar: 'نفدت الكمية', th: 'สินค้าหมด', en: 'Out of Stock' },
+  low_stock_prefix: { ar: 'متبقي', th: 'เหลืออีก', en: 'Only' },
+  low_stock_suffix: { ar: 'قطع', th: 'ชิ้น', en: 'left' },
+  add_to_cart: { ar: 'أضف للسلة', th: 'เพิ่มลงตะกร้า', en: 'Add to Cart' },
+  choose_variant: { ar: 'اختر الخيار:', th: 'เลือกตัวเลือก:', en: 'Choose option:' },
+  ask_tg_product: { ar: 'استفسر عن المنتج مباشرة عبر تيليجرام', th: 'สอบถามสินค้าผ่าน Telegram โดยตรง', en: 'Ask about this product via Telegram' },
+  close_label: { ar: 'إغلاق', th: 'ปิด', en: 'Close' },
+  decrease_qty: { ar: 'إنقاص الكمية', th: 'ลดจำนวน', en: 'Decrease quantity' },
+  increase_qty: { ar: 'زيادة الكمية', th: 'เพิ่มจำนวน', en: 'Increase quantity' },
+
+  programs_kicker: { ar: 'البرامج التدريبية والباقات', th: 'หลักสูตรอบรมและแพ็กเกจ', en: 'Training Programs & Bundles' },
+  programs_title: { ar: 'التسجيل في الدورات والمسارات المتاحة', th: 'ลงทะเบียนเรียนในหลักสูตรที่เปิดรับสมัคร', en: 'Enroll in Available Courses & Tracks' },
+  programs_desc: { ar: 'برامج موحدة ومربوطة مباشرة بسجل المشتركين وتصلك حالة القبول والتفعيل عبر تيليجرام.', th: 'หลักสูตรเชื่อมโยงโดยตรงกับบัญชีผู้เรียน พร้อมแจ้งผลการอนุมัติผ่าน Telegram', en: 'Programs linked directly to subscriber records with instant Telegram activation updates.' },
+  format_all: { ar: 'الكل', th: 'ทั้งหมด', en: 'All' },
+  format_online_live: { ar: 'عن بُعد مباشر', th: 'เรียนสดออนไลน์', en: 'Live Online' },
+  format_in_person: { ar: 'حضوري', th: 'เรียนในสถานที่', en: 'In-Person' },
+  format_recorded: { ar: 'مسجل', th: 'เรียนผ่านวิดีโอบันทึก', en: 'Recorded' },
+  no_programs_found: { ar: 'لا توجد برامج تدريبية معروضة تحت هذا التصنيف حالياً.', th: 'ยังไม่มีหลักสูตรในหมวดหมู่นี้ในขณะนี้', en: 'No training programs listed under this filter.' },
+  free_label: { ar: 'مجاني', th: 'ฟรี', en: 'Free' },
+  seats_suffix: { ar: 'مقعد', th: 'ที่นั่ง', en: 'seats' },
+  seats_available_suffix: { ar: 'مقعد متاح', th: 'ที่นั่งว่าง', en: 'seats left' },
+  seats_full: { ar: 'مكتمل', th: 'เต็มแล้ว', en: 'Full' },
+  details_enroll_btn: { ar: 'التفاصيل والتسجيل', th: 'รายละเอียดและสมัครเรียน', en: 'Details & Enroll' },
+  flexible_duration: { ar: 'مرن', th: 'ยืดหยุ่น', en: 'Flexible' },
+  open_start: { ar: 'مفتوح', th: 'เปิดรับสมัคร', en: 'Open' },
+  program_badge_default: { ar: 'برنامج تدريبي', th: 'หลักสูตรอบรม', en: 'Training Program' },
+  instructor_prefix: { ar: 'المدرب:', th: 'ผู้สอน:', en: 'Instructor:' },
+  program_syllabus_heading: { ar: 'محاور البرنامج التدريبي:', th: 'เนื้อหาหลักสูตร:', en: 'Program Syllabus:' },
+  recommended_products_heading: { ar: 'أدوات ومستلزمات مقترحة مع هذا البرنامج:', th: 'อุปกรณ์ที่แนะนำสำหรับหลักสูตรนี้:', en: 'Recommended Supplies for This Program:' },
+  enroll_form_title: { ar: 'التسجيل في البرنامج التدريبي', th: 'สมัครเข้าร่วมหลักสูตรอบรม', en: 'Program Registration' },
+  enroll_form_subtitle: { ar: 'يرتبط هذا التسجيل مباشرة بسجل المشتركين وتصلك حالة التفعيل عبر تيليجرام.', th: 'การสมัครนี้เชื่อมต่อกับระบบผู้เรียนโดยตรง และจะแจ้งสถานะผ่าน Telegram', en: 'Linked directly to subscriber records with status updates via Telegram.' },
+  stage1_free_note: { ar: 'هذا المسار مجاني ويتيح دخولاً فورياً بالمرحلة التمهيدية.', th: 'หลักสูตรนี้ฟรีและสามารถเข้าสู่ขั้นพื้นฐานได้ทันที', en: 'This track is free with instant introductory access.' },
+  stage1_free_btn: { ar: 'التسجيل الفوري والدخول للقسم التمهيدي', th: 'สมัครทันทีและเข้าสู่ขั้นพื้นฐาน', en: 'Instant Registration & Access' },
+  applicant_new: { ar: 'متقدم جديد', th: 'ผู้สมัครใหม่', en: 'New Applicant' },
+  applicant_existing: { ar: 'لدي رقم ID مسبق', th: 'มีรหัสผู้เรียน (ID) อยู่แล้ว', en: 'I have a Student ID' },
+  full_name_label: { ar: 'الاسم الكامل للمتدرب *', th: 'ชื่อ-นามสกุลผู้เรียน *', en: 'Full Name *' },
+  full_name_placeholder: { ar: 'اكتب اسمك الكامل', th: 'กรอกชื่อ-นามสกุลของคุณ', en: 'Enter your full name' },
+  student_id_label: { ar: 'رقم المشترك (ID) *', th: 'รหัสผู้เรียน (ID) *', en: 'Subscriber ID *' },
+  phone_label: { ar: 'رقم الجوال *', th: 'เบอร์โทรศัพท์ *', en: 'Mobile Number *' },
+  tg_username_label: { ar: 'معرف تيليجرام (اختياري)', th: 'ชื่อผู้ใช้ Telegram (ไม่บังคับ)', en: 'Telegram Username (Optional)' },
+  payment_method_label: { ar: 'طريقة السداد', th: 'วิธีการชำระเงิน', en: 'Payment Method' },
+  bank_transfer_title: { ar: 'تحويل بنكي', th: 'โอนเงินผ่านธนาคาร', en: 'Bank Transfer' },
+  bank_transfer_note: { ar: 'تأكيد سريع للمقعد', th: 'ยืนยันที่นั่งรวดเร็ว', en: 'Fast seat confirmation' },
+  pay_at_attendance_title: { ar: 'الدفع عند الحضور / التواصل', th: 'ชำระเมื่อยืนยัน / ติดต่อเจ้าหน้าที่', en: 'Pay Upon Confirmation' },
+  pay_at_attendance_note: { ar: 'يُدفع عند التأكيد', th: 'ชำระหลังยืนยันสิทธิ์', en: 'Paid upon confirmation' },
+  bank_ref_placeholder: { ar: 'رقم مرجع الحوالة أو اسم المحول (اختياري)', th: 'เลขอ้างอิงการโอนหรือชื่อผู้โอน (ไม่บังคับ)', en: 'Transfer reference or sender name (optional)' },
+  notes_label: { ar: 'ملاحظات إضافية (اختياري)', th: 'หมายเหตุเพิ่มเติม (ไม่บังคับ)', en: 'Additional Notes (Optional)' },
+  notes_placeholder: { ar: 'استفسار أو الوقت المفضل', th: 'คำถามหรือเวลาที่สะดวก', en: 'Questions or preferred time' },
+  submit_enroll_free: { ar: 'تأكيد التسجيل المجاني', th: 'ยืนยันการสมัครฟรี', en: 'Confirm Free Enrollment' },
+  submit_enroll_paid: { ar: 'تأكيد التسجيل', th: 'ยืนยันการสมัคร', en: 'Confirm Enrollment' },
+  submitting_enroll: { ar: 'جاري تسجيل مقعدك...', th: 'กำลังบันทึกการสมัคร...', en: 'Submitting enrollment...' },
+  enroll_success_title: { ar: 'تم تسجيل طلب الالتحاق بنجاح', th: 'ส่งคำขอสมัครเรียนเรียบร้อยแล้ว', en: 'Enrollment Request Submitted' },
+  ref_number_label: { ar: 'رقم الطلب المرجعي:', th: 'หมายเลขอ้างอิงคำขอ:', en: 'Reference ID:' },
+  trainee_label: { ar: 'المتدرب:', th: 'ผู้เรียน:', en: 'Trainee:' },
+  program_label: { ar: 'البرنامج:', th: 'หลักสูตร:', en: 'Program:' },
+  fees_label: { ar: 'الرسوم:', th: 'ค่าธรรมเนียม:', en: 'Fee:' },
+  enroll_tg_notified: { ar: 'تم إرسال إشعار فوري للإدارة عبر تيليجرام، وفور اعتماد الطلب سيُفعّل البرنامج في حسابك مباشرة.', th: 'ระบบได้แจ้งเตือนผู้ดูแลผ่าน Telegram แล้ว เมื่อได้รับการอนุมัติหลักสูตรจะเปิดใช้งานในบัญชีของคุณทันที', en: 'Admin has been notified via Telegram. Once approved, the program activates directly on your account.' },
+  enroll_sheet_saved: { ar: 'تم تسجيل طلبك بنجاح، وفور اعتماد الإدارة سيتم تفعيل البرنامج وإصدار رقم دخولك.', th: 'บันทึกคำขอเรียบร้อยแล้ว เมื่อผู้ดูแลอนุมัติ ระบบจะเปิดใช้งานหลักสูตรให้คุณทันที', en: 'Your request is recorded. Once approved by admin, your program access will be activated.' },
+  tg_confirm_activation: { ar: 'تواصل عبر تيليجرام لتأكيد التفعيل', th: 'ติดต่อผ่าน Telegram เพื่อยืนยันการเปิดใช้งาน', en: 'Contact on Telegram for Activation' },
+  close_back_store: { ar: 'إغلاق والعودة للمتجر', th: 'ปิดและกลับสู่ร้านค้า', en: 'Close & Return to Store' },
+  help_box_title: { ar: 'تحتاج مساعدة في اختيار القلم أو البرنامج المناسب؟', th: 'ต้องการคำแนะนำในการเลือกปากกาหรือหลักสูตรหรือไม่?', en: 'Need help choosing the right pen or program?' },
+  help_box_desc: { ar: 'فريقنا متاح للرد الفوري عبر تيليجرام ومساعدتك في اختيار الأدوات المناسبة لمستواك.', th: 'ทีมงานของเราพร้อมตอบกลับผ่าน Telegram และแนะนำอุปกรณ์ที่เหมาะกับระดับของคุณ', en: 'Our team is available on Telegram to help you choose tools suited to your level.' },
+  help_box_btn: { ar: 'تواصل معنا عبر تيليجرام', th: 'ติดต่อเราผ่าน Telegram', en: 'Chat on Telegram' },
+
+  cart_empty: { ar: 'سلة المشتريات فارغة حالياً.', th: 'ตะกร้าสินค้าของคุณยังว่างอยู่', en: 'Your shopping cart is currently empty.' },
+  checkout_title: { ar: 'إتمام الطلب والشحن', th: 'ชำระเงินและจัดส่ง', en: 'Checkout & Shipping' },
+  receipt_title: { ar: 'تأكيد الطلب', th: 'ยืนยันคำสั่งซื้อ', en: 'Order Confirmation' },
+  receipt_success_heading: { ar: 'تم استلام طلبك بنجاح!', th: 'ได้รับคำสั่งซื้อของคุณเรียบร้อยแล้ว!', en: 'Order Received Successfully!' },
+  coupon_question: { ar: 'هل لديك كوبون خصم؟', th: 'มีรหัสส่วนลดหรือไม่?', en: 'Have a promo code?' },
+  coupon_apply: { ar: 'تطبيق', th: 'ใช้โค้ด', en: 'Apply' },
+  subtotal_label: { ar: 'المجموع الفرعي', th: 'ยอดรวมสินค้า', en: 'Subtotal' },
+  coupon_discount_label: { ar: 'خصم الكوبون', th: 'ส่วนลดคูปอง', en: 'Coupon Discount' },
+  delivery_fee_label: { ar: 'رسوم التوصيل', th: 'ค่าจัดส่ง', en: 'Delivery Fee' },
+  free_shipping_add_prefix: { ar: 'أضف منتجات بقيمة', th: 'เพิ่มสินค้าอีก', en: 'Add' },
+  free_shipping_add_suffix: { ar: 'للحصول على شحن مجاني!', th: 'เพื่อรับสิทธิ์ส่งฟรี!', en: 'more for free shipping!' },
+  final_total_label: { ar: 'الإجمالي النهائي', th: 'ยอดรวมสุทธิ', en: 'Total' },
+  proceed_checkout_btn: { ar: 'متابعة لإتمام الطلب', th: 'ดำเนินการสั่งซื้อ', en: 'Proceed to Checkout' },
+  back_to_cart_btn: { ar: 'رجوع للسلة', th: 'กลับไปที่ตะกร้า', en: 'Back to Cart' },
+  confirm_send_order_btn: { ar: 'تأكيد وإرسال الطلب', th: 'ยืนยันและส่งคำสั่งซื้อ', en: 'Place Order' },
+  sending_order: { ar: 'جاري إرسال الطلب...', th: 'กำลังส่งคำสั่งซื้อ...', en: 'Submitting order...' },
+  customer_label: { ar: 'العميل:', th: 'ผู้สั่งซื้อ:', en: 'Customer:' },
+  city_label: { ar: 'المدينة:', th: 'เมือง:', en: 'City:' },
+  delivery_city_label: { ar: 'المدينة ومنطقة التوصيل *', th: 'เมือง / เขตจัดส่ง *', en: 'Delivery City / Zone *' },
+  address_label: { ar: 'العنوان التفصيلي *', th: 'ที่อยู่จัดส่งโดยละเอียด *', en: 'Detailed Address *' },
+  address_placeholder: { ar: 'الحي، اسم الشارع، أقرب معلم', th: 'แขวง/ตำบล ถนน จุดสังเกต', en: 'District, street, nearest landmark' },
+  order_notes_label: { ar: 'ملاحظات الطلب (اختياري)', th: 'หมายเหตุคำสั่งซื้อ (ไม่บังคับ)', en: 'Order Notes (Optional)' },
+  order_notes_placeholder: { ar: 'ملاحظات للمندوب أو تغليف خاص', th: 'ข้อความถึงผู้จัดส่งหรือการห่อพิเศษ', en: 'Delivery notes or gift wrapping' },
+  cod_label: { ar: 'الدفع عند الاستلام', th: 'เก็บเงินปลายทาง', en: 'Cash on Delivery' },
+  cod_sub: { ar: 'نقداً للمندوب', th: 'ชำระเงินสดเมื่อรับของ', en: 'Cash to courier' },
+  bank_transfer_sub: { ar: 'تحويل بنكي', th: 'โอนเงินผ่านธนาคาร', en: 'Bank Transfer' },
+  order_tg_notified: { ar: 'تم إرسال إشعار فوري للإدارة عبر تيليجرام، ويمكنك متابعة حالة الشحن من تبويب «تتبع الطلبات» في أي وقت.', th: 'ส่งการแจ้งเตือนถึงผู้ดูแลผ่าน Telegram แล้ว คุณสามารถติดตามสถานะการจัดส่งได้ที่หน้า «ติดตามคำสั่งซื้อ»', en: 'Admin has been notified on Telegram. Track your shipment anytime under Track Orders.' },
+  order_saved_note: { ar: 'تم حفظ الطلب في سجل طلباتك، ويمكنك متابعة حالته في أي وقت عبر رقم الطلب ورقم الجوال.', th: 'บันทึกคำสั่งซื้อเรียบร้อยแล้ว สามารถติดตามสถานะได้ทุกเมื่อด้วยเลขคำสั่งซื้อและเบอร์โทร', en: 'Order saved! You can track it anytime using your Order ID and phone number.' },
+  tg_follow_order_btn: { ar: 'تأكيد ومتابعة الطلب عبر تيليجرام', th: 'ยืนยันและติดตามคำสั่งซื้อผ่าน Telegram', en: 'Confirm & Track on Telegram' },
+  continue_shopping_btn: { ar: 'متابعة التسوق', th: 'เลือกซื้อสินค้าต่อ', en: 'Continue Shopping' },
+  copy_btn: { ar: 'نسخ', th: 'คัดลอก', en: 'Copy' },
+  copied_btn: { ar: 'تم النسخ', th: 'คัดลอกแล้ว', en: 'Copied' },
+
+  orders_title: { ar: 'تتبع الطلبات وطلباتي', th: 'ติดตามคำสั่งซื้อและรายการของฉัน', en: 'Track Orders & My Orders' },
+  orders_subtitle: { ar: 'استعلم عن حالة طلبك مباشرة من قاعدة البيانات عبر رقم الطلب ورقم الجوال.', th: 'ตรวจสอบสถานะคำสั่งซื้อจากฐานข้อมูลโดยตรงด้วยรหัสคำสั่งซื้อและเบอร์โทรศัพท์', en: 'Check your order status directly using your Order ID and mobile number.' },
+  order_id_label: { ar: 'رقم الطلب', th: 'รหัสคำสั่งซื้อ', en: 'Order ID' },
+  order_phone_label: { ar: 'رقم الجوال المستخدم في الطلب', th: 'เบอร์โทรศัพท์ที่ใช้สั่งซื้อ', en: 'Phone Used in Order' },
+  track_order_btn: { ar: 'تتبع الطلب', th: 'ค้นหาคำสั่งซื้อ', en: 'Track Order' },
+  searching_btn: { ar: 'جاري البحث...', th: 'กำลังค้นหา...', en: 'Searching...' },
+  search_result_title: { ar: 'نتيجة البحث', th: 'ผลการค้นหา', en: 'Search Result' },
+  saved_orders_title: { ar: 'طلباتي المحفوظة على هذا الجهاز', th: 'คำสั่งซื้อที่บันทึกไว้บนอุปกรณ์นี้', en: 'Orders Saved on This Device' },
+  no_saved_orders: { ar: 'لم تقم بإرسال أي طلبات من هذا المتصفح بعد.', th: 'คุณยังไม่ได้สั่งซื้อจากเบราว์เซอร์นี้', en: 'No orders placed from this browser yet.' },
+  total_label: { ar: 'الإجمالي:', th: 'รวมทั้งหมด:', en: 'Total:' },
+  status_pending: { ar: 'قيد المراجعة', th: 'รอตรวจสอบ', en: 'Pending Review' },
+  status_confirmed: { ar: 'تم التأكيد', th: 'ยืนยันแล้ว', en: 'Confirmed' },
+  status_shipped: { ar: 'جاري التوصيل', th: 'กำลังจัดส่ง', en: 'Shipped' },
+  status_delivered: { ar: 'تم التسليم', th: 'จัดส่งสำเร็จ', en: 'Delivered' },
+  status_cancelled: { ar: 'ملغي', th: 'ยกเลิกแล้ว', en: 'Cancelled' },
+};
+
+export function parseStoreUiTranslations(rawJson?: string): Record<string, StoreUiTextEntry> {
+  const merged: Record<string, StoreUiTextEntry> = {};
+  for (const key of Object.keys(DEFAULT_STORE_UI_TEXTS)) {
+    merged[key] = { ...DEFAULT_STORE_UI_TEXTS[key] };
+  }
+  if (rawJson && rawJson.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawJson) as Record<string, Partial<StoreUiTextEntry>>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!v || typeof v !== 'object') continue;
+        const base = merged[k] || { ar: '', th: '', en: '' };
+        merged[k] = {
+          ar: v.ar !== undefined ? String(v.ar) : base.ar,
+          th: v.th !== undefined ? String(v.th) : base.th,
+          en: v.en !== undefined ? String(v.en) : base.en,
+        };
+      }
+    } catch {}
+  }
+  return merged;
+}
+
+export function getStoreUiText(
+  settings: Pick<StoreSettings, 'ui_translations_json'> | undefined,
+  key: string,
+  lang: SupportedLang,
+  fallback?: string
+): string {
+  const dict = parseStoreUiTranslations(settings?.ui_translations_json);
+  const entry = dict[key] || DEFAULT_STORE_UI_TEXTS[key];
+  if (!entry) return fallback || '';
+  if (lang === 'th') return (entry.th || entry.ar || fallback || '').trim();
+  if (lang === 'en') return (entry.en || entry.ar || fallback || '').trim();
+  return (entry.ar || fallback || '').trim();
+}
+
+export function getLocalizedStoreSetting(
+  settings: StoreSettings,
+  field: 'store_name' | 'store_tagline' | 'announcement_text',
+  lang: SupportedLang
+): string {
+  const arVal = String(settings[field] || '').trim();
+  if (lang === 'th') {
+    const thMap: Record<typeof field, string | undefined> = {
+      store_name: settings.store_name_th,
+      store_tagline: settings.store_tagline_th,
+      announcement_text: settings.announcement_text_th,
+    };
+    return String(thMap[field] || '').trim() || arVal;
+  }
+  if (lang === 'en') {
+    const enMap: Record<typeof field, string | undefined> = {
+      store_name: settings.store_name_en,
+      store_tagline: settings.store_tagline_en,
+      announcement_text: settings.announcement_text_en,
+    };
+    return String(enMap[field] || '').trim() || arVal;
+  }
+  return arVal;
+}
+
+export function getLocalizedStoreCategoryName(cat: StoreCategory | undefined, lang: SupportedLang): string {
+  if (!cat) return '';
+  if (lang === 'th') return (cat.name_th || '').trim() || cat.name;
+  if (lang === 'en') return (cat.name_en || '').trim() || cat.name;
+  return cat.name;
+}
+
+export function getLocalizedStoreProductName(prod: StoreProduct, lang: SupportedLang): string {
+  if (lang === 'th') return (prod.name_th || '').trim() || prod.name;
+  if (lang === 'en') return (prod.name_en || '').trim() || prod.name;
+  return prod.name;
+}
+
+export function getLocalizedStoreProductDesc(prod: StoreProduct, lang: SupportedLang): string {
+  if (lang === 'th') return (prod.description_th || '').trim() || prod.description;
+  if (lang === 'en') return (prod.description_en || '').trim() || prod.description;
+  return prod.description;
+}
+
+export function getLocalizedStoreVariantLabel(
+  variant: StoreProductVariantOption | undefined,
+  lang: SupportedLang
+): string {
+  if (!variant) return '';
+  if (lang === 'th') return (variant.label_th || '').trim() || variant.label;
+  if (lang === 'en') return (variant.label_en || '').trim() || variant.label;
+  return variant.label;
+}
+
+export function getLocalizedStoreBannerTitle(banner: StoreBanner, lang: SupportedLang): string {
+  if (lang === 'th') return (banner.title_th || '').trim() || banner.title;
+  if (lang === 'en') return (banner.title_en || '').trim() || banner.title;
+  return banner.title;
+}
+
+export function getLocalizedStoreBannerSubtitle(banner: StoreBanner, lang: SupportedLang): string {
+  if (lang === 'th') return (banner.subtitle_th || '').trim() || banner.subtitle;
+  if (lang === 'en') return (banner.subtitle_en || '').trim() || banner.subtitle;
+  return banner.subtitle;
+}
+
+export function getLocalizedStoreCityName(city: StoreCityZone, lang: SupportedLang): string {
+  if (lang === 'th') return (city.name_th || '').trim() || city.name;
+  if (lang === 'en') return (city.name_en || '').trim() || city.name;
+  return city.name;
+}
+
+export function getLocalizedStoreCityDays(city: StoreCityZone, lang: SupportedLang): string {
+  if (lang === 'th') return (city.estimated_days_th || '').trim() || city.estimated_days;
+  if (lang === 'en') return (city.estimated_days_en || '').trim() || city.estimated_days;
+  return city.estimated_days;
+}

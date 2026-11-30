@@ -60,6 +60,12 @@ import {
   saveLocalStoreFavorites,
 } from '../utils/storeSheets';
 import { DEFAULT_STORE_SETTINGS } from '../utils/storeSeed';
+import {
+  getLocalizedStoreCategoryName,
+  getLocalizedStoreProductDesc,
+  getLocalizedStoreProductName,
+  getStoreUiText,
+} from '../utils/storeI18n';
 import { StoreImage } from './store/StoreImage';
 import { ProductModal } from './store/ProductModal';
 import { StoreProgramModal } from './store/StoreProgramModal';
@@ -297,7 +303,9 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
     setSelectedHomeProduct(null);
     setSelectedHomeProgram(null);
     if (onOpenStore) {
-      onOpenStore('تمت الإضافة للسلة');
+      onOpenStore(
+        getStoreUiText(storeData?.settings || DEFAULT_STORE_SETTINGS, 'toast_added', currentLang)
+      );
     } else {
       window.location.hash = '#store';
     }
@@ -1299,12 +1307,18 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
 
     if (key === 'store_slot') {
       if (!isStoreEnabled) return null;
+      const storeSettings = storeData?.settings || DEFAULT_STORE_SETTINGS;
       const activeProducts = (storeData?.products || []).filter((p) => p.is_active);
       const showcaseProducts = activeProducts.filter((p) => p.show_on_home === true).slice(0, 6);
-      const currency = storeData?.settings.currency || DEFAULT_STORE_SETTINGS.currency;
+      const currency = storeSettings.currency || DEFAULT_STORE_SETTINGS.currency;
       const catNameById = new Map(
-        (storeData?.categories || []).map((c) => [c.id, c.name])
+        (storeData?.categories || []).map((c) => [c.id, getLocalizedStoreCategoryName(c, currentLang)])
       );
+      const outOfStockLabel = getStoreUiText(storeSettings, 'out_of_stock', currentLang);
+      const addToCartLabel = getStoreUiText(storeSettings, 'add_to_cart', currentLang);
+      const favoriteLabel = getStoreUiText(storeSettings, 'favorite_btn_title', currentLang);
+      const storeBtnLabel = getStoreUiText(storeSettings, 'store_btn_label', currentLang);
+      const defaultCategoryLabel = getStoreUiText(storeSettings, 'default_category_label', currentLang);
       const activeProdIdx =
         showcaseProducts.length > 0 ? (mobileSlideMap.store_slot || 0) % showcaseProducts.length : 0;
 
@@ -1312,7 +1326,9 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
         const summary = getProductPriceSummary(product);
         const isFav = favorites.includes(product.id);
         const outOfStock = product.stock <= 0;
-        const catLabel = catNameById.get(product.category_id) || 'أداة خط';
+        const catLabel = catNameById.get(product.category_id) || defaultCategoryLabel;
+        const prodName = getLocalizedStoreProductName(product, currentLang);
+        const prodDesc = getLocalizedStoreProductDesc(product, currentLang);
 
         return (
           <article
@@ -1326,7 +1342,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
               >
                 <StoreImage
                   src={product.image_url}
-                  alt={product.name}
+                  alt={prodName}
                   aspectClass="aspect-[4/3]"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                 />
@@ -1337,7 +1353,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                     e.stopPropagation();
                     handleToggleFavorite(product.id);
                   }}
-                  aria-label="المفضلة"
+                  aria-label={favoriteLabel}
+                  title={favoriteLabel}
                   className={`absolute top-3 left-3 p-2 rounded-xl border backdrop-blur-xs cursor-pointer transition-colors ${
                     isFav
                       ? 'bg-rose-50 text-rose-600 border-rose-200'
@@ -1350,7 +1367,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 {outOfStock && (
                   <div className="absolute inset-0 bg-slate-950/55 flex items-center justify-center">
                     <span className="px-3 py-1 rounded-lg bg-white text-slate-900 text-xs font-extrabold">
-                      نفدت الكمية
+                      {outOfStockLabel}
                     </span>
                   </div>
                 )}
@@ -1366,11 +1383,11 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                   onClick={() => setSelectedHomeProduct(product)}
                   className="text-base font-extrabold text-slate-900 hover:text-emerald-800 cursor-pointer line-clamp-1"
                 >
-                  {product.name}
+                  {prodName}
                 </h3>
 
                 <p className="text-xs text-slate-600 leading-relaxed line-clamp-2 min-h-[36px]">
-                  {product.description}
+                  {prodDesc}
                 </p>
               </div>
             </div>
@@ -1394,8 +1411,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 type="button"
                 disabled={outOfStock}
                 onClick={() => addToCartAndOpenStore(product)}
-                title={outOfStock ? 'نفدت الكمية' : 'أضف للسلة'}
-                aria-label={outOfStock ? 'نفدت الكمية' : 'أضف للسلة'}
+                title={outOfStock ? outOfStockLabel : addToCartLabel}
+                aria-label={outOfStock ? outOfStockLabel : addToCartLabel}
                 className="p-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:bg-slate-300 text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
                 <ShoppingCart className="w-4 h-4" />
@@ -1457,6 +1474,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                     {showcaseProducts.map((product, idx) => {
                       const isActive = idx === activeProdIdx;
                       const summary = getProductPriceSummary(product);
+                      const miniProdName = getLocalizedStoreProductName(product, currentLang);
                       return (
                         <button
                           key={product.id}
@@ -1474,13 +1492,13 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                         >
                           <StoreImage
                             src={product.image_url}
-                            alt={product.name}
+                            alt={miniProdName}
                             aspectClass="w-10 h-10"
                             className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200"
                           />
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-slate-900 line-clamp-1">
-                              {product.name}
+                              {miniProdName}
                             </div>
                             <div className="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">
                               {summary.minPrice} {currency}
@@ -1505,8 +1523,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
               <button
                 type="button"
                 onClick={openFullStore}
-                title="المتجر"
-                aria-label="المتجر"
+                title={storeBtnLabel}
+                aria-label={storeBtnLabel}
                 className="p-3.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <ShoppingCart className="w-5 h-5 text-amber-300" />
@@ -1759,8 +1777,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
               <button
                 type="button"
                 onClick={openFullStore}
-                title="المتجر"
-                aria-label="المتجر"
+                title={getStoreUiText(storeData?.settings || DEFAULT_STORE_SETTINGS, 'store_btn_label', currentLang)}
+                aria-label={getStoreUiText(storeData?.settings || DEFAULT_STORE_SETTINGS, 'store_btn_label', currentLang)}
                 className="relative w-10 h-10 rounded-xl text-emerald-800 hover:text-emerald-950 hover:bg-emerald-50 border border-emerald-200/80 transition-colors cursor-pointer inline-flex items-center justify-center shrink-0"
               >
                 <ShoppingCart className="w-4 h-4" />
@@ -1792,8 +1810,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
               <button
                 type="button"
                 onClick={openFullStore}
-                title="المتجر"
-                aria-label="المتجر"
+                title={getStoreUiText(storeData?.settings || DEFAULT_STORE_SETTINGS, 'store_btn_label', currentLang)}
+                aria-label={getStoreUiText(storeData?.settings || DEFAULT_STORE_SETTINGS, 'store_btn_label', currentLang)}
                 className="lg:hidden relative w-10 h-10 rounded-xl border border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 cursor-pointer flex items-center justify-center shrink-0"
               >
                 <ShoppingCart className="w-4 h-4" />
@@ -2052,6 +2070,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           category={storeData.categories.find((c) => c.id === selectedHomeProduct.category_id)}
           settings={storeData.settings}
           botUsername={effectiveBotUsername}
+          lang={currentLang}
           isFavorite={favorites.includes(selectedHomeProduct.id)}
           onToggleFavorite={handleToggleFavorite}
           onClose={() => setSelectedHomeProduct(null)}
@@ -2072,6 +2091,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           )}
           botUsername={effectiveBotUsername}
           webhookUrl={webhookUrl || ''}
+          lang={currentLang}
           onAddToCart={(prod) => addToCartAndOpenStore(prod)}
           onEnrolled={(programId) => {
             if (!onUpdatePortalData) return;

@@ -80,6 +80,7 @@ interface PortalAdminManagerProps {
   storeData?: StorePublicData;
   onUpdateStoreData?: (next: StorePublicData) => void;
   onOpenStorePreview?: () => void;
+  geminiApiKey?: string;
 }
 
 const QUESTION_TYPE_LABELS: Record<RegistrationQuestionType, string> = {
@@ -132,6 +133,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   storeData,
   onUpdateStoreData,
   onOpenStorePreview,
+  geminiApiKey,
 }) => {
   const [subTab, setSubTab] = useState<
     'submissions' | 'programRequests' | 'content' | 'translations' | 'questions' | 'store'
@@ -3167,6 +3169,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
           onRefreshProgramRequests={loadProgramRequests}
           onRefreshRegistrants={onRefreshRegistrants}
           webhookUrl={webhookUrl}
+          geminiApiKey={geminiApiKey}
           onOpenStorePreview={onOpenStorePreview}
         />
       )}

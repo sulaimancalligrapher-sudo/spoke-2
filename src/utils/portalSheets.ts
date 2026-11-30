@@ -618,13 +618,19 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
           : null,
       format: it.format || undefined,
       duration: it.duration ? String(it.duration).trim() : undefined,
+      durationEn: it.durationEn ? String(it.durationEn).trim() : undefined,
+      durationTh: it.durationTh ? String(it.durationTh).trim() : undefined,
       startDate: it.startDate ? String(it.startDate).trim() : undefined,
+      startDateEn: it.startDateEn ? String(it.startDateEn).trim() : undefined,
+      startDateTh: it.startDateTh ? String(it.startDateTh).trim() : undefined,
       instructor: it.instructor ? String(it.instructor).trim() : undefined,
       seatsTotal:
         it.seatsTotal !== undefined && it.seatsTotal !== null ? Math.max(0, Number(it.seatsTotal) || 0) : undefined,
       seatsLeft:
         it.seatsLeft !== undefined && it.seatsLeft !== null ? Math.max(0, Number(it.seatsLeft) || 0) : undefined,
       syllabus: Array.isArray(it.syllabus) ? it.syllabus.map((x) => String(x || '').trim()).filter(Boolean) : undefined,
+      syllabusEn: Array.isArray(it.syllabusEn) ? it.syllabusEn.map((x) => String(x || '').trim()).filter(Boolean) : undefined,
+      syllabusTh: Array.isArray(it.syllabusTh) ? it.syllabusTh.map((x) => String(x || '').trim()).filter(Boolean) : undefined,
       recommendedProductIds: Array.isArray(it.recommendedProductIds)
         ? it.recommendedProductIds.map((x) => String(x || '').trim()).filter(Boolean)
         : undefined,
@@ -674,7 +680,7 @@ export function getLocalizedPortalSetting(
 
 export function getLocalizedItemField(
   item: PortalContentItem,
-  field: 'title' | 'subtitle' | 'description' | 'badgeText' | 'linkLabel' | 'metaPrimary' | 'metaSecondary',
+  field: 'title' | 'subtitle' | 'description' | 'badgeText' | 'linkLabel' | 'metaPrimary' | 'metaSecondary' | 'duration' | 'startDate',
   lang: SupportedLang
 ): string {
   if (lang === 'en') {

@@ -2,6 +2,14 @@ import React, { useState } from 'react';
 import { Heart, MessageCircle, Minus, Plus, ShoppingCart, X } from 'lucide-react';
 import type { StoreCategory, StoreProduct, StoreSettings } from '../../types';
 import { resolveVariantUnitPrice } from '../../utils/storeSheets';
+import type { SupportedLang } from '../../utils/translations';
+import {
+  getLocalizedStoreCategoryName,
+  getLocalizedStoreProductDesc,
+  getLocalizedStoreProductName,
+  getLocalizedStoreVariantLabel,
+  getStoreUiText,
+} from '../../utils/storeI18n';
 import { StoreImage } from './StoreImage';
 
 interface ProductModalProps {
@@ -9,6 +17,7 @@ interface ProductModalProps {
   category?: StoreCategory;
   settings: StoreSettings;
   botUsername?: string;
+  lang?: SupportedLang;
   isFavorite: boolean;
   onToggleFavorite: (id: string) => void;
   onAddToCart: (product: StoreProduct, variant: string, qty: number) => void;
@@ -20,11 +29,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   category,
   settings,
   botUsername,
+  lang = 'ar',
   isFavorite,
   onToggleFavorite,
   onAddToCart,
   onClose,
 }) => {
+  const tUi = (key: string) => getStoreUiText(settings, key, lang);
   const images = [product.image_url, ...(product.gallery_urls || [])].filter(Boolean);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [selectedVariant, setSelectedVariant] = useState(product.variants[0]?.label || '');
@@ -32,6 +43,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const outOfStock = product.stock <= 0;
   const currentPrice = resolveVariantUnitPrice(product, selectedVariant);
+  const prodName = getLocalizedStoreProductName(product, lang);
+  const prodDesc = getLocalizedStoreProductDesc(product, lang);
+  const catName = category ? getLocalizedStoreCategoryName(category, lang) : tUi('default_category_label');
 
   const tgHandle = (settings.telegram_username || botUsername || '').replace(/^@/, '').trim();
   const tgUrl = tgHandle ? `https://t.me/${tgHandle}` : '';
@@ -45,6 +59,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 overflow-y-auto"
+      dir={lang === 'ar' ? 'rtl' : 'ltr'}
       onClick={onClose}
     >
       <div
@@ -54,8 +69,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 left-4 z-10 rounded-xl border border-slate-200 bg-white/95 p-2 text-slate-800 hover:bg-slate-100 cursor-pointer"
-          aria-label="إغلاق"
+          className={`absolute top-4 ${lang === 'ar' ? 'left-4' : 'right-4'} z-10 rounded-xl border border-slate-200 bg-white/95 p-2 text-slate-800 hover:bg-slate-100 cursor-pointer`}
+          aria-label={tUi('close_label')}
         >
           <X className="h-5 w-5" />
         </button>
@@ -66,7 +81,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
               <StoreImage
                 src={images[activeImgIdx] || product.image_url}
-                alt={product.name}
+                alt={prodName}
                 aspectClass="aspect-[4/3]"
               />
             </div>
@@ -83,7 +98,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                         : 'border-slate-200 opacity-75 hover:opacity-100'
                     }`}
                   >
-                    <StoreImage src={url} alt={`${product.name} ${idx + 1}`} aspectClass="w-full h-full" />
+                    <StoreImage src={url} alt={`${prodName} ${idx + 1}`} aspectClass="w-full h-full" />
                   </button>
                 ))}
               </div>
@@ -94,24 +109,26 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           <div className="md:col-span-6 p-6 md:p-7 flex flex-col justify-between gap-6">
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-bold">
-                <span>{category?.name || 'الأدوات والمستلزمات'}</span>
+                <span>{catName}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono" dir="ltr">{product.sku}</span>
                 {outOfStock ? (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-rose-700 font-extrabold">غير متوفر حالياً</span>
+                    <span className="text-rose-700 font-extrabold">{tUi('out_of_stock')}</span>
                   </>
                 ) : product.stock <= 5 ? (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-amber-700 font-extrabold">متبقي {product.stock} قطع</span>
+                    <span className="text-amber-700 font-extrabold">
+                      {tUi('low_stock_prefix')} {product.stock} {tUi('low_stock_suffix')}
+                    </span>
                   </>
                 ) : null}
               </div>
 
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug">
-                {product.name}
+                {prodName}
               </h2>
 
               <div className="flex items-baseline gap-3">
@@ -125,11 +142,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 )}
               </div>
 
-              <p className="text-sm leading-relaxed text-slate-600">{product.description}</p>
+              <p className="text-sm leading-relaxed text-slate-600">{prodDesc}</p>
 
               {product.variants.length > 0 && (
                 <div className="space-y-2 pt-2">
-                  <span className="block text-xs font-extrabold text-slate-900">اختر الخيار:</span>
+                  <span className="block text-xs font-extrabold text-slate-900">{tUi('choose_variant')}</span>
                   <div className="flex flex-wrap gap-2">
                     {product.variants.map((variant) => {
                       const variantPrice =
@@ -148,10 +165,10 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                               : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-700'
                           }`}
                         >
-                          <span>{variant.label}</span>
+                          <span>{getLocalizedStoreVariantLabel(variant, lang)}</span>
                           {variant.price !== null && variant.price !== undefined && (
                             <span
-                              className={`mr-1.5 tabular-nums ${
+                              className={`${lang === 'ar' ? 'mr-1.5' : 'ml-1.5'} tabular-nums ${
                                 active ? 'text-emerald-100' : 'text-slate-500'
                               }`}
                             >
@@ -173,7 +190,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     type="button"
                     onClick={() => setQty((q) => Math.max(1, q - 1))}
                     className="p-2.5 text-slate-800 hover:bg-slate-200 rounded-r-xl cursor-pointer"
-                    aria-label="إنقاص الكمية"
+                    aria-label={tUi('decrease_qty')}
                   >
                     <Minus className="h-4 w-4" />
                   </button>
@@ -182,7 +199,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     type="button"
                     onClick={() => setQty((q) => Math.min(Math.max(1, product.stock), q + 1))}
                     className="p-2.5 text-slate-800 hover:bg-slate-200 rounded-l-xl cursor-pointer"
-                    aria-label="زيادة الكمية"
+                    aria-label={tUi('increase_qty')}
                   >
                     <Plus className="h-4 w-4" />
                   </button>
@@ -192,8 +209,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   type="button"
                   disabled={outOfStock}
                   onClick={handleAdd}
-                  title={outOfStock ? 'غير متوفر حالياً' : 'أضف إلى السلة'}
-                  aria-label={outOfStock ? 'غير متوفر حالياً' : 'أضف إلى السلة'}
+                  title={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
+                  aria-label={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
                   className="flex-1 inline-flex items-center justify-center rounded-xl bg-emerald-800 px-5 py-3 text-white hover:bg-emerald-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   <ShoppingCart className="h-5 w-5" />
@@ -207,7 +224,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       ? 'border-rose-200 bg-rose-50 text-rose-600'
                       : 'border-slate-300 bg-white text-slate-500 hover:text-slate-900'
                   }`}
-                  aria-label="المفضلة"
+                  aria-label={tUi('favorite_label')}
                 >
                   <Heart className={`h-5 w-5 ${isFavorite ? 'fill-current' : ''}`} />
                 </button>
@@ -221,7 +238,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2.5 text-xs font-bold text-slate-800 hover:bg-sky-50 hover:border-sky-200 transition-colors"
                 >
                   <MessageCircle className="h-4 w-4 text-sky-600" />
-                  <span>استفسر عن المنتج مباشرة عبر تيليجرام</span>
+                  <span>{tUi('ask_tg_product')}</span>
                 </a>
               )}
             </div>

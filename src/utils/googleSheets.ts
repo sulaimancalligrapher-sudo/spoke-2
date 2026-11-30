@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbw5vEWKOtvGY9_nga7Akk9kcSFKQZCakm0mVUurezMUI5Snl-9AGZjwqWFkdHEEHeyf/exec';
+  'https://script.google.com/macros/s/AKfycby_YYsEVUr2Lnor9e4qyyh505Ix40bH_LKoQW63dKGLOZutVY4B4ifNGfuTNmN4YFsOAg/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -1215,7 +1215,37 @@ export async function fetchHomeConfigFromSheets(webhookUrl: string): Promise<Hom
 
 export const STORAGE_KEY_HOME_CONTENT = 'faseeh_home_content_blocks_v1';
 export const STORAGE_KEY_HOME_NAVBAR_CONTROLS = 'faseeh_home_navbar_controls_v1';
+export const STORAGE_KEY_HOME_UI_TEXTS = 'faseeh_home_ui_texts_v1';
 export const NAVBAR_CONTROLS_BLOCK_ID = '__NAVBAR_CONTROLS__';
+export const HOME_UI_TEXTS_BLOCK_ID = '__HOME_UI_TEXTS__';
+
+export interface HomeUiTextEntry {
+  ar: string;
+  th: string;
+  en: string;
+}
+
+export type HomeUiTextsMap = Record<string, HomeUiTextEntry>;
+
+export const HOME_UI_TEXT_METADATA: { key: string; labelAr: string }[] = [
+  { key: 'open_link', labelAr: 'نص زر الرابط الافتراضي (للمصادر والروابط)' },
+  { key: 'details_btn', labelAr: 'نص زر التفاصيل الافتراضي (للإعلانات)' },
+  { key: 'watch_open_link', labelAr: 'نص زر مشاهدة / فتح الرابط (للفيديو)' },
+  { key: 'intro_video_title', labelAr: 'عنوان افتراضي للفيديو التعريفي' },
+  { key: 'prev_slide', labelAr: 'وصف زر الشريحة السابقة' },
+  { key: 'next_slide', labelAr: 'وصف زر الشريحة التالية' },
+  { key: 'slide_alt_fallback', labelAr: 'النص البديل لصورة العرض' },
+];
+
+export const DEFAULT_HOME_UI_TEXTS: HomeUiTextsMap = {
+  open_link: { ar: 'فتح الرابط', th: 'เปิดลิงก์', en: 'Open Link' },
+  details_btn: { ar: 'التفاصيل', th: 'รายละเอียด', en: 'Details' },
+  watch_open_link: { ar: 'مشاهدة / فتح الرابط', th: 'รับชม / เปิดลิงก์', en: 'Watch / Open Link' },
+  intro_video_title: { ar: 'فيديو تعريفي', th: 'วิดีโอแนะนำ', en: 'Intro Video' },
+  prev_slide: { ar: 'الشريحة السابقة', th: 'สไลด์ก่อนหน้า', en: 'Previous slide' },
+  next_slide: { ar: 'الشريحة التالية', th: 'สไลด์ถัดไป', en: 'Next slide' },
+  slide_alt_fallback: { ar: 'صورة العرض', th: 'ภาพสไลด์', en: 'Slide image' },
+};
 
 export const DEFAULT_HOME_NAVBAR_CONTROLS: HomeNavbarControls = {
   showLessons: false, // مخفي افتراضياً
@@ -1231,12 +1261,58 @@ export function sanitizeExternalUrl(raw?: string): string {
   return '';
 }
 
+export function normalizeHomeUiTexts(raw?: unknown): HomeUiTextsMap {
+  const merged: HomeUiTextsMap = {};
+  for (const key of Object.keys(DEFAULT_HOME_UI_TEXTS)) {
+    merged[key] = { ...DEFAULT_HOME_UI_TEXTS[key] };
+  }
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, any>)) {
+      if (!v || typeof v !== 'object') continue;
+      const base = merged[k] || { ar: '', th: '', en: '' };
+      merged[k] = {
+        ar: v.ar !== undefined ? String(v.ar) : base.ar,
+        th: v.th !== undefined ? String(v.th) : base.th,
+        en: v.en !== undefined ? String(v.en) : base.en,
+      };
+    }
+  }
+  return merged;
+}
+
+export function getLocalHomeUiTexts(): HomeUiTextsMap {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_HOME_UI_TEXTS);
+    if (!raw) return normalizeHomeUiTexts();
+    return normalizeHomeUiTexts(JSON.parse(raw));
+  } catch {
+    return normalizeHomeUiTexts();
+  }
+}
+
+export function saveLocalHomeUiTexts(texts: HomeUiTextsMap): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_HOME_UI_TEXTS, JSON.stringify(normalizeHomeUiTexts(texts)));
+  } catch {}
+}
+
 export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
   if (!Array.isArray(rawList)) return [];
   return rawList
-    .filter((b) => b && (b.id === NAVBAR_CONTROLS_BLOCK_ID || b.title || b.body || b.mediaUrl || b.linkUrl || (Array.isArray(b.slides) && b.slides.length > 0)))
+    .filter(
+      (b) =>
+        b &&
+        (b.id === NAVBAR_CONTROLS_BLOCK_ID ||
+          b.id === HOME_UI_TEXTS_BLOCK_ID ||
+          b.title ||
+          b.body ||
+          b.mediaUrl ||
+          b.linkUrl ||
+          (Array.isArray(b.slides) && b.slides.length > 0))
+    )
     .map((b, idx) => {
-      const isNavCtrl = String(b.id || '').trim() === NAVBAR_CONTROLS_BLOCK_ID;
+      const bid = String(b.id || `home_blk_${idx + 1}`).trim();
+      const isSystem = bid === NAVBAR_CONTROLS_BLOCK_ID || bid === HOME_UI_TEXTS_BLOCK_ID;
       const rawType = String(b.type || 'announcement').trim().toLowerCase();
       const type: HomeBlockType =
         rawType === 'slideshow' || rawType === 'video' || rawType === 'link'
@@ -1253,6 +1329,8 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
             .map((sl: any) => ({
               imageUrl: String(sl.imageUrl || '').trim(),
               caption: sl.caption ? String(sl.caption).trim() : '',
+              captionTh: sl.captionTh ? String(sl.captionTh).trim() : '',
+              captionEn: sl.captionEn ? String(sl.captionEn).trim() : '',
               linkUrl: sl.linkUrl ? String(sl.linkUrl).trim() : '',
             }))
         : [];
@@ -1283,23 +1361,31 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
         return [];
       };
       return {
-        id: String(b.id || `home_blk_${idx + 1}`).trim(),
+        id: bid,
         type,
         title: String(b.title || '').trim(),
+        titleTh: b.titleTh ? String(b.titleTh).trim() : '',
+        titleEn: b.titleEn ? String(b.titleEn).trim() : '',
         body: b.body ? String(b.body).trim() : '',
+        bodyTh: b.bodyTh ? String(b.bodyTh).trim() : '',
+        bodyEn: b.bodyEn ? String(b.bodyEn).trim() : '',
         mediaUrl: b.mediaUrl ? String(b.mediaUrl).trim() : '',
         linkUrl: b.linkUrl ? String(b.linkUrl).trim() : '',
         buttonLabel: b.buttonLabel ? String(b.buttonLabel).trim() : '',
+        buttonLabelTh: b.buttonLabelTh ? String(b.buttonLabelTh).trim() : '',
+        buttonLabelEn: b.buttonLabelEn ? String(b.buttonLabelEn).trim() : '',
         badgeText: b.badgeText ? String(b.badgeText).trim() : '',
+        badgeTextTh: b.badgeTextTh ? String(b.badgeTextTh).trim() : '',
+        badgeTextEn: b.badgeTextEn ? String(b.badgeTextEn).trim() : '',
         accentColor,
         slides,
-        enabled: isNavCtrl
+        enabled: isSystem
           ? false
           : b.enabled === false || String(b.enabled).toLowerCase() === 'false' || String(b.enabled) === '0'
           ? false
           : true,
-        sortOrder: isNavCtrl ? 9999 : Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : idx + 1,
-        programIds: isNavCtrl ? [] : parseProgramIds(b.programIds),
+        sortOrder: isSystem ? 9999 : Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : idx + 1,
+        programIds: isSystem ? [] : parseProgramIds(b.programIds),
       };
     })
     .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -1320,13 +1406,29 @@ export function extractHomeNavbarControls(blocks: HomeContentBlock[]): HomeNavba
   return getLocalHomeNavbarControls();
 }
 
+export function extractHomeUiTexts(blocks: HomeContentBlock[]): HomeUiTextsMap {
+  const sys = blocks.find((b) => b.id === HOME_UI_TEXTS_BLOCK_ID);
+  if (sys?.body) {
+    try {
+      const parsed = JSON.parse(sys.body);
+      const normalized = normalizeHomeUiTexts(parsed);
+      saveLocalHomeUiTexts(normalized);
+      return normalized;
+    } catch {}
+  }
+  return getLocalHomeUiTexts();
+}
+
 export function stripSystemHomeBlocks(blocks: HomeContentBlock[]): HomeContentBlock[] {
-  return blocks.filter((b) => b.id !== NAVBAR_CONTROLS_BLOCK_ID);
+  return blocks.filter(
+    (b) => b.id !== NAVBAR_CONTROLS_BLOCK_ID && b.id !== HOME_UI_TEXTS_BLOCK_ID
+  );
 }
 
 export function mergeHomeNavbarControlsIntoBlocks(
   blocks: HomeContentBlock[],
-  controls: HomeNavbarControls
+  controls: HomeNavbarControls,
+  uiTexts?: HomeUiTextsMap
 ): HomeContentBlock[] {
   const userBlocks = stripSystemHomeBlocks(blocks).map((b, idx) => ({
     ...b,
@@ -1344,7 +1446,17 @@ export function mergeHomeNavbarControlsIntoBlocks(
     enabled: false,
     sortOrder: 9999,
   };
-  return [...userBlocks, sysBlock];
+  const resolvedUiTexts = normalizeHomeUiTexts(uiTexts || getLocalHomeUiTexts());
+  if (uiTexts) saveLocalHomeUiTexts(resolvedUiTexts);
+  const uiTextsBlock: HomeContentBlock = {
+    id: HOME_UI_TEXTS_BLOCK_ID,
+    type: 'announcement',
+    title: 'نصوص واجهة محتوى الرئيسية المترجمة',
+    body: JSON.stringify(resolvedUiTexts),
+    enabled: false,
+    sortOrder: 10000,
+  };
+  return [...userBlocks, sysBlock, uiTextsBlock];
 }
 
 export function getLocalHomeNavbarControls(): HomeNavbarControls {
@@ -6625,7 +6737,7 @@ function getHomeContentSheetGS(ss) {
     var headers = [
       "ID", "النوع (announcement/slideshow/video/link)", "العنوان", "النص / الوصف",
       "رابط الوسائط / الفيديو", "الرابط التفاعلي", "نص الزر", "الوسم", "اللون",
-      "مفعّل", "الترتيب", "الشرائح JSON", "البرامج المستهدفة JSON"
+      "مفعّل", "الترتيب", "الشرائح JSON", "البرامج المستهدفة JSON", "الترجمات JSON"
     ];
     sheet.appendRow(headers);
     sheet.getRange(1, 1, 1, headers.length).setBackground("#312e81").setFontColor("#ffffff").setFontWeight("bold");
@@ -6636,6 +6748,10 @@ function getHomeContentSheetGS(ss) {
       if (!m1) {
         sheet.getRange(1, 13).setValue("البرامج المستهدفة JSON").setBackground("#312e81").setFontColor("#ffffff").setFontWeight("bold");
       }
+      var n1 = String(sheet.getRange(1, 14).getValue() || "").trim();
+      if (!n1) {
+        sheet.getRange(1, 14).setValue("الترجمات JSON").setBackground("#312e81").setFontColor("#ffffff").setFontWeight("bold");
+      }
     } catch (e) {}
   }
   return sheet;
@@ -6644,7 +6760,7 @@ function getHomeContentSheetGS(ss) {
 function readHomeContentBlocksGS(ss) {
   var sheet = ss.getSheetByName(HOME_CONTENT_SHEET_NAME);
   if (!sheet || sheet.getLastRow() <= 1) return [];
-  var colCount = Math.max(13, sheet.getLastColumn());
+  var colCount = Math.max(14, sheet.getLastColumn());
   var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, colCount).getValues();
   var list = [];
   for (var i = 0; i < rows.length; i++) {
@@ -6680,15 +6796,27 @@ function readHomeContentBlocksGS(ss) {
         }
       }
     }
+    var trObj = {};
+    try {
+      if (r[13]) trObj = JSON.parse(String(r[13])) || {};
+    } catch (e) {}
     list.push({
       id: bId || ("home_blk_" + (i + 1)),
       type: String(r[1] || "announcement").trim() || "announcement",
       title: bTitle,
+      titleTh: String(trObj.titleTh || "").trim(),
+      titleEn: String(trObj.titleEn || "").trim(),
       body: bBody,
+      bodyTh: String(trObj.bodyTh || "").trim(),
+      bodyEn: String(trObj.bodyEn || "").trim(),
       mediaUrl: bMedia,
       linkUrl: bLink,
       buttonLabel: String(r[6] || "").trim(),
+      buttonLabelTh: String(trObj.buttonLabelTh || "").trim(),
+      buttonLabelEn: String(trObj.buttonLabelEn || "").trim(),
       badgeText: String(r[7] || "").trim(),
+      badgeTextTh: String(trObj.badgeTextTh || "").trim(),
+      badgeTextEn: String(trObj.badgeTextEn || "").trim(),
       accentColor: String(r[8] || "emerald").trim() || "emerald",
       enabled: isEnabled,
       sortOrder: Number(r[10]) || (i + 1),
@@ -6703,13 +6831,23 @@ function readHomeContentBlocksGS(ss) {
 function writeHomeContentBlocksGS(ss, blocks) {
   var sheet = getHomeContentSheetGS(ss);
   if (sheet.getLastRow() > 1) {
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(13, sheet.getLastColumn())).clearContent();
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(14, sheet.getLastColumn())).clearContent();
   }
   if (!Array.isArray(blocks) || blocks.length === 0) return;
   var rows = [];
   for (var i = 0; i < blocks.length; i++) {
     var b = blocks[i];
     var pIds = Array.isArray(b.programIds) ? b.programIds : [];
+    var trJson = JSON.stringify({
+      titleTh: String(b.titleTh || ""),
+      titleEn: String(b.titleEn || ""),
+      bodyTh: String(b.bodyTh || ""),
+      bodyEn: String(b.bodyEn || ""),
+      buttonLabelTh: String(b.buttonLabelTh || ""),
+      buttonLabelEn: String(b.buttonLabelEn || ""),
+      badgeTextTh: String(b.badgeTextTh || ""),
+      badgeTextEn: String(b.badgeTextEn || "")
+    });
     rows.push([
       String(b.id || ("home_blk_" + (i + 1))),
       String(b.type || "announcement"),
@@ -6723,10 +6861,11 @@ function writeHomeContentBlocksGS(ss, blocks) {
       b.enabled === false ? "false" : "true",
       Number(b.sortOrder) || (i + 1),
       JSON.stringify(Array.isArray(b.slides) ? b.slides : []),
-      JSON.stringify(pIds)
+      JSON.stringify(pIds),
+      trJson
     ]);
   }
-  sheet.getRange(2, 1, rows.length, 13).setValues(rows);
+  sheet.getRange(2, 1, rows.length, 14).setValues(rows);
 }
 
 function getPdfSettingsSheetGS(ss) {
@@ -6862,11 +7001,17 @@ function readPortalDataGS(ss) {
       compareAtPrice: extra.compareAtPrice ? Number(extra.compareAtPrice) : null,
       format: extra.format || undefined,
       duration: extra.duration || undefined,
+      durationEn: extra.durationEn || undefined,
+      durationTh: extra.durationTh || undefined,
       startDate: extra.startDate || undefined,
+      startDateEn: extra.startDateEn || undefined,
+      startDateTh: extra.startDateTh || undefined,
       instructor: extra.instructor || undefined,
       seatsTotal: extra.seatsTotal !== undefined && extra.seatsTotal !== null && extra.seatsTotal !== "" ? Number(extra.seatsTotal) : undefined,
       seatsLeft: extra.seatsLeft !== undefined && extra.seatsLeft !== null && extra.seatsLeft !== "" ? Number(extra.seatsLeft) : undefined,
       syllabus: Array.isArray(extra.syllabus) ? extra.syllabus : undefined,
+      syllabusEn: Array.isArray(extra.syllabusEn) ? extra.syllabusEn : undefined,
+      syllabusTh: Array.isArray(extra.syllabusTh) ? extra.syllabusTh : undefined,
       recommendedProductIds: Array.isArray(extra.recommendedProductIds) ? extra.recommendedProductIds : undefined
     });
   }
@@ -6928,11 +7073,17 @@ function writePortalDataGS(ss, dataObj) {
       compareAtPrice: it.compareAtPrice !== undefined && it.compareAtPrice !== null ? Number(it.compareAtPrice) : null,
       format: it.format || "",
       duration: it.duration || "",
+      durationEn: it.durationEn || "",
+      durationTh: it.durationTh || "",
       startDate: it.startDate || "",
+      startDateEn: it.startDateEn || "",
+      startDateTh: it.startDateTh || "",
       instructor: it.instructor || "",
       seatsTotal: it.seatsTotal !== undefined && it.seatsTotal !== null ? Number(it.seatsTotal) : undefined,
       seatsLeft: it.seatsLeft !== undefined && it.seatsLeft !== null ? Number(it.seatsLeft) : undefined,
       syllabus: Array.isArray(it.syllabus) ? it.syllabus : undefined,
+      syllabusEn: Array.isArray(it.syllabusEn) ? it.syllabusEn : undefined,
+      syllabusTh: Array.isArray(it.syllabusTh) ? it.syllabusTh : undefined,
       recommendedProductIds: Array.isArray(it.recommendedProductIds) ? it.recommendedProductIds : undefined
     };
     rows.push([
@@ -7266,6 +7417,8 @@ function readStoreDataGS(ss, includeAdminOrders) {
     return {
       id: String(r.id || ("cat_" + (idx + 1))).trim(),
       name: String(r.name || "").trim(),
+      name_th: String(r.name_th || "").trim(),
+      name_en: String(r.name_en || "").trim(),
       slug: String(r.slug || ("cat-" + (idx + 1))).trim(),
       image_url: String(r.image_url || "").trim(),
       sort_order: Number(r.sort_order) || (idx + 1),
@@ -7278,7 +7431,11 @@ function readStoreDataGS(ss, includeAdminOrders) {
     return {
       id: String(r.id || ("ban_" + (idx + 1))).trim(),
       title: String(r.title || ""),
+      title_th: String(r.title_th || ""),
+      title_en: String(r.title_en || ""),
       subtitle: String(r.subtitle || ""),
+      subtitle_th: String(r.subtitle_th || ""),
+      subtitle_en: String(r.subtitle_en || ""),
       image_url: String(r.image_url || ""),
       link_url: String(r.link_url || "#catalog"),
       sort_order: Number(r.sort_order) || (idx + 1),
@@ -7306,8 +7463,12 @@ function readStoreDataGS(ss, includeAdminOrders) {
       id: String(r.id || ("prod_" + (idx + 1))).trim(),
       category_id: String(r.category_id || "").trim(),
       name: String(r.name || "").trim(),
+      name_th: String(r.name_th || "").trim(),
+      name_en: String(r.name_en || "").trim(),
       sku: String(r.sku || "").trim(),
       description: String(r.description || ""),
+      description_th: String(r.description_th || ""),
+      description_en: String(r.description_en || ""),
       price: Number(r.price) || 0,
       compare_at_price: r.compare_at_price !== "" && r.compare_at_price !== null && r.compare_at_price !== undefined ? Number(r.compare_at_price) : null,
       stock: Number(r.stock) || 0,
@@ -7326,8 +7487,12 @@ function readStoreDataGS(ss, includeAdminOrders) {
     return {
       id: String(r.id || ("city_" + (idx + 1))).trim(),
       name: String(r.name || "").trim(),
+      name_th: String(r.name_th || "").trim(),
+      name_en: String(r.name_en || "").trim(),
       delivery_fee: Number(r.delivery_fee) || 0,
       estimated_days: String(r.estimated_days || "2 - 4 أيام"),
+      estimated_days_th: String(r.estimated_days_th || ""),
+      estimated_days_en: String(r.estimated_days_en || ""),
       free_shipping_min: Number(r.free_shipping_min) || 0,
       is_active: storeBoolGS(r.is_active, true)
     };
@@ -7401,33 +7566,42 @@ function writeStoreDataGS(ss, storeData) {
   }
 
   if (Array.isArray(storeData.categories)) {
-    var catHeaders = ["id", "name", "slug", "image_url", "sort_order", "is_active"];
+    var catHeaders = ["id", "name", "slug", "image_url", "sort_order", "is_active", "name_th", "name_en"];
     var catSheet = ensureStoreSheetGS(ss, STORE_CATEGORIES_SHEET, catHeaders, "#0f766e");
-    if (catSheet.getLastRow() > 1) catSheet.getRange(2, 1, catSheet.getLastRow() - 1, catHeaders.length).clearContent();
+    if (catSheet.getLastColumn() < catHeaders.length) {
+      catSheet.getRange(1, 1, 1, catHeaders.length).setValues([catHeaders]).setBackground("#0f766e").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    if (catSheet.getLastRow() > 1) catSheet.getRange(2, 1, catSheet.getLastRow() - 1, Math.max(catHeaders.length, catSheet.getLastColumn())).clearContent();
     if (storeData.categories.length > 0) {
       var catRows = storeData.categories.map(function(c, i) {
-        return [String(c.id || ("cat_" + (i + 1))), String(c.name || ""), String(c.slug || ""), String(c.image_url || ""), Number(c.sort_order) || (i + 1), c.is_active === false ? "false" : "true"];
+        return [String(c.id || ("cat_" + (i + 1))), String(c.name || ""), String(c.slug || ""), String(c.image_url || ""), Number(c.sort_order) || (i + 1), c.is_active === false ? "false" : "true", String(c.name_th || ""), String(c.name_en || "")];
       });
       catSheet.getRange(2, 1, catRows.length, catHeaders.length).setValues(catRows);
     }
   }
 
   if (Array.isArray(storeData.banners)) {
-    var banHeaders = ["id", "title", "subtitle", "image_url", "link_url", "sort_order", "is_active"];
+    var banHeaders = ["id", "title", "subtitle", "image_url", "link_url", "sort_order", "is_active", "title_th", "title_en", "subtitle_th", "subtitle_en"];
     var banSheet = ensureStoreSheetGS(ss, STORE_BANNERS_SHEET, banHeaders, "#0f766e");
-    if (banSheet.getLastRow() > 1) banSheet.getRange(2, 1, banSheet.getLastRow() - 1, banHeaders.length).clearContent();
+    if (banSheet.getLastColumn() < banHeaders.length) {
+      banSheet.getRange(1, 1, 1, banHeaders.length).setValues([banHeaders]).setBackground("#0f766e").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    if (banSheet.getLastRow() > 1) banSheet.getRange(2, 1, banSheet.getLastRow() - 1, Math.max(banHeaders.length, banSheet.getLastColumn())).clearContent();
     if (storeData.banners.length > 0) {
       var banRows = storeData.banners.map(function(b, i) {
-        return [String(b.id || ("ban_" + (i + 1))), String(b.title || ""), String(b.subtitle || ""), String(b.image_url || ""), String(b.link_url || ""), Number(b.sort_order) || (i + 1), b.is_active === false ? "false" : "true"];
+        return [String(b.id || ("ban_" + (i + 1))), String(b.title || ""), String(b.subtitle || ""), String(b.image_url || ""), String(b.link_url || ""), Number(b.sort_order) || (i + 1), b.is_active === false ? "false" : "true", String(b.title_th || ""), String(b.title_en || ""), String(b.subtitle_th || ""), String(b.subtitle_en || "")];
       });
       banSheet.getRange(2, 1, banRows.length, banHeaders.length).setValues(banRows);
     }
   }
 
   if (Array.isArray(storeData.products)) {
-    var prodHeaders = ["id", "category_id", "name", "sku", "description", "price", "compare_at_price", "stock", "image_url", "gallery_urls", "variants", "is_featured", "show_on_home", "is_active", "created_at"];
+    var prodHeaders = ["id", "category_id", "name", "sku", "description", "price", "compare_at_price", "stock", "image_url", "gallery_urls", "variants", "is_featured", "show_on_home", "is_active", "created_at", "name_th", "name_en", "description_th", "description_en"];
     var prodSheet = ensureStoreSheetGS(ss, STORE_PRODUCTS_SHEET, prodHeaders, "#115e59");
-    if (prodSheet.getLastRow() > 1) prodSheet.getRange(2, 1, prodSheet.getLastRow() - 1, prodHeaders.length).clearContent();
+    if (prodSheet.getLastColumn() < prodHeaders.length) {
+      prodSheet.getRange(1, 1, 1, prodHeaders.length).setValues([prodHeaders]).setBackground("#115e59").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    if (prodSheet.getLastRow() > 1) prodSheet.getRange(2, 1, prodSheet.getLastRow() - 1, Math.max(prodHeaders.length, prodSheet.getLastColumn())).clearContent();
     if (storeData.products.length > 0) {
       var prodRows = storeData.products.map(function(p, i) {
         return [
@@ -7445,7 +7619,11 @@ function writeStoreDataGS(ss, storeData) {
           p.is_featured ? "true" : "false",
           p.show_on_home ? "true" : "false",
           p.is_active === false ? "false" : "true",
-          String(p.created_at || new Date().toISOString())
+          String(p.created_at || new Date().toISOString()),
+          String(p.name_th || ""),
+          String(p.name_en || ""),
+          String(p.description_th || ""),
+          String(p.description_en || "")
         ];
       });
       prodSheet.getRange(2, 1, prodRows.length, prodHeaders.length).setValues(prodRows);
@@ -7453,12 +7631,15 @@ function writeStoreDataGS(ss, storeData) {
   }
 
   if (Array.isArray(storeData.cities)) {
-    var cityHeaders = ["id", "name", "delivery_fee", "estimated_days", "free_shipping_min", "is_active"];
+    var cityHeaders = ["id", "name", "delivery_fee", "estimated_days", "free_shipping_min", "is_active", "name_th", "name_en", "estimated_days_th", "estimated_days_en"];
     var citySheet = ensureStoreSheetGS(ss, STORE_CITIES_SHEET, cityHeaders, "#1e3a8a");
-    if (citySheet.getLastRow() > 1) citySheet.getRange(2, 1, citySheet.getLastRow() - 1, cityHeaders.length).clearContent();
+    if (citySheet.getLastColumn() < cityHeaders.length) {
+      citySheet.getRange(1, 1, 1, cityHeaders.length).setValues([cityHeaders]).setBackground("#1e3a8a").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    if (citySheet.getLastRow() > 1) citySheet.getRange(2, 1, citySheet.getLastRow() - 1, Math.max(cityHeaders.length, citySheet.getLastColumn())).clearContent();
     if (storeData.cities.length > 0) {
       var cityRows = storeData.cities.map(function(c, i) {
-        return [String(c.id || ("city_" + (i + 1))), String(c.name || ""), Number(c.delivery_fee) || 0, String(c.estimated_days || ""), Number(c.free_shipping_min) || 0, c.is_active === false ? "false" : "true"];
+        return [String(c.id || ("city_" + (i + 1))), String(c.name || ""), Number(c.delivery_fee) || 0, String(c.estimated_days || ""), Number(c.free_shipping_min) || 0, c.is_active === false ? "false" : "true", String(c.name_th || ""), String(c.name_en || ""), String(c.estimated_days_th || ""), String(c.estimated_days_en || "")];
       });
       citySheet.getRange(2, 1, cityRows.length, cityHeaders.length).setValues(cityRows);
     }

@@ -50,15 +50,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedOldVariants = parseProductVariants(product?.variants || []);
     const cleanedVariants: StoreProductVariantOption[] = variantRows
-      .map((r) => {
+      .map((r, idx) => {
         const label = r.label.trim();
         if (!label) return null;
         const pTrim = r.priceText.trim();
         const pNum = pTrim !== '' ? Number(pTrim) : null;
+        const matchedOld =
+          parsedOldVariants.find((ov) => ov.label === label) || parsedOldVariants[idx];
         return {
           label,
           price: pNum !== null && !Number.isNaN(pNum) && pNum >= 0 ? pNum : null,
+          ...(matchedOld?.label_th ? { label_th: matchedOld.label_th } : {}),
+          ...(matchedOld?.label_en ? { label_en: matchedOld.label_en } : {}),
         };
       })
       .filter(Boolean) as StoreProductVariantOption[];
@@ -71,6 +76,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     const saved: StoreProduct = {
       id: product?.id || `prod_${Date.now().toString().slice(-6)}`,
       name: name.trim(),
+      name_th: product?.name_th,
+      name_en: product?.name_en,
       category_id: categoryId,
       sku: sku.trim() || `FSH-${Date.now().toString().slice(-4)}`,
       price: Math.max(0, Number(price) || 0),
@@ -80,6 +87,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       gallery_urls: galleryUrls,
       variants: cleanedVariants,
       description: description.trim(),
+      description_th: product?.description_th,
+      description_en: product?.description_en,
       is_featured: isFeatured,
       show_on_home: showOnHome,
       is_active: isActive,

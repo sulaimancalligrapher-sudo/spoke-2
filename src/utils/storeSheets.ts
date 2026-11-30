@@ -66,6 +66,8 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
 
   for (const item of list) {
     let label = '';
+    let label_th: string | undefined;
+    let label_en: string | undefined;
     let price: number | null = null;
 
     if (typeof item === 'string') {
@@ -78,8 +80,10 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
         label = item.trim();
       }
     } else if (item && typeof item === 'object') {
-      const obj = item as { label?: unknown; price?: unknown };
+      const obj = item as { label?: unknown; label_th?: unknown; label_en?: unknown; price?: unknown };
       label = String(obj.label || '').trim();
+      if (obj.label_th) label_th = String(obj.label_th).trim();
+      if (obj.label_en) label_en = String(obj.label_en).trim();
       if (obj.price !== null && obj.price !== undefined && obj.price !== '') {
         const pNum = Number(obj.price);
         if (!Number.isNaN(pNum) && pNum >= 0) price = pNum;
@@ -88,7 +92,10 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
 
     if (label && !seen.has(label)) {
       seen.add(label);
-      out.push({ label, price });
+      const entry: StoreProductVariantOption = { label, price };
+      if (label_th) entry.label_th = label_th;
+      if (label_en) entry.label_en = label_en;
+      out.push(entry);
     }
   }
 
@@ -165,6 +172,8 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
   ).map((c, idx) => ({
     id: String(c.id || `cat_${idx + 1}`),
     name: String(c.name || '').trim() || 'قسم',
+    name_th: c.name_th ? String(c.name_th).trim() : '',
+    name_en: c.name_en ? String(c.name_en).trim() : '',
     slug: String(c.slug || `cat-${idx + 1}`).trim(),
     image_url: String(c.image_url || '').trim(),
     sort_order: Number(c.sort_order) || idx + 1,
@@ -179,8 +188,12 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     id: String(p.id || `prod_${idx + 1}`),
     category_id: String(p.category_id || categories[0]?.id || 'cat_qalam'),
     name: String(p.name || '').trim() || 'منتج',
+    name_th: p.name_th ? String(p.name_th).trim() : '',
+    name_en: p.name_en ? String(p.name_en).trim() : '',
     sku: String(p.sku || `SKU-${idx + 1}`).trim(),
     description: String(p.description || ''),
+    description_th: p.description_th ? String(p.description_th).trim() : '',
+    description_en: p.description_en ? String(p.description_en).trim() : '',
     price: Math.max(0, Number(p.price) || 0),
     compare_at_price:
       p.compare_at_price !== null && p.compare_at_price !== undefined && Number(p.compare_at_price) > 0
@@ -203,7 +216,11 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
   ).map((b, idx) => ({
     id: String(b.id || `ban_${idx + 1}`),
     title: String(b.title || ''),
+    title_th: b.title_th ? String(b.title_th).trim() : '',
+    title_en: b.title_en ? String(b.title_en).trim() : '',
     subtitle: String(b.subtitle || ''),
+    subtitle_th: b.subtitle_th ? String(b.subtitle_th).trim() : '',
+    subtitle_en: b.subtitle_en ? String(b.subtitle_en).trim() : '',
     image_url: String(b.image_url || ''),
     link_url: String(b.link_url || '#catalog'),
     sort_order: Number(b.sort_order) || idx + 1,
@@ -217,8 +234,12 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
   ).map((c, idx) => ({
     id: String(c.id || `city_${idx + 1}`),
     name: String(c.name || '').trim() || 'المدينة',
+    name_th: c.name_th ? String(c.name_th).trim() : '',
+    name_en: c.name_en ? String(c.name_en).trim() : '',
     delivery_fee: Math.max(0, Number(c.delivery_fee) || 0),
     estimated_days: String(c.estimated_days || '2 - 4 أيام'),
+    estimated_days_th: c.estimated_days_th ? String(c.estimated_days_th).trim() : '',
+    estimated_days_en: c.estimated_days_en ? String(c.estimated_days_en).trim() : '',
     free_shipping_min: Math.max(0, Number(c.free_shipping_min) || 0),
     is_active: c.is_active !== false,
   }));

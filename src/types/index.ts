@@ -184,6 +184,8 @@ export type HomeBlockType = 'announcement' | 'slideshow' | 'video' | 'link';
 export interface HomeSlideItem {
   imageUrl: string;
   caption?: string;
+  captionTh?: string;
+  captionEn?: string;
   linkUrl?: string;
 }
 
@@ -191,11 +193,19 @@ export interface HomeContentBlock {
   id: string;
   type: HomeBlockType;
   title: string;
+  titleTh?: string;
+  titleEn?: string;
   body?: string;
+  bodyTh?: string;
+  bodyEn?: string;
   mediaUrl?: string;
   linkUrl?: string;
   buttonLabel?: string;
+  buttonLabelTh?: string;
+  buttonLabelEn?: string;
   badgeText?: string;
+  badgeTextTh?: string;
+  badgeTextEn?: string;
   accentColor?: 'emerald' | 'indigo' | 'amber' | 'rose' | 'sky';
   slides?: HomeSlideItem[];
   enabled: boolean;
@@ -551,11 +561,17 @@ export interface PortalContentItem {
   compareAtPrice?: number | null;
   format?: StoreTrainingFormat;
   duration?: string;
+  durationEn?: string;
+  durationTh?: string;
   startDate?: string;
+  startDateEn?: string;
+  startDateTh?: string;
   instructor?: string;
   seatsTotal?: number;
   seatsLeft?: number;
   syllabus?: string[];
+  syllabusEn?: string[];
+  syllabusTh?: string[];
   recommendedProductIds?: string[];
 }
 
@@ -698,12 +714,18 @@ export type StoreTrainingFormat = 'online_live' | 'in_person' | 'recorded';
 
 export interface StoreProductVariantOption {
   label: string;
+  label_th?: string;
+  label_en?: string;
   price?: number | null;
 }
 
 export interface StoreSettings {
   store_name: string;
+  store_name_th?: string;
+  store_name_en?: string;
   store_tagline: string;
+  store_tagline_th?: string;
+  store_tagline_en?: string;
   currency: string;
   default_delivery_fee: number;
   free_shipping_min: number;
@@ -715,6 +737,9 @@ export interface StoreSettings {
   cod_enabled: boolean;
   bank_transfer_enabled: boolean;
   announcement_text: string;
+  announcement_text_th?: string;
+  announcement_text_en?: string;
+  ui_translations_json?: string;
   notify_telegram_on_order: boolean;
   show_in_public_portal?: boolean;
 }
@@ -722,6 +747,8 @@ export interface StoreSettings {
 export interface StoreCategory {
   id: string;
   name: string;
+  name_th?: string;
+  name_en?: string;
   slug: string;
   image_url: string;
   sort_order: number;
@@ -732,8 +759,12 @@ export interface StoreProduct {
   id: string;
   category_id: string;
   name: string;
+  name_th?: string;
+  name_en?: string;
   sku: string;
   description: string;
+  description_th?: string;
+  description_en?: string;
   price: number;
   compare_at_price: number | null;
   stock: number;
@@ -749,7 +780,11 @@ export interface StoreProduct {
 export interface StoreBanner {
   id: string;
   title: string;
+  title_th?: string;
+  title_en?: string;
   subtitle: string;
+  subtitle_th?: string;
+  subtitle_en?: string;
   image_url: string;
   link_url: string;
   sort_order: number;
@@ -759,8 +794,12 @@ export interface StoreBanner {
 export interface StoreCityZone {
   id: string;
   name: string;
+  name_th?: string;
+  name_en?: string;
   delivery_fee: number;
   estimated_days: string;
+  estimated_days_th?: string;
+  estimated_days_en?: string;
   free_shipping_min: number;
   is_active: boolean;
 }

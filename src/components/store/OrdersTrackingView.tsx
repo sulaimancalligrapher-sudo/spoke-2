@@ -2,19 +2,22 @@ import React, { useState } from 'react';
 import { PackageSearch, RefreshCw } from 'lucide-react';
 import type { StoreOrder, StoreOrderStatus, StoreSettings } from '../../types';
 import { trackStoreOrderInSheets } from '../../utils/storeSheets';
+import type { SupportedLang } from '../../utils/translations';
+import { getStoreUiText } from '../../utils/storeI18n';
 
-const STATUS_AR: Record<StoreOrderStatus, { label: string; color: string }> = {
-  pending: { label: 'قيد المراجعة', color: 'text-amber-800 bg-amber-50 border-amber-200' },
-  confirmed: { label: 'تم التأكيد', color: 'text-sky-800 bg-sky-50 border-sky-200' },
-  shipped: { label: 'جاري التوصيل', color: 'text-indigo-800 bg-indigo-50 border-indigo-200' },
-  delivered: { label: 'تم التسليم', color: 'text-emerald-800 bg-emerald-50 border-emerald-200' },
-  cancelled: { label: 'ملغي', color: 'text-rose-800 bg-rose-50 border-rose-200' },
+const STATUS_STYLE: Record<StoreOrderStatus, { key: string; color: string }> = {
+  pending: { key: 'status_pending', color: 'text-amber-800 bg-amber-50 border-amber-200' },
+  confirmed: { key: 'status_confirmed', color: 'text-sky-800 bg-sky-50 border-sky-200' },
+  shipped: { key: 'status_shipped', color: 'text-indigo-800 bg-indigo-50 border-indigo-200' },
+  delivered: { key: 'status_delivered', color: 'text-emerald-800 bg-emerald-50 border-emerald-200' },
+  cancelled: { key: 'status_cancelled', color: 'text-rose-800 bg-rose-50 border-rose-200' },
 };
 
 interface OrdersTrackingViewProps {
   savedOrders: StoreOrder[];
   settings: StoreSettings;
   webhookUrl: string;
+  lang?: SupportedLang;
   onUpdateSavedOrder: (order: StoreOrder) => void;
 }
 
@@ -22,13 +25,17 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
   savedOrders,
   settings,
   webhookUrl,
+  lang = 'ar',
   onUpdateSavedOrder,
 }) => {
+  const tUi = (key: string) => getStoreUiText(settings, key, lang);
   const [orderIdInput, setOrderIdInput] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [trackedOrder, setTrackedOrder] = useState<StoreOrder | null>(null);
+
+  const localeTag = lang === 'th' ? 'th-TH' : lang === 'en' ? 'en-US' : 'ar-SA';
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,7 +48,14 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
         onUpdateSavedOrder(res.order);
       } else {
         setTrackedOrder(null);
-        setErrorMsg(res.error || 'تعذر العثور على الطلب');
+        setErrorMsg(
+          res.error ||
+            (lang === 'th'
+              ? 'ไม่พบคำสั่งซื้อที่ตรงกับข้อมูล'
+              : lang === 'en'
+              ? 'Order not found'
+              : 'تعذر العثور على الطلب')
+        );
       }
     } finally {
       setLoading(false);
@@ -57,7 +71,14 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
         onUpdateSavedOrder(res.order);
         setTrackedOrder(res.order);
       } else {
-        setErrorMsg(res.error || 'تعذر تحديث حالة الطلب');
+        setErrorMsg(
+          res.error ||
+            (lang === 'th'
+              ? 'ไม่สามารถอัปเดตสถานะได้'
+              : lang === 'en'
+              ? 'Failed to refresh order status'
+              : 'تعذر تحديث حالة الطلب')
+        );
       }
     } finally {
       setLoading(false);
@@ -65,26 +86,26 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
   };
 
   const renderOrderCard = (order: StoreOrder, allowRefresh = false) => {
-    const st = STATUS_AR[order.status] || STATUS_AR.pending;
+    const st = STATUS_STYLE[order.status] || STATUS_STYLE.pending;
     return (
       <div key={order.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <span className="font-mono text-base font-extrabold text-slate-900">{order.id}</span>
             <p className="text-xs text-slate-500 mt-0.5">
-              {new Date(order.created_at).toLocaleString('ar-SA')} · {order.customer_city}
+              {new Date(order.created_at).toLocaleString(localeTag)} · {order.customer_city}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <span className={`rounded-lg border px-2.5 py-1 text-xs font-extrabold ${st.color}`}>
-              {st.label}
+              {tUi(st.key)}
             </span>
             {allowRefresh && (
               <button
                 type="button"
                 onClick={() => refreshSaved(order)}
                 className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
-                title="تحديث الحالة من الشيت"
+                title={tUi('track_order_btn')}
               >
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -107,11 +128,11 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
           <span className="text-xs text-slate-500">
-            {order.payment_method === 'bank_transfer' ? 'تحويل بنكي' : 'الدفع عند الاستلام'}
-            {order.coupon_code ? ` · كوبون ${order.coupon_code}` : ''}
+            {order.payment_method === 'bank_transfer' ? tUi('bank_transfer_title') : tUi('cod_label')}
+            {order.coupon_code ? ` · ${order.coupon_code}` : ''}
           </span>
           <span className="font-extrabold text-emerald-900 tabular-nums">
-            الإجمالي: {order.total} {settings.currency}
+            {tUi('total_label')} {order.total} {settings.currency}
           </span>
         </div>
       </div>
@@ -122,11 +143,9 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
     <section className="mx-auto max-w-4xl px-4 py-10 space-y-8">
       <div className="space-y-2">
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-amiri">
-          تتبع الطلبات وطلباتي
+          {tUi('orders_title')}
         </h1>
-        <p className="text-sm text-slate-600">
-          استعلم عن حالة طلبك مباشرة من قاعدة البيانات عبر رقم الطلب ورقم الجوال.
-        </p>
+        <p className="text-sm text-slate-600">{tUi('orders_subtitle')}</p>
       </div>
 
       <form
@@ -134,7 +153,7 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
         className="rounded-2xl border border-slate-200 bg-white p-6 grid grid-cols-1 md:grid-cols-3 gap-4 items-end shadow-xs"
       >
         <div>
-          <label className="mb-1.5 block text-xs font-bold text-slate-700">رقم الطلب</label>
+          <label className="mb-1.5 block text-xs font-bold text-slate-700">{tUi('order_id_label')}</label>
           <input
             required
             dir="ltr"
@@ -145,7 +164,9 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1.5 block text-xs font-bold text-slate-700">رقم الجوال المستخدم في الطلب</label>
+          <label className="mb-1.5 block text-xs font-bold text-slate-700">
+            {tUi('order_phone_label')}
+          </label>
           <input
             required
             dir="ltr"
@@ -161,7 +182,7 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-800 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-900 disabled:opacity-60 cursor-pointer"
         >
           <PackageSearch className="h-4 w-4" />
-          <span>{loading ? 'جاري البحث...' : 'تتبع الطلب'}</span>
+          <span>{loading ? tUi('searching_btn') : tUi('track_order_btn')}</span>
         </button>
       </form>
 
@@ -173,16 +194,16 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
 
       {trackedOrder && (
         <div className="space-y-3">
-          <h2 className="text-base font-extrabold text-slate-900">نتيجة البحث</h2>
+          <h2 className="text-base font-extrabold text-slate-900">{tUi('search_result_title')}</h2>
           {renderOrderCard(trackedOrder)}
         </div>
       )}
 
       <div className="space-y-4">
-        <h2 className="text-lg font-extrabold text-slate-900">طلباتي المحفوظة على هذا الجهاز</h2>
+        <h2 className="text-lg font-extrabold text-slate-900">{tUi('saved_orders_title')}</h2>
         {savedOrders.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-            لم تقم بإرسال أي طلبات من هذا المتصفح بعد.
+            {tUi('no_saved_orders')}
           </div>
         ) : (
           <div className="space-y-4">{savedOrders.map((o) => renderOrderCard(o, true))}</div>
