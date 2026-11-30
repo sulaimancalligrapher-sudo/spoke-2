@@ -24,10 +24,12 @@ import {
   Upload,
   ChevronDown,
   MessageSquare,
+  Languages,
 } from 'lucide-react';
 import {
   MarkingConfig,
   MarkingStatus,
+  MarkingTargetLang,
   TeacherCorrectionRecord,
   UnifiedMarkingSubmission,
 } from '../../types';
@@ -40,8 +42,13 @@ import {
   clearMarkingCorrectionToSheets,
   DEFAULT_MARKING_PRESETS,
   DEFAULT_MARKING_STICKERS,
+  extractArabicForTranslation,
+  formatBilingualNote,
+  formatPresetInsertText,
+  getStickerLabelForLanguage,
   saveMarkingBatchToSheets,
   saveMarkingCorrectionToSheets,
+  translateMarkingText,
   uploadMarkingMediaToDrive,
 } from '../../utils/markingSheets';
 import { combineImagesToSingleBase64 } from '../../utils/markingCanvasUtils';
@@ -111,6 +118,16 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
 
   const [selectedLesson, setSelectedLesson] = useState<string>('');
   const [bulkSubTab, setBulkSubTab] = useState<'image' | 'audio'>('image');
+  const [batchTargetLang, setBatchTargetLang] = useState<MarkingTargetLang>(() => {
+    try {
+      const saved = localStorage.getItem('faseeh_marking_target_lang_v1');
+      if (saved === 'ar' || saved === 'th' || saved === 'en') return saved;
+    } catch {}
+    return 'ar';
+  });
+  const [translatingBatchImg, setTranslatingBatchImg] = useState(false);
+  const [translatingBatchAudio, setTranslatingBatchAudio] = useState(false);
+  const [batchTransError, setBatchTransError] = useState<string | null>(null);
   const [audienceMode, setAudienceMode] = useState<BulkAudienceMode>('corrected_only');
   const [customSelectedKeys, setCustomSelectedKeys] = useState<Set<string>>(() => new Set());
   const [recipientsDropdownOpen, setRecipientsDropdownOpen] = useState(false);
@@ -235,6 +252,21 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
     const filtered = stickersList.filter((s) => s.scope === 'audio' || s.scope === 'both');
     return filtered.length > 0 ? filtered : stickersList;
   }, [stickersList]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('faseeh_marking_target_lang_v1', batchTargetLang);
+    } catch {}
+    setBatchTransError(null);
+    if (bImgStickerSymbol) {
+      const foundImg = boardStickers.find((s) => s.symbol === bImgStickerSymbol);
+      if (foundImg) setBImgStickerLabel(getStickerLabelForLanguage(foundImg, batchTargetLang));
+    }
+    if (bAudioStickerSymbol) {
+      const foundAud = audioStickers.find((s) => s.symbol === bAudioStickerSymbol);
+      if (foundAud) setBAudioStickerLabel(getStickerLabelForLanguage(foundAud, batchTargetLang));
+    }
+  }, [batchTargetLang]);
 
   const sheetFilteredSubmissions = useMemo(() => {
     const q = sheetSearch.trim().toLowerCase();
@@ -860,6 +892,36 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                 </div>
               </div>
 
+              {/* Target Language Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <Languages className="w-4 h-4 text-emerald-600" />
+                  <span>لغة النصوص والملصقات المرسلة للطلاب:</span>
+                </span>
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                  {(
+                    [
+                      { id: 'ar', label: '🇸🇦 العربية' },
+                      { id: 'th', label: '🇹🇭 التايلاندية + العربية' },
+                      { id: 'en', label: '🇺🇸 الإنجليزية + العربية' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBatchTargetLang(opt.id)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors ${
+                        batchTargetLang === opt.id
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Audience Targeting */}
               <div className="space-y-2">
                 <div className="text-xs font-extrabold text-slate-900">
@@ -1177,6 +1239,7 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                             url={vUrl}
                             label={`فيديو #${idx + 1}`}
                             compact
+                            playbackQuality={markingConfig.cloudinaryPlaybackQuality}
                             onRemove={() =>
                               setBatchVideoUrls((p) => p.filter((_, i) => i !== idx))
                             }
@@ -1245,7 +1308,12 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                           <select
                             value=""
                             onChange={(e) => {
-                              const txt = e.target.value;
+                              const presetId = e.target.value;
+                              if (!presetId) return;
+                              const found = boardPresets.find((p) => p.id === presetId);
+                              const txt = found
+                                ? formatPresetInsertText(found, batchTargetLang)
+                                : '';
                               if (!txt) return;
                               setBImgNotes((p) => (p ? `${p}\n${txt}` : txt));
                             }}
@@ -1253,7 +1321,7 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                           >
                             <option value="">اختر نصاً جاهزاً لإضافته...</option>
                             {boardPresets.map((preset) => (
-                              <option key={preset.id} value={preset.text}>
+                              <option key={preset.id} value={preset.id}>
                                 {preset.text}
                               </option>
                             ))}
@@ -1275,7 +1343,9 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                               } else {
                                 const found = boardStickers.find((s) => s.symbol === sym);
                                 setBImgStickerSymbol(sym);
-                                setBImgStickerLabel(found?.label || '');
+                                setBImgStickerLabel(
+                                  found ? getStickerLabelForLanguage(found, batchTargetLang) : ''
+                                );
                               }
                             }}
                             className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900"
@@ -1291,9 +1361,59 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          حقل النص (تُدمج مع ملاحظات الطالب السابقة):
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                          <label className="block text-xs font-bold text-slate-700">
+                            حقل النص (تُدمج مع ملاحظات الطالب السابقة):
+                          </label>
+                          {batchTargetLang !== 'ar' && (
+                            <button
+                              type="button"
+                              disabled={translatingBatchImg || !bImgNotes.trim()}
+                              onClick={async () => {
+                                const srcArabic = extractArabicForTranslation(bImgNotes);
+                                if (!srcArabic) return;
+                                setTranslatingBatchImg(true);
+                                setBatchTransError(null);
+                                try {
+                                  const res = await translateMarkingText(
+                                    webhookUrl,
+                                    srcArabic,
+                                    batchTargetLang
+                                  );
+                                  if (res.success) {
+                                    setBImgNotes(
+                                      formatBilingualNote(
+                                        srcArabic,
+                                        res.translatedText,
+                                        batchTargetLang
+                                      )
+                                    );
+                                  } else {
+                                    setBatchTransError(res.error || 'تعذر تنفيذ الترجمة الفورية.');
+                                  }
+                                } finally {
+                                  setTranslatingBatchImg(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              {translatingBatchImg ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Languages className="w-3 h-3" />
+                              )}
+                              <span>
+                                ترجمة فورية ({batchTargetLang === 'th' ? 'TH + AR' : 'EN + AR'})
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        {batchTransError && (
+                          <div className="mb-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{batchTransError}</span>
+                          </div>
+                        )}
                         <textarea
                           rows={3}
                           value={bImgNotes}
@@ -1511,7 +1631,12 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                           <select
                             value=""
                             onChange={(e) => {
-                              const txt = e.target.value;
+                              const presetId = e.target.value;
+                              if (!presetId) return;
+                              const found = audioPresets.find((p) => p.id === presetId);
+                              const txt = found
+                                ? formatPresetInsertText(found, batchTargetLang)
+                                : '';
                               if (!txt) return;
                               setBAudioNotes((p) => (p ? `${p}\n${txt}` : txt));
                             }}
@@ -1519,7 +1644,7 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                           >
                             <option value="">اختر نصاً جاهزاً لإضافته...</option>
                             {audioPresets.map((preset) => (
-                              <option key={preset.id} value={preset.text}>
+                              <option key={preset.id} value={preset.id}>
                                 {preset.text}
                               </option>
                             ))}
@@ -1541,7 +1666,9 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                               } else {
                                 const found = audioStickers.find((s) => s.symbol === sym);
                                 setBAudioStickerSymbol(sym);
-                                setBAudioStickerLabel(found?.label || '');
+                                setBAudioStickerLabel(
+                                  found ? getStickerLabelForLanguage(found, batchTargetLang) : ''
+                                );
                               }
                             }}
                             className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900"
@@ -1557,9 +1684,59 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          حقل النص (ملاحظات التصحيح الصوتي):
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                          <label className="block text-xs font-bold text-slate-700">
+                            حقل النص (ملاحظات التصحيح الصوتي):
+                          </label>
+                          {batchTargetLang !== 'ar' && (
+                            <button
+                              type="button"
+                              disabled={translatingBatchAudio || !bAudioNotes.trim()}
+                              onClick={async () => {
+                                const srcArabic = extractArabicForTranslation(bAudioNotes);
+                                if (!srcArabic) return;
+                                setTranslatingBatchAudio(true);
+                                setBatchTransError(null);
+                                try {
+                                  const res = await translateMarkingText(
+                                    webhookUrl,
+                                    srcArabic,
+                                    batchTargetLang
+                                  );
+                                  if (res.success) {
+                                    setBAudioNotes(
+                                      formatBilingualNote(
+                                        srcArabic,
+                                        res.translatedText,
+                                        batchTargetLang
+                                      )
+                                    );
+                                  } else {
+                                    setBatchTransError(res.error || 'تعذر تنفيذ الترجمة الفورية.');
+                                  }
+                                } finally {
+                                  setTranslatingBatchAudio(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              {translatingBatchAudio ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Languages className="w-3 h-3" />
+                              )}
+                              <span>
+                                ترجمة فورية ({batchTargetLang === 'th' ? 'TH + AR' : 'EN + AR'})
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        {batchTransError && (
+                          <div className="mb-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{batchTransError}</span>
+                          </div>
+                        )}
                         <textarea
                           rows={3}
                           value={bAudioNotes}

@@ -152,34 +152,6 @@ export async function renderWatermarkOnContext(
   const scaleFactor = Math.max(0.65, Math.min(2.2, canvasWidth / 1000));
   const padding = Math.round(16 * scaleFactor);
 
-  // 1) Optional Logo Image
-  const effectiveLogo = (wm.logoUrl || fallbackLogoUrl || '').trim();
-  if (effectiveLogo) {
-    const logoImg = await loadImageSafe(effectiveLogo);
-    if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
-      const targetLogoW = Math.max(
-        42,
-        Math.round(canvasWidth * (wm.sizeFactor || 0.14))
-      );
-      const targetLogoH = Math.round(targetLogoW * (logoImg.height / logoImg.width));
-
-      let lx = padding;
-      let ly = padding;
-      if (wm.logoPosition.includes('right')) {
-        lx = canvasWidth - targetLogoW - padding;
-      }
-      if (wm.logoPosition.includes('bottom')) {
-        ly = canvasHeight - targetLogoH - padding;
-      }
-
-      ctx.save();
-      ctx.globalAlpha = Math.max(0.1, Math.min(1, wm.opacity ?? 0.85));
-      ctx.drawImage(logoImg, lx, ly, targetLogoW, targetLogoH);
-      ctx.restore();
-    }
-  }
-
-  // 2) Student & Date Stamp Text Banner
   const nowStr = new Date().toLocaleDateString('en-GB', {
     year: 'numeric',
     month: '2-digit',
@@ -193,7 +165,47 @@ export async function renderWatermarkOnContext(
     nowStr,
   ].filter(Boolean);
 
-  if (textParts.length === 0) return;
+  const hasText = textParts.length > 0;
+  const bothCentered = hasText && wm.logoPosition === 'center' && wm.textPosition === 'center';
+
+  // 1) Optional Logo Image
+  const effectiveLogo = (wm.logoUrl || fallbackLogoUrl || '').trim();
+  let centeredLogoBottomY: number | null = null;
+  if (effectiveLogo) {
+    const logoImg = await loadImageSafe(effectiveLogo);
+    if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
+      const targetLogoW = Math.max(
+        42,
+        Math.round(canvasWidth * (wm.sizeFactor || 0.14))
+      );
+      const targetLogoH = Math.round(targetLogoW * (logoImg.height / logoImg.width));
+
+      let lx = padding;
+      let ly = padding;
+      if (wm.logoPosition === 'center') {
+        lx = Math.round((canvasWidth - targetLogoW) / 2);
+        ly = bothCentered
+          ? Math.max(padding, Math.round(canvasHeight / 2 - targetLogoH - 8 * scaleFactor))
+          : Math.round((canvasHeight - targetLogoH) / 2);
+        centeredLogoBottomY = ly + targetLogoH;
+      } else {
+        if (wm.logoPosition.includes('right')) {
+          lx = canvasWidth - targetLogoW - padding;
+        }
+        if (wm.logoPosition.includes('bottom')) {
+          ly = canvasHeight - targetLogoH - padding;
+        }
+      }
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.1, Math.min(1, wm.opacity ?? 0.85));
+      ctx.drawImage(logoImg, lx, ly, targetLogoW, targetLogoH);
+      ctx.restore();
+    }
+  }
+
+  // 2) Student & Date Stamp Text Banner
+  if (!hasText) return;
   const fullText = textParts.join(' · ');
 
   const fontSize = Math.max(12, Math.round((wm.fontSize || 18) * scaleFactor));
@@ -207,11 +219,19 @@ export async function renderWatermarkOnContext(
 
   let tx = padding;
   let ty = padding;
-  if (wm.textPosition.includes('right')) {
-    tx = canvasWidth - boxW - padding;
-  }
-  if (wm.textPosition.includes('bottom')) {
-    ty = canvasHeight - boxH - padding;
+  if (wm.textPosition === 'center') {
+    tx = Math.round((canvasWidth - boxW) / 2);
+    ty =
+      bothCentered && centeredLogoBottomY !== null
+        ? Math.min(canvasHeight - boxH - padding, centeredLogoBottomY + Math.round(12 * scaleFactor))
+        : Math.round((canvasHeight - boxH) / 2);
+  } else {
+    if (wm.textPosition.includes('right')) {
+      tx = canvasWidth - boxW - padding;
+    }
+    if (wm.textPosition.includes('bottom')) {
+      ty = canvasHeight - boxH - padding;
+    }
   }
 
   ctx.fillStyle = `rgba(15, 23, 42, ${Math.max(0.15, Math.min(0.95, wm.textBgOpacity ?? 0.78))})`;

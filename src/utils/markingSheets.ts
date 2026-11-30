@@ -1,8 +1,10 @@
 import {
+  CloudinaryPlaybackQuality,
   MarkingConfig,
   MarkingMediaFileItem,
   MarkingPresetText,
   MarkingSticker,
+  MarkingTargetLang,
   StudentAchievementSummary,
   TeacherCorrectionRecord,
   UnifiedMarkingSubmission,
@@ -19,25 +21,67 @@ const STORAGE_KEY_MARKING_CONFIG = 'faseeh_marking_config_v1';
 const STORAGE_KEY_MARKING_CORRECTIONS_PREFIX = 'faseeh_marking_corrs_v1_';
 
 export const DEFAULT_MARKING_PRESETS: MarkingPresetText[] = [
-  { id: 'pr-1', text: 'أحسنت! نطق واضح وإتقان رائع.', category: 'positive', scope: 'audio' },
-  { id: 'pr-2', text: 'ممتاز، استمر على هذا المستوى المتألق.', category: 'positive', scope: 'audio' },
-  { id: 'pr-3', text: 'كتابة متقنة وخط جميل واضح.', category: 'positive', scope: 'board' },
-  { id: 'pr-4', text: 'يرجى الانتباه لمخرج الحرف وإعادة التسجيل.', category: 'correction', scope: 'audio' },
-  { id: 'pr-5', text: 'انتبه لرسم الحرف على السطر وأعد المحاولة.', category: 'correction', scope: 'board' },
-  { id: 'pr-6', text: 'تشكيل متقن ومسافات ممتازة بين الحروف.', category: 'positive', scope: 'board' },
+  {
+    id: 'pr-1',
+    text: 'أحسنت! نطق واضح وإتقان رائع.',
+    textTh: 'ยอดเยี่ยมมาก! ออกเสียงชัดเจนและแม่นยำดีมาก',
+    textEn: 'Well done! Clear pronunciation and great mastery.',
+    category: 'positive',
+    scope: 'audio',
+  },
+  {
+    id: 'pr-2',
+    text: 'ممتاز، استمر على هذا المستوى المتألق.',
+    textTh: 'ดีเยี่ยมมาก พยายามรักษาระดับที่ยอดเยี่ยมนี้ต่อไป',
+    textEn: 'Excellent, keep up this outstanding level.',
+    category: 'positive',
+    scope: 'audio',
+  },
+  {
+    id: 'pr-3',
+    text: 'كتابة متقنة وخط جميل واضح.',
+    textTh: 'เขียนได้สวยงาม ชัดเจน และประณีตมาก',
+    textEn: 'Neat writing and clear, beautiful handwriting.',
+    category: 'positive',
+    scope: 'board',
+  },
+  {
+    id: 'pr-4',
+    text: 'يرجى الانتباه لمخرج الحرف وإعادة التسجيل.',
+    textTh: 'กรุณาสังเกตฐานเกิดเสียงของตัวอักษรและบันทึกเสียงใหม่อีกครั้ง',
+    textEn: 'Please pay attention to the letter articulation point and re-record.',
+    category: 'correction',
+    scope: 'audio',
+  },
+  {
+    id: 'pr-5',
+    text: 'انتبه لرسم الحرف على السطر وأعد المحاولة.',
+    textTh: 'โปรดสังเกตการเขียนตัวอักษรบนบรรทัดแล้วลองใหม่อีกครั้ง',
+    textEn: 'Pay attention to writing the letter on the line and try again.',
+    category: 'correction',
+    scope: 'board',
+  },
+  {
+    id: 'pr-6',
+    text: 'تشكيل متقن ومسافات ممتازة بين الحروف.',
+    textTh: 'ใส่สระได้ถูกต้องและเว้นระยะห่างระหว่างตัวอักษรได้ดีมาก',
+    textEn: 'Accurate diacritics and excellent spacing between letters.',
+    category: 'positive',
+    scope: 'board',
+  },
 ];
 
 export const DEFAULT_MARKING_STICKERS: MarkingSticker[] = [
-  { id: 'st-star', label: 'ممتاز!', symbol: '⭐', color: '#eab308', kind: 'positive', scope: 'board' },
-  { id: 'st-clap', label: 'أحسنت', symbol: '👏', color: '#059669', kind: 'positive', scope: 'audio' },
-  { id: 'st-gem', label: 'متقن', symbol: '💎', color: '#0284c7', kind: 'positive', scope: 'board' },
-  { id: 'st-trophy', label: 'بطل الدرس', symbol: '🏆', color: '#d97706', kind: 'positive', scope: 'both' },
-  { id: 'st-check', label: 'صحيح', symbol: '✔️', color: '#16a34a', kind: 'stamp', scope: 'board' },
-  { id: 'st-cross', label: 'خطأ', symbol: '❌', color: '#dc2626', kind: 'correction', scope: 'board' },
-  { id: 'st-warn', label: 'انتبه هنا', symbol: '⚠️', color: '#ea580c', kind: 'correction', scope: 'board' },
-  { id: 'st-retry', label: 'أعد المحاولة', symbol: '🔄', color: '#7c3aed', kind: 'correction', scope: 'audio' },
-  { id: 'st-mic', label: 'نطق متقن', symbol: '🎙️', color: '#0284c7', kind: 'positive', scope: 'audio' },
-  { id: 'st-heart', label: 'بارك الله فيك', symbol: '🌟', color: '#ca8a04', kind: 'positive', scope: 'audio' },
+  { id: 'st-star', label: 'ممتاز!', labelTh: 'ยอดเยี่ยม!', labelEn: 'Excellent!', symbol: '⭐', color: '#eab308', kind: 'positive', scope: 'board' },
+  { id: 'st-clap', label: 'أحسنت', labelTh: 'เก่งมาก', labelEn: 'Well done', symbol: '👏', color: '#059669', kind: 'positive', scope: 'audio' },
+  { id: 'st-gem', label: 'متقن', labelTh: 'ประณีต', labelEn: 'Mastered', symbol: '💎', color: '#0284c7', kind: 'positive', scope: 'board' },
+  { id: 'st-trophy', label: 'بطل الدرس', labelTh: 'คนเก่งประจำบทเรียน', labelEn: 'Lesson Hero', symbol: '🏆', color: '#d97706', kind: 'positive', scope: 'both' },
+  { id: 'st-check', label: 'صحيح', labelTh: 'ถูกต้อง', labelEn: 'Correct', symbol: '✔️', color: '#16a34a', kind: 'stamp', scope: 'board' },
+  { id: 'st-cross', label: 'خطأ', labelTh: 'ผิด', labelEn: 'Incorrect', symbol: '❌', color: '#dc2626', kind: 'correction', scope: 'board' },
+  { id: 'st-warn', label: 'انتبه هنا', labelTh: 'ระวังตรงนี้', labelEn: 'Pay attention here', symbol: '⚠️', color: '#ea580c', kind: 'correction', scope: 'board' },
+  { id: 'st-retry', label: 'أعد المحاولة', labelTh: 'ลองใหม่อีกครั้ง', labelEn: 'Try again', symbol: '🔄', color: '#7c3aed', kind: 'correction', scope: 'audio' },
+  { id: 'st-mic', label: 'نطق متقن', labelTh: 'ออกเสียงชัดเจน', labelEn: 'Clear speech', symbol: '🎙️', color: '#0284c7', kind: 'positive', scope: 'audio' },
+  { id: 'st-heart', label: 'بارك الله فيك', labelTh: 'ขออัลลอฮ์ทรงประทานความจำเริญแก่ท่าน', labelEn: 'May Allah bless you', symbol: '🌟', color: '#ca8a04', kind: 'positive', scope: 'audio' },
 ];
 
 export const DEFAULT_MARKING_CONFIG: MarkingConfig = {
@@ -45,6 +89,8 @@ export const DEFAULT_MARKING_CONFIG: MarkingConfig = {
   cloudinaryCloudName: '',
   cloudinaryUploadPreset: '',
   cloudinaryFolder: 'faseeh_marking',
+  cloudinaryRecordQuality: 'fhd',
+  cloudinaryPlaybackQuality: 'best',
   teacherTelegramChatId: '',
   notifyTeacherOnSubmission: true,
   notifyStudentOnCorrection: true,
@@ -102,17 +148,190 @@ export function buildMarkingShareUrl(submissionKey?: string): string {
   }
 }
 
-export function toCloudinaryMp4Url(rawUrl: string): string {
+export function toCloudinaryMp4Url(
+  rawUrl: string,
+  playbackQuality?: CloudinaryPlaybackQuality
+): string {
   const clean = (rawUrl || '').trim();
   if (!clean) return '';
-  if (
-    clean.includes('res.cloudinary.com') &&
-    clean.includes('/video/upload/') &&
-    !clean.includes('/f_mp4')
-  ) {
-    return clean.replace('/video/upload/', '/video/upload/f_mp4,vc_h264/');
+  if (clean.includes('res.cloudinary.com') && clean.includes('/video/upload/')) {
+    const qMode: CloudinaryPlaybackQuality =
+      playbackQuality || getLocalMarkingConfig().cloudinaryPlaybackQuality || 'best';
+    const qParam = `q_auto:${qMode}`;
+    if (!clean.includes('/f_mp4')) {
+      return clean.replace('/video/upload/', `/video/upload/f_mp4,vc_h264,${qParam}/`);
+    }
+    if (!clean.includes('q_auto:')) {
+      return clean.replace('/video/upload/f_mp4,vc_h264/', `/video/upload/f_mp4,vc_h264,${qParam}/`);
+    }
   }
   return clean;
+}
+
+export function getPresetTextForLanguage(
+  preset: MarkingPresetText,
+  lang: MarkingTargetLang
+): string {
+  if (lang === 'th') {
+    const th = (preset.textTh || '').trim();
+    if (th) return th;
+    const def = DEFAULT_MARKING_PRESETS.find((d) => d.text.trim() === preset.text.trim());
+    return (def?.textTh || preset.text).trim();
+  }
+  if (lang === 'en') {
+    const en = (preset.textEn || '').trim();
+    if (en) return en;
+    const def = DEFAULT_MARKING_PRESETS.find((d) => d.text.trim() === preset.text.trim());
+    return (def?.textEn || preset.text).trim();
+  }
+  return (preset.text || '').trim();
+}
+
+export function getStickerLabelForLanguage(
+  sticker: MarkingSticker,
+  lang: MarkingTargetLang
+): string {
+  if (lang === 'th') {
+    const th = (sticker.labelTh || '').trim();
+    if (th) return th;
+    const def = DEFAULT_MARKING_STICKERS.find((d) => d.label.trim() === sticker.label.trim());
+    return (def?.labelTh || sticker.label).trim();
+  }
+  if (lang === 'en') {
+    const en = (sticker.labelEn || '').trim();
+    if (en) return en;
+    const def = DEFAULT_MARKING_STICKERS.find((d) => d.label.trim() === sticker.label.trim());
+    return (def?.labelEn || sticker.label).trim();
+  }
+  return (sticker.label || '').trim();
+}
+
+export function formatBilingualNote(
+  arabicText: string,
+  translatedText: string,
+  lang: MarkingTargetLang
+): string {
+  const ar = (arabicText || '').trim();
+  const tr = (translatedText || '').trim();
+  if (lang === 'ar' || !tr || tr === ar) return ar;
+  if (!ar) return tr;
+  return `${tr}\n${ar}`;
+}
+
+export function formatPresetInsertText(
+  preset: MarkingPresetText,
+  lang: MarkingTargetLang
+): string {
+  if (lang === 'ar') return (preset.text || '').trim();
+  const translated = getPresetTextForLanguage(preset, lang);
+  return formatBilingualNote(preset.text, translated, lang);
+}
+
+export function extractArabicForTranslation(text: string): string {
+  const clean = (text || '').trim();
+  if (!clean) return '';
+  const arabicLines = clean
+    .split(/\r?\n/)
+    .map((ln) => ln.trim())
+    .filter((ln) => /[\u0600-\u06FF]/.test(ln));
+  return arabicLines.length > 0 ? arabicLines.join('\n') : clean;
+}
+
+export async function translateMarkingText(
+  webhookUrl: string,
+  text: string,
+  targetLang: MarkingTargetLang
+): Promise<{ success: boolean; translatedText: string; error?: string }> {
+  const clean = (text || '').trim();
+  if (!clean || targetLang === 'ar') {
+    return { success: true, translatedText: clean };
+  }
+
+  // Fast local dictionary lookup if it matches any configured preset or sticker
+  const cfg = getLocalMarkingConfig();
+  const allPresets = [...(cfg.presetTexts || []), ...DEFAULT_MARKING_PRESETS];
+  const matchedPreset = allPresets.find((p) => p.text.trim() === clean);
+  if (matchedPreset) {
+    const candidate = targetLang === 'th' ? matchedPreset.textTh : matchedPreset.textEn;
+    if (candidate && candidate.trim()) {
+      return { success: true, translatedText: candidate.trim() };
+    }
+  }
+
+  const allStickers = [...(cfg.stickers || []), ...DEFAULT_MARKING_STICKERS];
+  const matchedSticker = allStickers.find((s) => s.label.trim() === clean);
+  if (matchedSticker) {
+    const candidate = targetLang === 'th' ? matchedSticker.labelTh : matchedSticker.labelEn;
+    if (candidate && candidate.trim()) {
+      return { success: true, translatedText: candidate.trim() };
+    }
+  }
+
+  const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  if (!url.startsWith('http')) {
+    return {
+      success: false,
+      translatedText: clean,
+      error: 'يرجى ربط Google Apps Script لتفعيل الترجمة الفورية.',
+    };
+  }
+
+  const res = await callGoogleSheetsPost(url, {
+    action: 'translate_marking_text',
+    text: clean,
+    sourceLang: 'ar',
+    targetLang,
+  });
+  const raw: any = res;
+  const d: any = res.data || raw;
+  if (d?.markingHandled && typeof d?.translatedText === 'string' && d.translatedText.trim()) {
+    return { success: true, translatedText: d.translatedText.trim() };
+  }
+  return {
+    success: false,
+    translatedText: clean,
+    error: d?.error || res.error || 'تعذر تنفيذ الترجمة الفورية. تأكد من تحديث كود Apps Script.',
+  };
+}
+
+export async function translateArabicToThAndEn(
+  webhookUrl: string,
+  text: string
+): Promise<{ success: boolean; th: string; en: string; error?: string }> {
+  const clean = (text || '').trim();
+  if (!clean) return { success: true, th: '', en: '' };
+
+  const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  if (!url.startsWith('http')) {
+    return {
+      success: false,
+      th: '',
+      en: '',
+      error: 'يرجى ربط Google Apps Script لتفعيل الترجمة التلقائية.',
+    };
+  }
+
+  const res = await callGoogleSheetsPost(url, {
+    action: 'translate_marking_text',
+    text: clean,
+    sourceLang: 'ar',
+    targetLangs: ['th', 'en'],
+  });
+  const raw: any = res;
+  const d: any = res.data || raw;
+  if (d?.markingHandled && d?.translations) {
+    return {
+      success: true,
+      th: String(d.translations.th || '').trim(),
+      en: String(d.translations.en || '').trim(),
+    };
+  }
+  return {
+    success: false,
+    th: '',
+    en: '',
+    error: d?.error || res.error || 'تعذر تنفيذ الترجمة التلقائية.',
+  };
 }
 
 export function toProxiedCanvasImageUrl(rawUrl: string): string {
@@ -167,7 +386,10 @@ export async function uploadVideoToCloudinary(
         const json = JSON.parse(xhr.responseText || '{}');
         if (xhr.status >= 200 && xhr.status < 300 && json.secure_url) {
           onProgress?.(100);
-          const mp4Url = toCloudinaryMp4Url(String(json.secure_url));
+          const mp4Url = toCloudinaryMp4Url(
+            String(json.secure_url),
+            config.cloudinaryPlaybackQuality || 'best'
+          );
           resolve({
             success: true,
             url: String(json.secure_url),

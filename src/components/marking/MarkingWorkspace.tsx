@@ -38,11 +38,13 @@ import {
   MessageSquare,
   ExternalLink,
   Link2,
+  Languages,
 } from 'lucide-react';
 import {
   AdminUserRecord,
   MarkingConfig,
   MarkingStatus,
+  MarkingTargetLang,
   TeacherCorrectionRecord,
   UnifiedMarkingSubmission,
   WordItem,
@@ -55,9 +57,14 @@ import {
   DEFAULT_MARKING_CONFIG,
   DEFAULT_MARKING_PRESETS,
   DEFAULT_MARKING_STICKERS,
+  extractArabicForTranslation,
   fetchMarkingWorkspaceData,
+  formatBilingualNote,
+  formatPresetInsertText,
   getLocalMarkingConfig,
+  getStickerLabelForLanguage,
   saveMarkingCorrectionToSheets,
+  translateMarkingText,
 } from '../../utils/markingSheets';
 import {
   applyWatermarkToImageDataUrl,
@@ -205,6 +212,15 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
 
   const [fAllowRetry, setFAllowRetry] = useState<boolean>(false);
   const [fSendTelegram, setFSendTelegram] = useState<boolean>(true);
+  const [targetLang, setTargetLang] = useState<MarkingTargetLang>(() => {
+    try {
+      const saved = localStorage.getItem('faseeh_marking_target_lang_v1');
+      if (saved === 'ar' || saved === 'th' || saved === 'en') return saved;
+    } catch {}
+    return 'ar';
+  });
+  const [fAudioTranslating, setFAudioTranslating] = useState(false);
+  const [fAudioTransError, setFAudioTransError] = useState<string | null>(null);
 
   // Modals & Share Link
   const [batchModalState, setBatchModalState] = useState<{
@@ -405,6 +421,19 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
     const filtered = stickersList.filter((s) => s.scope === 'audio' || s.scope === 'both');
     return filtered.length > 0 ? filtered : stickersList;
   }, [stickersList]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('faseeh_marking_target_lang_v1', targetLang);
+    } catch {}
+    setFAudioTransError(null);
+    if (fAudioStickerSymbol && fAudioStickerSymbol !== savedAudioBaseline?.stickerSymbol) {
+      const matched = audioStickersList.find((s) => s.symbol === fAudioStickerSymbol);
+      if (matched) {
+        setFAudioStickerLabel(getStickerLabelForLanguage(matched, targetLang));
+      }
+    }
+  }, [targetLang]);
 
   // Sync studio inputs whenever active submission changes
   useEffect(() => {
@@ -1396,6 +1425,34 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                 }`}
               />
             </button>
+
+            {/* Student Target Language Selector */}
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200">
+              <span className="text-[11px] font-extrabold text-slate-600 px-1.5 flex items-center gap-1 whitespace-nowrap">
+                <Languages className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden sm:inline">لغة الطالب:</span>
+              </span>
+              {(
+                [
+                  { id: 'ar', label: '🇸🇦 عربي' },
+                  { id: 'th', label: '🇹🇭 تايلاندي' },
+                  { id: 'en', label: '🇺🇸 إنجليزي' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTargetLang(opt.id)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
+                    targetLang === opt.id
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {loading && (
@@ -1805,6 +1862,8 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
             }
             stickers={stickersList}
             presetTexts={presetTexts}
+            targetLang={targetLang}
+            webhookUrl={webhookUrl}
             imageGrading={{
               visible: false,
               score: fImgScore,
@@ -1848,6 +1907,8 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                   lessonTitle={activeSubmission.itemTitle}
                   stickers={stickersList}
                   presetTexts={presetTexts}
+                  targetLang={targetLang}
+                  webhookUrl={webhookUrl}
                   onAnnotationChange={setHasBoardAnnotations}
                   imageGrading={{
                     visible: true,
@@ -2015,6 +2076,7 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                                     url={vUrl}
                                     label={`فيديو #${idx + 1}`}
                                     compact
+                                    playbackQuality={markingConfig.cloudinaryPlaybackQuality}
                                     onRemove={() => {
                                       if (vUrl === fTeacherVideoUrl) {
                                         setFTeacherVideoUrl(fExtraVideoUrls[0] || '');
@@ -2066,6 +2128,7 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                         url={vUrl}
                         label={`فيديو التصحيح #${idx + 1}`}
                         compact
+                        playbackQuality={markingConfig.cloudinaryPlaybackQuality}
                         onRemove={() => {
                           if (vUrl === fTeacherVideoUrl) {
                             setFTeacherVideoUrl(fExtraVideoUrls[0] || '');
@@ -2373,7 +2436,45 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                       />
                     </button>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {targetLang !== 'ar' && (
+                        <button
+                          type="button"
+                          disabled={fAudioTranslating || !fAudioNotes.trim()}
+                          onClick={async () => {
+                            const srcArabic = extractArabicForTranslation(fAudioNotes);
+                            if (!srcArabic) return;
+                            setFAudioTranslating(true);
+                            setFAudioTransError(null);
+                            try {
+                              const res = await translateMarkingText(
+                                webhookUrl,
+                                srcArabic,
+                                targetLang
+                              );
+                              if (res.success) {
+                                setFAudioNotes(
+                                  formatBilingualNote(srcArabic, res.translatedText, targetLang)
+                                );
+                              } else {
+                                setFAudioTransError(res.error || 'تعذر تنفيذ الترجمة الفورية.');
+                              }
+                            } finally {
+                              setFAudioTranslating(false);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {fAudioTranslating ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Languages className="w-3 h-3" />
+                          )}
+                          <span>
+                            ترجمة فورية ({targetLang === 'th' ? 'TH + AR' : 'EN + AR'})
+                          </span>
+                        </button>
+                      )}
                       {fAudioStickerSymbol && (
                         <button
                           type="button"
@@ -2411,7 +2512,7 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                                   setFAudioStickerLabel('');
                                 } else {
                                   setFAudioStickerSymbol(st.symbol);
-                                  setFAudioStickerLabel(st.label);
+                                  setFAudioStickerLabel(getStickerLabelForLanguage(st, targetLang));
                                 }
                               }}
                               className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
@@ -2420,7 +2521,15 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                                   : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-400'
                               }`}
                             >
-                              <span className="text-lg leading-none">{st.symbol}</span>
+                              {st.imageUrl ? (
+                                <img
+                                  src={getDirectImageUrl(st.imageUrl)}
+                                  alt={st.label}
+                                  className="w-5 h-5 rounded object-contain shrink-0"
+                                />
+                              ) : (
+                                <span className="text-lg leading-none">{st.symbol}</span>
+                              )}
                               <span>{st.label}</span>
                             </button>
                           );
@@ -2451,7 +2560,10 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                     <select
                       value=""
                       onChange={(e) => {
-                        const txt = e.target.value;
+                        const presetId = e.target.value;
+                        if (!presetId) return;
+                        const found = audioPresetTexts.find((p) => p.id === presetId);
+                        const txt = found ? formatPresetInsertText(found, targetLang) : '';
                         if (!txt) return;
                         setFAudioNotes((prev) => (prev ? `${prev}\n${txt}` : txt));
                       }}
@@ -2459,12 +2571,19 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                     >
                       <option value="">اختر نصاً جاهزاً لإضافته...</option>
                       {audioPresetTexts.map((preset) => (
-                        <option key={preset.id} value={preset.text}>
+                        <option key={preset.id} value={preset.id}>
                           {preset.text}
                         </option>
                       ))}
                     </select>
                   </div>
+
+                  {fAudioTransError && (
+                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{fAudioTransError}</span>
+                    </div>
+                  )}
 
                   <textarea
                     rows={3}

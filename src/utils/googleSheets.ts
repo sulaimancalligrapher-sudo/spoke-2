@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycby3wj41xtIDa7kvJUi_UsuFZ_c1N9gh7mv8DFNuw0GLsUop_9B6lYYeZpW-XF9QDnnEIA/exec';
+  'https://script.google.com/macros/s/AKfycbw5vEWKOtvGY9_nga7Akk9kcSFKQZCakm0mVUurezMUI5Snl-9AGZjwqWFkdHEEHeyf/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -4654,16 +4654,20 @@ function getMarkingConfigSheet(ss) {
   var sheet = ss.getSheetByName(MARKING_CONFIG_SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(MARKING_CONFIG_SHEET_NAME);
-    sheet.appendRow(["المفتاح", "القيمة"]);
-    sheet.getRange(1, 1, 1, 2).setBackground("#0f172a").setFontColor("#ffffff").setFontWeight("bold");
-    sheet.appendRow(["videoStorageProvider", "drive"]);
-    sheet.appendRow(["cloudinaryCloudName", ""]);
-    sheet.appendRow(["cloudinaryUploadPreset", ""]);
-    sheet.appendRow(["cloudinaryFolder", "faseeh_marking"]);
-    sheet.appendRow(["teacherTelegramChatId", ""]);
-    sheet.appendRow(["notifyTeacherOnSubmission", "true"]);
-    sheet.appendRow(["notifyStudentOnCorrection", "true"]);
-    sheet.appendRow(["portalBaseUrl", ""]);
+    sheet.appendRow(["المفتاح", "القيمة", "ملخص مرئي وروابط الصور (للقراءة)"]);
+    sheet.getRange(1, 1, 1, 3).setBackground("#0f172a").setFontColor("#ffffff").setFontWeight("bold");
+    sheet.appendRow(["videoStorageProvider", "drive", ""]);
+    sheet.appendRow(["cloudinaryCloudName", "", ""]);
+    sheet.appendRow(["cloudinaryUploadPreset", "", ""]);
+    sheet.appendRow(["cloudinaryFolder", "faseeh_marking", ""]);
+    sheet.appendRow(["cloudinaryRecordQuality", "fhd", "جودة تسجيل Cloudinary (fhd / high / standard)"]);
+    sheet.appendRow(["cloudinaryPlaybackQuality", "best", "جودة بث Cloudinary (best / good)"]);
+    sheet.appendRow(["teacherTelegramChatId", "", ""]);
+    sheet.appendRow(["notifyTeacherOnSubmission", "true", ""]);
+    sheet.appendRow(["notifyStudentOnCorrection", "true", ""]);
+    sheet.appendRow(["portalBaseUrl", "", ""]);
+  } else if (sheet.getLastColumn() < 3) {
+    sheet.getRange(1, 3).setValue("ملخص مرئي وروابط الصور (للقراءة)").setBackground("#0f172a").setFontColor("#ffffff").setFontWeight("bold");
   }
   return sheet;
 }
@@ -4676,6 +4680,8 @@ function readMarkingConfigGS(ss) {
     cloudinaryCloudName: "",
     cloudinaryUploadPreset: "",
     cloudinaryFolder: "faseeh_marking",
+    cloudinaryRecordQuality: "fhd",
+    cloudinaryPlaybackQuality: "best",
     teacherTelegramChatId: "",
     notifyTeacherOnSubmission: true,
     notifyStudentOnCorrection: true,
@@ -4691,6 +4697,8 @@ function readMarkingConfigGS(ss) {
     else if (k === "cloudinaryCloudName") cfg.cloudinaryCloudName = v;
     else if (k === "cloudinaryUploadPreset") cfg.cloudinaryUploadPreset = v;
     else if (k === "cloudinaryFolder" && v) cfg.cloudinaryFolder = v;
+    else if (k === "cloudinaryRecordQuality" && (v === "standard" || v === "high" || v === "fhd")) cfg.cloudinaryRecordQuality = v;
+    else if (k === "cloudinaryPlaybackQuality" && (v === "best" || v === "good")) cfg.cloudinaryPlaybackQuality = v;
     else if (k === "teacherTelegramChatId") cfg.teacherTelegramChatId = v;
     else if (k === "notifyTeacherOnSubmission") cfg.notifyTeacherOnSubmission = (v.toLowerCase() !== "false" && v !== "0");
     else if (k === "notifyStudentOnCorrection") cfg.notifyStudentOnCorrection = (v.toLowerCase() !== "false" && v !== "0");
@@ -4710,24 +4718,47 @@ function readMarkingConfigGS(ss) {
 
 function writeMarkingConfigGS(ss, cfg) {
   var sheet = getMarkingConfigSheet(ss);
+  var clearCols = Math.max(3, sheet.getLastColumn());
   if (sheet.getLastRow() > 1) {
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).clearContent();
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, clearCols).clearContent();
   }
   var providerVal = (String(cfg.videoStorageProvider || "").trim() === "cloudinary") ? "cloudinary" : "drive";
+  var recQualityVal = (cfg.cloudinaryRecordQuality === "standard" || cfg.cloudinaryRecordQuality === "high" || cfg.cloudinaryRecordQuality === "fhd") ? cfg.cloudinaryRecordQuality : "fhd";
+  var playQualityVal = (cfg.cloudinaryPlaybackQuality === "good" || cfg.cloudinaryPlaybackQuality === "best") ? cfg.cloudinaryPlaybackQuality : "best";
+  var presetsArr = Array.isArray(cfg.presetTexts) ? cfg.presetTexts : [];
+  var stickersArr = Array.isArray(cfg.stickers) ? cfg.stickers : [];
+
+  var stickersColSummary = stickersArr.map(function(st, idx) {
+    var parts = [(idx + 1) + ") " + (st.symbol || "✨") + " " + (st.label || "")];
+    if (st.labelTh) parts.push("TH: " + st.labelTh);
+    if (st.labelEn) parts.push("EN: " + st.labelEn);
+    if (st.imageUrl) parts.push("صورة: " + st.imageUrl);
+    return parts.join(" | ");
+  }).join("\\n");
+
+  var presetsColSummary = presetsArr.map(function(pr, idx) {
+    var parts = [(idx + 1) + ") " + (pr.text || "")];
+    if (pr.textTh) parts.push("TH: " + pr.textTh);
+    if (pr.textEn) parts.push("EN: " + pr.textEn);
+    return parts.join(" | ");
+  }).join("\\n");
+
   var rows = [
-    ["videoStorageProvider", providerVal],
-    ["cloudinaryCloudName", String(cfg.cloudinaryCloudName || "").trim()],
-    ["cloudinaryUploadPreset", String(cfg.cloudinaryUploadPreset || "").trim()],
-    ["cloudinaryFolder", String(cfg.cloudinaryFolder || "faseeh_marking").trim()],
-    ["teacherTelegramChatId", String(cfg.teacherTelegramChatId || "").trim()],
-    ["notifyTeacherOnSubmission", cfg.notifyTeacherOnSubmission === false ? "false" : "true"],
-    ["notifyStudentOnCorrection", cfg.notifyStudentOnCorrection === false ? "false" : "true"],
-    ["portalBaseUrl", String(cfg.portalBaseUrl || "").trim()],
-    ["presetTextsJson", JSON.stringify(Array.isArray(cfg.presetTexts) ? cfg.presetTexts : [])],
-    ["stickersJson", JSON.stringify(Array.isArray(cfg.stickers) ? cfg.stickers : [])],
-    ["watermarkJson", JSON.stringify(cfg.watermark && typeof cfg.watermark === "object" ? cfg.watermark : {})]
+    ["videoStorageProvider", providerVal, "مزود حفظ الفيديو (drive أو cloudinary)"],
+    ["cloudinaryCloudName", String(cfg.cloudinaryCloudName || "").trim(), ""],
+    ["cloudinaryUploadPreset", String(cfg.cloudinaryUploadPreset || "").trim(), ""],
+    ["cloudinaryFolder", String(cfg.cloudinaryFolder || "faseeh_marking").trim(), ""],
+    ["cloudinaryRecordQuality", recQualityVal, "جودة تسجيل Cloudinary (fhd / high / standard)"],
+    ["cloudinaryPlaybackQuality", playQualityVal, "جودة بث Cloudinary (best / good)"],
+    ["teacherTelegramChatId", String(cfg.teacherTelegramChatId || "").trim(), ""],
+    ["notifyTeacherOnSubmission", cfg.notifyTeacherOnSubmission === false ? "false" : "true", ""],
+    ["notifyStudentOnCorrection", cfg.notifyStudentOnCorrection === false ? "false" : "true", ""],
+    ["portalBaseUrl", String(cfg.portalBaseUrl || "").trim(), ""],
+    ["presetTextsJson", JSON.stringify(presetsArr), presetsColSummary],
+    ["stickersJson", JSON.stringify(stickersArr), stickersColSummary],
+    ["watermarkJson", JSON.stringify(cfg.watermark && typeof cfg.watermark === "object" ? cfg.watermark : {}), "إعدادات العلامة المائية"]
   ];
-  sheet.getRange(2, 1, rows.length, 2).setValues(rows);
+  sheet.getRange(2, 1, rows.length, 3).setValues(rows);
 }
 
 function getMarkingCorrectionsSheet(ss) {
@@ -9342,6 +9373,48 @@ function doPost(e) {
         markingHandled: true,
         message: "تم حفظ إعدادات التصحيح وCloudinary وتنبيهات المعلم بنجاح!"
       })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "translate_marking_text" && data.text) {
+      var srcText = String(data.text || "").trim();
+      var srcLang = String(data.sourceLang || "ar").trim() || "ar";
+      var multiTargets = Array.isArray(data.targetLangs) ? data.targetLangs : null;
+      if (multiTargets && multiTargets.length > 0) {
+        var translationsMap = {};
+        for (var ti = 0; ti < multiTargets.length; ti++) {
+          var tLang = String(multiTargets[ti] || "").trim();
+          if (!tLang) continue;
+          try {
+            translationsMap[tLang] = (tLang === srcLang) ? srcText : LanguageApp.translate(srcText, srcLang, tLang);
+          } catch (trErr1) {
+            translationsMap[tLang] = srcText;
+          }
+        }
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          markingHandled: true,
+          translations: translationsMap
+        })).setMimeType(ContentService.MimeType.JSON);
+      } else {
+        var singleTarget = String(data.targetLang || "th").trim() || "th";
+        var translatedOut = srcText;
+        try {
+          if (singleTarget !== srcLang && srcText) {
+            translatedOut = LanguageApp.translate(srcText, srcLang, singleTarget);
+          }
+        } catch (trErr2) {
+          return ContentService.createTextOutput(JSON.stringify({
+            success: false,
+            markingHandled: true,
+            error: "تعذر تنفيذ الترجمة: " + String(trErr2)
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          markingHandled: true,
+          translatedText: translatedOut
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
     }
 
     if (data.action === "upload_marking_media" && data.base64Data) {

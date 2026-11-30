@@ -41,23 +41,35 @@ import {
   Video,
   Camera,
   Upload,
+  Languages,
 } from 'lucide-react';
 import {
   MarkingPresetText,
   MarkingStatus,
   MarkingSticker,
+  MarkingTargetLang,
   WatermarkSettings,
 } from '../../types';
-import { DEFAULT_MARKING_PRESETS, DEFAULT_MARKING_STICKERS } from '../../utils/markingSheets';
+import {
+  DEFAULT_MARKING_PRESETS,
+  DEFAULT_MARKING_STICKERS,
+  extractArabicForTranslation,
+  formatBilingualNote,
+  formatPresetInsertText,
+  getStickerLabelForLanguage,
+  translateMarkingText,
+} from '../../utils/markingSheets';
 import {
   CanvasPoint,
   WatermarkStudentInfo,
   drawChiselSegment,
   exportCanvasWithWatermark,
+  loadImageSafe,
   rotateCanvasPoint,
   simplifyCanvasPoints,
   toSafeCanvasImageSrc,
 } from '../../utils/markingCanvasUtils';
+import { getDirectImageUrl } from '../../utils/mediaUrl';
 import { StarRatingInput } from './StarRatingInput';
 
 export interface BlackboardImageGradingProps {
@@ -104,6 +116,8 @@ interface MarkingBlackboardProps {
   lessonTitle?: string;
   stickers?: MarkingSticker[];
   presetTexts?: MarkingPresetText[];
+  targetLang?: MarkingTargetLang;
+  webhookUrl?: string;
   compact?: boolean;
   onAnnotationChange?: (hasMarks: boolean) => void;
   imageGrading?: BlackboardImageGradingProps;
@@ -143,6 +157,8 @@ type BoardAction =
       kind: 'sticker';
       x: number;
       y: number;
+      stickerId?: string;
+      imageUrl?: string;
       symbol: string;
       label: string;
       color: string;
@@ -184,6 +200,8 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
       lessonTitle,
       stickers,
       presetTexts,
+      targetLang = 'ar',
+      webhookUrl = '',
       compact = false,
       onAnnotationChange,
       imageGrading,
@@ -202,6 +220,10 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
     const displayCanvasRef = useRef<HTMLCanvasElement>(null);
     const annotationCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const viewportRef = useRef<HTMLDivElement>(null);
+    const stickerImgCacheRef = useRef<Map<string, HTMLImageElement | null>>(new Map());
+    const [stickerImgTick, setStickerImgTick] = useState(0);
+    const [translatingNotes, setTranslatingNotes] = useState(false);
+    const [translateError, setTranslateError] = useState<string | null>(null);
 
     // Edit Mode: prefer previousCorrectedImageUrl when available unless teacher toggles back to original
     const [useCorrectedAsBase, setUseCorrectedAsBase] = useState<boolean>(
@@ -301,6 +323,28 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
         if (!stillExists) setSelectedSticker(availableStickers[0]);
       }
     }, [availableStickers, selectedSticker?.id]);
+
+    // Preload any custom sticker imageUrl safely via same-origin proxy so canvas stays untainted
+    useEffect(() => {
+      let cancelled = false;
+      const urlsToLoad = availableStickers
+        .map((s) => (s.imageUrl || '').trim())
+        .filter((u) => Boolean(u) && !stickerImgCacheRef.current.has(u));
+      if (urlsToLoad.length === 0) return;
+
+      urlsToLoad.forEach((u) => {
+        stickerImgCacheRef.current.set(u, null);
+        loadImageSafe(u).then((img) => {
+          if (cancelled) return;
+          stickerImgCacheRef.current.set(u, img);
+          if (img) setStickerImgTick((t) => t + 1);
+        });
+      });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [availableStickers]);
 
     // Switch tool while restoring & saving per-tool size/color memory
     const selectTool = (nextTool: ActiveTool, group?: ToolGroup) => {
@@ -419,13 +463,30 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
           if (item.kind === 'sticker') {
             actx.save();
             const baseScale = item.scale || 1;
+            const matchedSticker = item.stickerId
+              ? availableStickers.find((s) => s.id === item.stickerId)
+              : availableStickers.find((s) => s.symbol === item.symbol);
+            const resolvedLabel = matchedSticker
+              ? getStickerLabelForLanguage(matchedSticker, targetLang)
+              : item.label;
+            const customImgUrl = (item.imageUrl || matchedSticker?.imageUrl || '').trim();
+            const customImg = customImgUrl ? stickerImgCacheRef.current.get(customImgUrl) : null;
+
+            if (customImgUrl && !stickerImgCacheRef.current.has(customImgUrl)) {
+              stickerImgCacheRef.current.set(customImgUrl, null);
+              loadImageSafe(customImgUrl).then((loadedImg) => {
+                stickerImgCacheRef.current.set(customImgUrl, loadedImg);
+                if (loadedImg) setStickerImgTick((t) => t + 1);
+              });
+            }
+
             const symbolSize = Math.round(44 * baseScale);
-            const showBadgeLabel = item.label && item.label !== item.symbol;
+            const showBadgeLabel = resolvedLabel && resolvedLabel !== item.symbol;
 
             actx.font = `bold ${Math.round(18 * baseScale)}px Cairo, sans-serif`;
-            const textMetrics = showBadgeLabel ? actx.measureText(item.label) : { width: 0 };
+            const textMetrics = showBadgeLabel ? actx.measureText(resolvedLabel) : { width: 0 };
             const pillW = showBadgeLabel
-              ? Math.max(symbolSize + 24, textMetrics.width + symbolSize + 36)
+              ? Math.max(symbolSize + 24, textMetrics.width + symbolSize + 40)
               : symbolSize + 24;
             const pillH = Math.round(54 * baseScale);
             const bx = item.x - pillW / 2;
@@ -444,16 +505,40 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
             actx.strokeStyle = item.color || '#059669';
             actx.stroke();
 
-            actx.font = `${Math.round(28 * baseScale)}px sans-serif`;
-            actx.textBaseline = 'middle';
-            actx.textAlign = 'center';
+            const iconSize = Math.round(30 * baseScale);
             if (showBadgeLabel) {
-              actx.fillText(item.symbol, item.x + pillW / 2 - 24 * baseScale, item.y + 1);
+              const iconCenterX = item.x + pillW / 2 - 24 * baseScale;
+              if (customImg && customImg.width > 0) {
+                actx.drawImage(
+                  customImg,
+                  iconCenterX - iconSize / 2,
+                  item.y - iconSize / 2,
+                  iconSize,
+                  iconSize
+                );
+              } else {
+                actx.font = `${Math.round(28 * baseScale)}px sans-serif`;
+                actx.textBaseline = 'middle';
+                actx.textAlign = 'center';
+                actx.fillText(item.symbol, iconCenterX, item.y + 1);
+              }
               actx.fillStyle = item.stickerKind === 'correction' ? '#991b1b' : '#0f172a';
               actx.font = `800 ${Math.round(17 * baseScale)}px Cairo, sans-serif`;
+              actx.textBaseline = 'middle';
               actx.textAlign = 'right';
-              actx.fillText(item.label, item.x + pillW / 2 - 48 * baseScale, item.y + 1);
+              actx.fillText(resolvedLabel, item.x + pillW / 2 - 48 * baseScale, item.y + 1);
+            } else if (customImg && customImg.width > 0) {
+              actx.drawImage(
+                customImg,
+                item.x - iconSize / 2,
+                item.y - iconSize / 2,
+                iconSize,
+                iconSize
+              );
             } else {
+              actx.font = `${Math.round(28 * baseScale)}px sans-serif`;
+              actx.textBaseline = 'middle';
+              actx.textAlign = 'center';
               actx.fillText(item.symbol, item.x, item.y + 2);
             }
             actx.restore();
@@ -609,7 +694,7 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
           actx.restore();
         }
       },
-      [boardDims.width, boardDims.height]
+      [boardDims.width, boardDims.height, availableStickers, targetLang]
     );
 
     const drawCompositeFrame = useCallback(() => {
@@ -661,7 +746,7 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
     useEffect(() => {
       redrawAnnotationLayer(actions, activeStrokeRef.current);
       drawCompositeFrame();
-    }, [actions, redrawAnnotationLayer, drawCompositeFrame]);
+    }, [actions, stickerImgTick, redrawAnnotationLayer, drawCompositeFrame]);
 
     useImperativeHandle(ref, () => ({
       exportCompositeDataUrl: () => {
@@ -720,8 +805,10 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
             kind: 'sticker',
             x: pt.x,
             y: pt.y,
+            stickerId: selectedSticker.id,
+            imageUrl: selectedSticker.imageUrl,
             symbol: selectedSticker.symbol,
-            label: selectedSticker.label,
+            label: getStickerLabelForLanguage(selectedSticker, targetLang),
             color: selectedSticker.color || '#059669',
             stickerKind: selectedSticker.kind,
             scale: stickerScale,
@@ -926,9 +1013,16 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
                 >
                   <Sticker className="w-3.5 h-3.5" />
                   <span>ختم سريع</span>
-                  {selectedSticker && (
-                    <span className="text-sm leading-none">{selectedSticker.symbol}</span>
-                  )}
+                  {selectedSticker &&
+                    (selectedSticker.imageUrl ? (
+                      <img
+                        src={getDirectImageUrl(selectedSticker.imageUrl)}
+                        alt={selectedSticker.label}
+                        className="w-4 h-4 rounded object-contain"
+                      />
+                    ) : (
+                      <span className="text-sm leading-none">{selectedSticker.symbol}</span>
+                    ))}
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform ${
                       activePopover === 'quickStamp' ? 'rotate-180' : ''
@@ -1249,13 +1343,18 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
                     <select
                       value={selectedPhrase}
                       onChange={(e) => {
-                        setSelectedPhrase(e.target.value);
-                        setCustomText(e.target.value);
+                        const presetId = e.target.value;
+                        setSelectedPhrase(presetId);
+                        const found = availablePresets.find((p) => p.id === presetId);
+                        if (found) {
+                          setCustomText(formatPresetInsertText(found, targetLang));
+                        }
                       }}
                       className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-800 max-w-xs"
                     >
+                      <option value="">اختر نصاً جاهزاً...</option>
                       {availablePresets.map((p) => (
-                        <option key={p.id} value={p.text}>
+                        <option key={p.id} value={p.id}>
                           {p.text}
                         </option>
                       ))}
@@ -1439,7 +1538,17 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
                           : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      <span className="text-base leading-none">{st.symbol}</span>
+                      <span className="shrink-0">
+                        {st.imageUrl ? (
+                          <img
+                            src={getDirectImageUrl(st.imageUrl)}
+                            alt={st.label}
+                            className="w-5 h-5 rounded object-contain"
+                          />
+                        ) : (
+                          <span className="text-base leading-none">{st.symbol}</span>
+                        )}
+                      </span>
                       <span className="truncate">{st.label}</span>
                     </button>
                   );
@@ -1513,7 +1622,15 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
             <div className="absolute top-3 left-3 z-10 px-3 py-1 rounded-lg bg-slate-900/85 text-white text-[11px] font-bold pointer-events-none flex items-center gap-1.5">
               {tool === 'sticker' && selectedSticker && (
                 <>
-                  <span>{selectedSticker.symbol}</span>
+                  {selectedSticker.imageUrl ? (
+                    <img
+                      src={getDirectImageUrl(selectedSticker.imageUrl)}
+                      alt={selectedSticker.label}
+                      className="w-4 h-4 rounded object-contain"
+                    />
+                  ) : (
+                    <span>{selectedSticker.symbol}</span>
+                  )}
                   <span>انقر على السبورة لوضع «{selectedSticker.label}»</span>
                 </>
               )}
@@ -1781,24 +1898,67 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
             {/* Notes Panel (Board Presets + Student Notes Field) */}
             {notesPanelOpen && (
               <div className="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2.5 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-slate-900">
                     نصوص جاهزة وملاحظات درس الصورة (تُسجل في ملاحظات الطالب):
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setNotesPanelOpen(false)}
-                    className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {targetLang !== 'ar' && (
+                      <button
+                        type="button"
+                        disabled={translatingNotes || !imageGrading.notes.trim()}
+                        onClick={async () => {
+                          const srcArabic = extractArabicForTranslation(imageGrading.notes);
+                          if (!srcArabic) return;
+                          setTranslatingNotes(true);
+                          setTranslateError(null);
+                          try {
+                            const res = await translateMarkingText(
+                              webhookUrl,
+                              srcArabic,
+                              targetLang
+                            );
+                            if (res.success) {
+                              imageGrading.onChangeNotes(
+                                formatBilingualNote(srcArabic, res.translatedText, targetLang)
+                              );
+                            } else {
+                              setTranslateError(res.error || 'تعذر تنفيذ الترجمة الفورية.');
+                            }
+                          } finally {
+                            setTranslatingNotes(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {translatingNotes ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Languages className="w-3 h-3" />
+                        )}
+                        <span>
+                          ترجمة فورية ({targetLang === 'th' ? 'TH + AR' : 'EN + AR'})
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setNotesPanelOpen(false)}
+                      className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 {availablePresets.length > 0 && (
                   <select
                     value=""
                     onChange={(e) => {
-                      const txt = e.target.value;
+                      const presetId = e.target.value;
+                      if (!presetId) return;
+                      const found = availablePresets.find((p) => p.id === presetId);
+                      const txt = found ? formatPresetInsertText(found, targetLang) : '';
                       if (!txt) return;
                       imageGrading.onChangeNotes(
                         imageGrading.notes ? `${imageGrading.notes}\n${txt}` : txt
@@ -1808,15 +1968,22 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
                   >
                     <option value="">اختر نصاً جاهزاً لإضافته...</option>
                     {availablePresets.map((preset) => (
-                      <option key={preset.id} value={preset.text}>
+                      <option key={preset.id} value={preset.id}>
                         {preset.text}
                       </option>
                     ))}
                   </select>
                 )}
 
+                {translateError && (
+                  <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{translateError}</span>
+                  </div>
+                )}
+
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={imageGrading.notes}
                   onChange={(e) => imageGrading.onChangeNotes(e.target.value)}
                   placeholder="اكتب ملاحظاتك لدرس الصورة هنا ليتم حفظها في سجل الطالب..."

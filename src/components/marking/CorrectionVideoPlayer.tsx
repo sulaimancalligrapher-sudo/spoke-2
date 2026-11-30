@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, RefreshCw, Trash2, Video } from 'lucide-react';
+import { CloudinaryPlaybackQuality } from '../../types';
 import { extractYouTubeVideoId } from '../../video/videoSheets';
 import { extractDriveFileId } from '../../utils/mediaUrl';
 import { toCloudinaryMp4Url } from '../../utils/markingSheets';
@@ -10,17 +11,21 @@ interface CorrectionVideoPlayerProps {
   compact?: boolean;
   onRemove?: () => void;
   hideExternalLink?: boolean;
+  playbackQuality?: CloudinaryPlaybackQuality;
   className?: string;
 }
 
-export function getViewableVideoUrl(rawUrl: string): string {
+export function getViewableVideoUrl(
+  rawUrl: string,
+  playbackQuality?: CloudinaryPlaybackQuality
+): string {
   const clean = (rawUrl || '').trim();
   if (!clean) return '';
   const driveId = extractDriveFileId(clean);
   if (driveId) {
     return `https://drive.google.com/file/d/${driveId}/view`;
   }
-  return toCloudinaryMp4Url(clean);
+  return toCloudinaryMp4Url(clean, playbackQuality);
 }
 
 export const CorrectionVideoPlayer: React.FC<CorrectionVideoPlayerProps> = ({
@@ -29,6 +34,7 @@ export const CorrectionVideoPlayer: React.FC<CorrectionVideoPlayerProps> = ({
   compact = false,
   onRemove,
   hideExternalLink = false,
+  playbackQuality,
   className = '',
 }) => {
   const cleanUrl = (url || '').trim();
@@ -42,8 +48,8 @@ export const CorrectionVideoPlayer: React.FC<CorrectionVideoPlayerProps> = ({
 
   const ytId = extractYouTubeVideoId(cleanUrl);
   const driveId = !ytId ? extractDriveFileId(cleanUrl) : null;
-  const playableMp4 = toCloudinaryMp4Url(cleanUrl);
-  const openExternalUrl = getViewableVideoUrl(cleanUrl);
+  const playableMp4 = toCloudinaryMp4Url(cleanUrl, playbackQuality);
+  const openExternalUrl = getViewableVideoUrl(cleanUrl, playbackQuality);
   const frameContainerClass = compact
     ? 'w-full aspect-video max-h-52 sm:max-h-56 bg-slate-950 flex items-center justify-center overflow-hidden'
     : 'w-full aspect-video max-h-[55dvh] sm:max-h-80 lg:max-h-96 bg-slate-950 flex items-center justify-center overflow-hidden';

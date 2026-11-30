@@ -17,9 +17,8 @@ import {
   X,
   Upload,
 } from 'lucide-react';
-import { MarkingConfig } from '../../types';
+import { CloudinaryVideoQuality, MarkingConfig } from '../../types';
 import {
-  toCloudinaryMp4Url,
   uploadMarkingMediaToDrive,
   uploadVideoToCloudinary,
 } from '../../utils/markingSheets';
@@ -50,7 +49,37 @@ interface MarkingVideoRecorderProps {
 const MAX_VIDEO_SECONDS = 240; // 4 Minutes max per clip
 const MAX_VIDEO_BYTES = 80 * 1024 * 1024; // 80 MB safety cap
 
-function createSafeVideoRecorder(stream: MediaStream): MediaRecorder {
+const QUALITY_PROFILES: Record<
+  CloudinaryVideoQuality,
+  { label: string; shortLabel: string; width: number; height: number; videoBitsPerSecond: number }
+> = {
+  fhd: {
+    label: 'فائق Full HD 1080p',
+    shortLabel: 'FHD 1080p',
+    width: 1920,
+    height: 1080,
+    videoBitsPerSecond: 8_000_000,
+  },
+  high: {
+    label: 'عالي HD+ (5 Mbps)',
+    shortLabel: 'عالي HD',
+    width: 1280,
+    height: 720,
+    videoBitsPerSecond: 5_000_000,
+  },
+  standard: {
+    label: 'قياسي (2.5 Mbps)',
+    shortLabel: 'قياسي',
+    width: 1280,
+    height: 720,
+    videoBitsPerSecond: 2_500_000,
+  },
+};
+
+function createSafeVideoRecorder(
+  stream: MediaStream,
+  videoBitsPerSecond = 2_500_000
+): MediaRecorder {
   const candidates = [
     'video/mp4;codecs=avc1,mp4a',
     'video/mp4',
@@ -76,13 +105,21 @@ function createSafeVideoRecorder(stream: MediaStream): MediaRecorder {
     try {
       return new MediaRecorder(stream, {
         mimeType: preferred,
-        videoBitsPerSecond: 2_500_000,
+        videoBitsPerSecond,
+        audioBitsPerSecond: 128_000,
       });
     } catch {
       try {
-        return new MediaRecorder(stream, { mimeType: preferred });
+        return new MediaRecorder(stream, {
+          mimeType: preferred,
+          videoBitsPerSecond,
+        });
       } catch {
-        // fallback without mimeType options
+        try {
+          return new MediaRecorder(stream, { mimeType: preferred });
+        } catch {
+          // fallback without mimeType options
+        }
       }
     }
   }
@@ -117,6 +154,9 @@ export const MarkingVideoRecorder = React.forwardRef<
   const [selectedMicId, setSelectedMicId] = useState<string>('');
   const [orientation, setOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [recordQuality, setRecordQuality] = useState<CloudinaryVideoQuality>(
+    markingConfig.cloudinaryRecordQuality || 'fhd'
+  );
 
   const [streamReady, setStreamReady] = useState<boolean>(false);
   const [startingCamera, setStartingCamera] = useState<boolean>(false);
@@ -141,6 +181,12 @@ export const MarkingVideoRecorder = React.forwardRef<
   useEffect(() => {
     setUploadedUrl(existingVideoUrl || '');
   }, [existingVideoUrl]);
+
+  useEffect(() => {
+    if (markingConfig.cloudinaryRecordQuality) {
+      setRecordQuality(markingConfig.cloudinaryRecordQuality);
+    }
+  }, [markingConfig.cloudinaryRecordQuality]);
 
   useEffect(() => {
     onPendingChange?.(Boolean(recordedBlob && !uploadedUrl));
@@ -220,7 +266,8 @@ export const MarkingVideoRecorder = React.forwardRef<
       overrideCamId?: string,
       overrideMicId?: string,
       overrideOrientation?: 'horizontal' | 'vertical',
-      overrideFacing?: 'user' | 'environment'
+      overrideFacing?: 'user' | 'environment',
+      overrideQuality?: CloudinaryVideoQuality
     ): Promise<MediaStream | null> => {
       setErrorMsg(null);
       setStartingCamera(true);
@@ -239,6 +286,13 @@ export const MarkingVideoRecorder = React.forwardRef<
       const targetOrient = overrideOrientation ?? orientation;
       const targetFacing = overrideFacing ?? facingMode;
       const isVert = targetOrient === 'vertical';
+      const isCloudProvider = (markingConfig.videoStorageProvider || 'drive') === 'cloudinary';
+      const effectiveQ: CloudinaryVideoQuality = isCloudProvider
+        ? overrideQuality ?? recordQuality
+        : 'standard';
+      const qProfile = QUALITY_PROFILES[effectiveQ];
+      const idealW = isVert ? qProfile.height : qProfile.width;
+      const idealH = isVert ? qProfile.width : qProfile.height;
 
       const attempts: MediaStreamConstraints[] = [];
 
@@ -246,8 +300,8 @@ export const MarkingVideoRecorder = React.forwardRef<
         attempts.push({
           video: {
             deviceId: { exact: camId },
-            width: { ideal: isVert ? 1080 : 1280 },
-            height: { ideal: isVert ? 1920 : 720 },
+            width: { ideal: idealW },
+            height: { ideal: idealH },
           },
           audio: micId ? { deviceId: { exact: micId } } : true,
         });
@@ -258,6 +312,14 @@ export const MarkingVideoRecorder = React.forwardRef<
       }
 
       attempts.push(
+        {
+          video: {
+            facingMode: { ideal: targetFacing },
+            width: { ideal: idealW },
+            height: { ideal: idealH },
+          },
+          audio: micId ? { deviceId: { exact: micId } } : true,
+        },
         {
           video: {
             facingMode: { ideal: targetFacing },
@@ -311,7 +373,16 @@ export const MarkingVideoRecorder = React.forwardRef<
 
       return stream;
     },
-    [facingMode, orientation, refreshDevices, selectedCameraId, selectedMicId, stopCameraStream]
+    [
+      facingMode,
+      markingConfig.videoStorageProvider,
+      orientation,
+      recordQuality,
+      refreshDevices,
+      selectedCameraId,
+      selectedMicId,
+      stopCameraStream,
+    ]
   );
 
   const openVideoModal = useCallback(() => {
@@ -377,7 +448,11 @@ export const MarkingVideoRecorder = React.forwardRef<
     await new Promise((r) => window.setTimeout(r, 250));
 
     try {
-      const mr = createSafeVideoRecorder(stream);
+      const activeBitrate =
+        (markingConfig.videoStorageProvider || 'drive') === 'cloudinary'
+          ? QUALITY_PROFILES[recordQuality].videoBitsPerSecond
+          : QUALITY_PROFILES.standard.videoBitsPerSecond;
+      const mr = createSafeVideoRecorder(stream, activeBitrate);
 
       chunksRef.current = [];
       let totalBytes = 0;
@@ -691,7 +766,12 @@ export const MarkingVideoRecorder = React.forwardRef<
                   </button>
                 )}
               </div>
-              <CorrectionVideoPlayer url={uploadedUrl} label="معاينة فيديو التصحيح المرفوع" compact />
+              <CorrectionVideoPlayer
+                url={uploadedUrl}
+                label="معاينة فيديو التصحيح المرفوع"
+                playbackQuality={markingConfig.cloudinaryPlaybackQuality}
+                compact
+              />
             </div>
           )}
         </div>
@@ -735,7 +815,7 @@ export const MarkingVideoRecorder = React.forwardRef<
 
             {/* Scrollable Body */}
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3">
-              {/* Orientation + Flip + Device Controls */}
+              {/* Orientation + Quality (Cloudinary) + Flip Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
                 <div className="flex items-center gap-1">
                   <button
@@ -771,6 +851,38 @@ export const MarkingVideoRecorder = React.forwardRef<
                     <span>عمودي 9:16</span>
                   </button>
                 </div>
+
+                {usingCloudinary && (
+                  <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-sky-200">
+                    {(['fhd', 'high', 'standard'] as CloudinaryVideoQuality[]).map((qKey) => (
+                      <button
+                        key={qKey}
+                        type="button"
+                        disabled={isRecording}
+                        onClick={() => {
+                          setRecordQuality(qKey);
+                          if (streamReady) {
+                            openCameraPreview(
+                              selectedCameraId,
+                              selectedMicId,
+                              orientation,
+                              facingMode,
+                              qKey
+                            );
+                          }
+                        }}
+                        title={QUALITY_PROFILES[qKey].label}
+                        className={`px-2 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition-colors ${
+                          recordQuality === qKey
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {QUALITY_PROFILES[qKey].shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <button
                   type="button"

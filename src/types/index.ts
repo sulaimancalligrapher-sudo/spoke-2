@@ -839,9 +839,15 @@ export type MarkingSaveMode =
   | 'append_audio'
   | 'append_both';
 
+export type MarkingTargetLang = 'ar' | 'th' | 'en';
+export type CloudinaryVideoQuality = 'standard' | 'high' | 'fhd';
+export type CloudinaryPlaybackQuality = 'best' | 'good';
+
 export interface MarkingPresetText {
   id: string;
   text: string;
+  textTh?: string;
+  textEn?: string;
   category?: 'positive' | 'correction' | 'general';
   scope?: MarkingPresetScope;
 }
@@ -849,7 +855,10 @@ export interface MarkingPresetText {
 export interface MarkingSticker {
   id: string;
   label: string;
+  labelTh?: string;
+  labelEn?: string;
   symbol: string;
+  imageUrl?: string;
   color?: string;
   kind?: 'positive' | 'correction' | 'stamp';
   scope?: MarkingPresetScope;
@@ -860,10 +869,10 @@ export interface WatermarkSettings {
   logoUrl: string;
   opacity: number;
   sizeFactor: number;
-  logoPosition: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+  logoPosition: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center';
   textPrefix: string;
   fontSize: number;
-  textPosition: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+  textPosition: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'center';
   textBgOpacity: number;
 }
 
@@ -874,6 +883,8 @@ export interface MarkingConfig {
   cloudinaryCloudName: string;
   cloudinaryUploadPreset: string;
   cloudinaryFolder: string;
+  cloudinaryRecordQuality?: CloudinaryVideoQuality;
+  cloudinaryPlaybackQuality?: CloudinaryPlaybackQuality;
   teacherTelegramChatId: string;
   notifyTeacherOnSubmission: boolean;
   notifyStudentOnCorrection: boolean;

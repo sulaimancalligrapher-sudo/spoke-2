@@ -21,9 +21,14 @@ import {
   Stamp,
   FolderOpen,
   HardDrive,
+  Pencil,
+  Languages,
+  X,
 } from 'lucide-react';
 import {
   AdminUserRecord,
+  CloudinaryPlaybackQuality,
+  CloudinaryVideoQuality,
   MarkingConfig,
   MarkingPresetText,
   MarkingSticker,
@@ -40,7 +45,9 @@ import {
   fetchMarkingWorkspaceData,
   getLocalMarkingConfig,
   saveMarkingConfigToSheets,
+  translateArabicToThAndEn,
 } from '../../utils/markingSheets';
+import { getDirectImageUrl } from '../../utils/mediaUrl';
 import { DEFAULT_WATERMARK_SETTINGS } from '../../utils/markingCanvasUtils';
 import { MarkingWorkspace } from './MarkingWorkspace';
 import { MarkingMediaLibrary } from './MarkingMediaLibrary';
@@ -73,15 +80,26 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showCloudinaryHelp, setShowCloudinaryHelp] = useState(false);
 
-  // New Preset Text / Sticker Inputs (separated by board vs audio scope)
+  // New / Editing Preset Text & Sticker Inputs (separated by board vs audio scope)
   const [presetScopeTab, setPresetScopeTab] = useState<'board' | 'audio'>('board');
   const [stickerScopeTab, setStickerScopeTab] = useState<'board' | 'audio'>('board');
+
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [newPresetText, setNewPresetText] = useState('');
+  const [newPresetTextTh, setNewPresetTextTh] = useState('');
+  const [newPresetTextEn, setNewPresetTextEn] = useState('');
   const [newPresetCat, setNewPresetCat] = useState<MarkingPresetText['category']>('positive');
+  const [translatingPreset, setTranslatingPreset] = useState(false);
+
+  const [editingStickerId, setEditingStickerId] = useState<string | null>(null);
   const [newStickerSymbol, setNewStickerSymbol] = useState('🌟');
+  const [newStickerImageUrl, setNewStickerImageUrl] = useState('');
   const [newStickerLabel, setNewStickerLabel] = useState('');
+  const [newStickerLabelTh, setNewStickerLabelTh] = useState('');
+  const [newStickerLabelEn, setNewStickerLabelEn] = useState('');
   const [newStickerKind, setNewStickerKind] = useState<MarkingSticker['kind']>('positive');
   const [newStickerColor, setNewStickerColor] = useState('#059669');
+  const [translatingSticker, setTranslatingSticker] = useState(false);
 
   const shareUrl = buildMarkingShareUrl();
 
@@ -127,12 +145,40 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
     }));
   };
 
-  const handleAddPreset = () => {
+  const resetPresetForm = () => {
+    setEditingPresetId(null);
+    setNewPresetText('');
+    setNewPresetTextTh('');
+    setNewPresetTextEn('');
+    setNewPresetCat('positive');
+  };
+
+  const handleSaveOrAddPreset = () => {
     const clean = newPresetText.trim();
     if (!clean) return;
+    if (editingPresetId) {
+      setConfig((prev) => ({
+        ...prev,
+        presetTexts: (prev.presetTexts || DEFAULT_MARKING_PRESETS).map((p) =>
+          p.id === editingPresetId
+            ? {
+                ...p,
+                text: clean,
+                textTh: newPresetTextTh.trim() || undefined,
+                textEn: newPresetTextEn.trim() || undefined,
+                category: newPresetCat,
+              }
+            : p
+        ),
+      }));
+      resetPresetForm();
+      return;
+    }
     const item: MarkingPresetText = {
       id: `pr-${Date.now()}`,
       text: clean,
+      textTh: newPresetTextTh.trim() || undefined,
+      textEn: newPresetTextEn.trim() || undefined,
       category: newPresetCat,
       scope: presetScopeTab,
     };
@@ -140,24 +186,86 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
       ...prev,
       presetTexts: [...(prev.presetTexts || DEFAULT_MARKING_PRESETS), item],
     }));
-    setNewPresetText('');
+    resetPresetForm();
+  };
+
+  const handleStartEditPreset = (p: MarkingPresetText) => {
+    setEditingPresetId(p.id);
+    setNewPresetText(p.text || '');
+    setNewPresetTextTh(p.textTh || '');
+    setNewPresetTextEn(p.textEn || '');
+    setNewPresetCat(p.category || 'positive');
+  };
+
+  const handleAutoTranslatePreset = async () => {
+    const clean = newPresetText.trim();
+    if (!clean || translatingPreset) return;
+    setTranslatingPreset(true);
+    try {
+      const trRes = await translateArabicToThAndEn(webhookUrl, clean);
+      if (trRes.success) {
+        if (trRes.th) setNewPresetTextTh(trRes.th);
+        if (trRes.en) setNewPresetTextEn(trRes.en);
+      } else if (trRes.error) {
+        setSaveMsg({ type: 'err', text: trRes.error });
+      }
+    } finally {
+      setTranslatingPreset(false);
+    }
   };
 
   const handleDeletePreset = (id: string) => {
+    if (editingPresetId === id) resetPresetForm();
     setConfig((prev) => ({
       ...prev,
       presetTexts: (prev.presetTexts || DEFAULT_MARKING_PRESETS).filter((p) => p.id !== id),
     }));
   };
 
-  const handleAddSticker = () => {
+  const resetStickerForm = () => {
+    setEditingStickerId(null);
+    setNewStickerSymbol('🌟');
+    setNewStickerImageUrl('');
+    setNewStickerLabel('');
+    setNewStickerLabelTh('');
+    setNewStickerLabelEn('');
+    setNewStickerKind('positive');
+    setNewStickerColor('#059669');
+  };
+
+  const handleSaveOrAddSticker = () => {
     const sym = newStickerSymbol.trim();
+    const imgU = newStickerImageUrl.trim();
     const lbl = newStickerLabel.trim();
-    if (!sym && !lbl) return;
+    if (!sym && !lbl && !imgU) return;
+    if (editingStickerId) {
+      setConfig((prev) => ({
+        ...prev,
+        stickers: (prev.stickers || DEFAULT_MARKING_STICKERS).map((s) =>
+          s.id === editingStickerId
+            ? {
+                ...s,
+                symbol: sym || '✨',
+                imageUrl: imgU || undefined,
+                label: lbl || sym || 'ملصق',
+                labelTh: newStickerLabelTh.trim() || undefined,
+                labelEn: newStickerLabelEn.trim() || undefined,
+                kind: newStickerKind,
+                color: newStickerColor,
+              }
+            : s
+        ),
+      }));
+      resetStickerForm();
+      return;
+    }
     const item: MarkingSticker = {
       id: `st-${Date.now()}`,
       symbol: sym || '✨',
+      imageUrl: imgU || undefined,
       label: lbl || sym || 'ملصق',
+      labelTh: newStickerLabelTh.trim() || undefined,
+      labelEn: newStickerLabelEn.trim() || undefined,
       kind: newStickerKind,
       color: newStickerColor,
       scope: stickerScopeTab,
@@ -166,10 +274,39 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
       ...prev,
       stickers: [...(prev.stickers || DEFAULT_MARKING_STICKERS), item],
     }));
-    setNewStickerLabel('');
+    resetStickerForm();
+  };
+
+  const handleStartEditSticker = (st: MarkingSticker) => {
+    setEditingStickerId(st.id);
+    setNewStickerSymbol(st.symbol || '🌟');
+    setNewStickerImageUrl(st.imageUrl || '');
+    setNewStickerLabel(st.label || '');
+    setNewStickerLabelTh(st.labelTh || '');
+    setNewStickerLabelEn(st.labelEn || '');
+    setNewStickerKind(st.kind || 'positive');
+    setNewStickerColor(st.color || '#059669');
+  };
+
+  const handleAutoTranslateSticker = async () => {
+    const clean = newStickerLabel.trim();
+    if (!clean || translatingSticker) return;
+    setTranslatingSticker(true);
+    try {
+      const trRes = await translateArabicToThAndEn(webhookUrl, clean);
+      if (trRes.success) {
+        if (trRes.th) setNewStickerLabelTh(trRes.th);
+        if (trRes.en) setNewStickerLabelEn(trRes.en);
+      } else if (trRes.error) {
+        setSaveMsg({ type: 'err', text: trRes.error });
+      }
+    } finally {
+      setTranslatingSticker(false);
+    }
   };
 
   const handleDeleteSticker = (id: string) => {
+    if (editingStickerId === id) resetStickerForm();
     setConfig((prev) => ({
       ...prev,
       stickers: (prev.stickers || DEFAULT_MARKING_STICKERS).filter((s) => s.id !== id),
@@ -476,6 +613,47 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  جودة تسجيل الفيديو الافتراضية (Cloudinary):
+                </label>
+                <select
+                  value={config.cloudinaryRecordQuality || 'fhd'}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      cloudinaryRecordQuality: e.target.value as CloudinaryVideoQuality,
+                    }))
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900"
+                >
+                  <option value="fhd">فائق Full HD 1080p (أعلى وضوح · 8 Mbps)</option>
+                  <option value="high">عالي HD+ (متوازن · 5 Mbps)</option>
+                  <option value="standard">قياسي HD 720p (مناسب للإنترنت الضعيف · 2.5 Mbps)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  جودة عرض وبث الفيديو للطلاب (Cloudinary MP4):
+                </label>
+                <select
+                  value={config.cloudinaryPlaybackQuality || 'best'}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      cloudinaryPlaybackQuality: e.target.value as CloudinaryPlaybackQuality,
+                    }))
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900"
+                >
+                  <option value="best">أعلى وضوح بدون ضغط مفرط (q_auto:best)</option>
+                  <option value="good">جودة عالية سريعة التحميل (q_auto:good)</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           {/* Preset Texts & Stickers Management (Separated Board vs Audio) */}
@@ -527,44 +705,100 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={newPresetText}
-                  onChange={(e) => setNewPresetText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddPreset();
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-slate-700">
+                    {editingPresetId ? 'تعديل العبارة الجاهزة:' : 'إضافة عبارة جاهزة:'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!newPresetText.trim() || translatingPreset}
+                      onClick={handleAutoTranslatePreset}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      title="ترجمة النص العربي تلقائياً للتايلاندية والإنجليزية"
+                    >
+                      {translatingPreset ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Languages className="w-3 h-3" />
+                      )}
+                      <span>ترجمة تلقائية (TH/EN)</span>
+                    </button>
+                    {editingPresetId && (
+                      <button
+                        type="button"
+                        onClick={resetPresetForm}
+                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>إلغاء</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={newPresetText}
+                    onChange={(e) => setNewPresetText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveOrAddPreset();
+                      }
+                    }}
+                    placeholder={
+                      presetScopeTab === 'board'
+                        ? 'العبارة بالعربية لسبورة الصورة...'
+                        : 'العبارة بالعربية لقسم الصوت...'
                     }
-                  }}
-                  placeholder={
-                    presetScopeTab === 'board'
-                      ? 'أضف عبارة لسبورة تصحيح الصورة...'
-                      : 'أضف عبارة لقسم تصحيح الصوت...'
-                  }
-                  className="flex-1 min-w-[180px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-hidden focus:border-emerald-500"
-                />
-                <select
-                  value={newPresetCat}
-                  onChange={(e) => setNewPresetCat(e.target.value as MarkingPresetText['category'])}
-                  className="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800"
-                >
-                  <option value="positive">تشجيعي</option>
-                  <option value="correction">تصحيحي</option>
-                  <option value="general">عام</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={handleAddPreset}
-                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>إضافة</span>
-                </button>
+                    className="flex-1 min-w-[180px] px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-hidden focus:border-emerald-500"
+                  />
+                  <select
+                    value={newPresetCat}
+                    onChange={(e) => setNewPresetCat(e.target.value as MarkingPresetText['category'])}
+                    className="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800"
+                  >
+                    <option value="positive">تشجيعي</option>
+                    <option value="correction">تصحيحي</option>
+                    <option value="general">عام</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleSaveOrAddPreset}
+                    className={`px-3.5 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                      editingPresetId
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-slate-900 hover:bg-slate-800'
+                    }`}
+                  >
+                    {editingPresetId ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>{editingPresetId ? 'حفظ التعديل' : 'إضافة'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newPresetTextTh}
+                    onChange={(e) => setNewPresetTextTh(e.target.value)}
+                    placeholder="الترجمة التايلاندية (TH) - اختياري..."
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 focus:outline-hidden focus:border-emerald-500"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={newPresetTextEn}
+                    onChange={(e) => setNewPresetTextEn(e.target.value)}
+                    placeholder="English translation (EN) - optional..."
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 text-left focus:outline-hidden focus:border-emerald-500"
+                  />
+                </div>
               </div>
 
-              <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5">
+              <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
                 {filteredPresetsByScope.length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-400 font-semibold">
                     لا توجد عبارات مضافة لهذا القسم بعد.
@@ -573,12 +807,30 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                   filteredPresetsByScope.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                      className={`flex items-start justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                        editingPresetId === p.id
+                          ? 'bg-emerald-50 border-emerald-300'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
                     >
-                      <div className="min-w-0 flex items-center gap-2">
-                        <span className="font-semibold text-slate-800 truncate">{p.text}</span>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-slate-800">{p.text}</div>
+                        {(p.textTh || p.textEn) && (
+                          <div className="text-[10px] text-slate-500 space-y-0.5">
+                            {p.textTh && <div>🇹🇭 {p.textTh}</div>}
+                            {p.textEn && <div dir="ltr" className="text-right">🇺🇸 {p.textEn}</div>}
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditPreset(p)}
+                          className="p-1 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                          title="تعديل النص والترجمة"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -621,9 +873,10 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    setConfig((prev) => ({ ...prev, stickers: DEFAULT_MARKING_STICKERS }))
-                  }
+                  onClick={() => {
+                    resetStickerForm();
+                    setConfig((prev) => ({ ...prev, stickers: DEFAULT_MARKING_STICKERS }));
+                  }}
                   className="text-[11px] font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -657,58 +910,136 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={newStickerSymbol}
-                  onChange={(e) => setNewStickerSymbol(e.target.value)}
-                  placeholder="الرمز ⭐"
-                  className="w-16 text-center px-2 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold"
-                />
-                <input
-                  type="text"
-                  value={newStickerLabel}
-                  onChange={(e) => setNewStickerLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddSticker();
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-slate-700">
+                    {editingStickerId ? 'تعديل الملصق:' : 'إضافة ملصق أو ختم:'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!newStickerLabel.trim() || translatingSticker}
+                      onClick={handleAutoTranslateSticker}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      title="ترجمة اسم الملصق تلقائياً للتايلاندية والإنجليزية"
+                    >
+                      {translatingSticker ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Languages className="w-3 h-3" />
+                      )}
+                      <span>ترجمة تلقائية (TH/EN)</span>
+                    </button>
+                    {editingStickerId && (
+                      <button
+                        type="button"
+                        onClick={resetStickerForm}
+                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>إلغاء</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={newStickerSymbol}
+                    onChange={(e) => setNewStickerSymbol(e.target.value)}
+                    placeholder="الرمز ⭐"
+                    className="w-16 text-center px-2 py-2 rounded-xl bg-white border border-slate-200 text-sm font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={newStickerLabel}
+                    onChange={(e) => setNewStickerLabel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveOrAddSticker();
+                      }
+                    }}
+                    placeholder={
+                      stickerScopeTab === 'board'
+                        ? 'الاسم بالعربية (مثال: أحسنت!)'
+                        : 'الاسم بالعربية (مثال: نطق متقن)'
                     }
-                  }}
-                  placeholder={
-                    stickerScopeTab === 'board'
-                      ? 'اسم ملصق السبورة (مثال: أحسنت!)'
-                      : 'اسم ملصق الصوت (مثال: نطق متقن)'
-                  }
-                  className="flex-1 min-w-[140px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-hidden focus:border-emerald-500"
-                />
-                <select
-                  value={newStickerKind}
-                  onChange={(e) => setNewStickerKind(e.target.value as MarkingSticker['kind'])}
-                  className="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800"
-                >
-                  <option value="positive">تشجيعي</option>
-                  <option value="correction">توضيح خطأ</option>
-                  <option value="stamp">ختم</option>
-                </select>
-                <input
-                  type="color"
-                  value={newStickerColor}
-                  onChange={(e) => setNewStickerColor(e.target.value)}
-                  className="w-9 h-9 rounded-xl border border-slate-200 cursor-pointer p-0 bg-white"
-                  title="لون خلفية الختم"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddSticker}
-                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>إضافة</span>
-                </button>
+                    className="flex-1 min-w-[140px] px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-hidden focus:border-emerald-500"
+                  />
+                  <select
+                    value={newStickerKind}
+                    onChange={(e) => setNewStickerKind(e.target.value as MarkingSticker['kind'])}
+                    className="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800"
+                  >
+                    <option value="positive">تشجيعي</option>
+                    <option value="correction">توضيح خطأ</option>
+                    <option value="stamp">ختم</option>
+                  </select>
+                  <input
+                    type="color"
+                    value={newStickerColor}
+                    onChange={(e) => setNewStickerColor(e.target.value)}
+                    className="w-9 h-9 rounded-xl border border-slate-200 cursor-pointer p-0 bg-white"
+                    title="لون خلفية الختم"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveOrAddSticker}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                      editingStickerId
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                    }`}
+                  >
+                    {editingStickerId ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>{editingStickerId ? 'حفظ' : 'إضافة'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newStickerLabelTh}
+                    onChange={(e) => setNewStickerLabelTh(e.target.value)}
+                    placeholder="التايلاندية (TH) - اختياري..."
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-800"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={newStickerLabelEn}
+                    onChange={(e) => setNewStickerLabelEn(e.target.value)}
+                    placeholder="English (EN) - optional..."
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 text-left"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={newStickerImageUrl}
+                    onChange={(e) => setNewStickerImageUrl(e.target.value)}
+                    placeholder="رابط صورة اختياري للأيقونة (PNG / Drive / Cloudinary)..."
+                    className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-mono text-slate-800 text-left"
+                  />
+                  {newStickerImageUrl.trim() && (
+                    <img
+                      src={getDirectImageUrl(newStickerImageUrl)}
+                      alt="معاينة"
+                      className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-white shrink-0"
+                    />
+                  )}
+                </div>
               </div>
 
-              <div className="max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5">
+              <div className="max-h-64 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5">
                 {filteredStickersByScope.length === 0 ? (
                   <div className="col-span-2 p-4 text-center text-xs text-slate-400 font-semibold">
                     لا توجد ملصقات مضافة لهذا القسم بعد.
@@ -717,29 +1048,59 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                   filteredStickersByScope.map((st) => (
                     <div
                       key={st.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                      className={`flex items-start justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                        editingStickerId === st.id
+                          ? 'bg-amber-50 border-amber-300'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-lg leading-none shrink-0">{st.symbol}</span>
-                        <div className="min-w-0">
+                      <div className="flex items-start gap-2 min-w-0">
+                        {st.imageUrl ? (
+                          <img
+                            src={getDirectImageUrl(st.imageUrl)}
+                            alt={st.label}
+                            className="w-7 h-7 rounded-lg object-contain border border-slate-200 bg-white shrink-0"
+                          />
+                        ) : (
+                          <span className="text-lg leading-none shrink-0 mt-0.5">{st.symbol}</span>
+                        )}
+                        <div className="min-w-0 space-y-0.5">
                           <div className="font-extrabold text-slate-900 truncate">{st.label}</div>
+                          {(st.labelTh || st.labelEn) && (
+                            <div className="text-[10px] text-slate-500 truncate">
+                              {[st.labelTh ? `🇹🇭 ${st.labelTh}` : '', st.labelEn ? `🇺🇸 ${st.labelEn}` : '']
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
                           <div className="text-[10px] text-slate-500">
                             {st.kind === 'correction'
                               ? 'توضيح خطأ'
                               : st.kind === 'stamp'
                               ? 'ختم سريع'
                               : 'تشجيعي'}
+                            {st.imageUrl ? ' · بصورة مخصصة' : ''}
                           </div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSticker(st.id)}
-                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer"
-                        title="حذف الاستيكر"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditSticker(st)}
+                          className="p-1 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                          title="تعديل الملصق"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSticker(st.id)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer"
+                          title="حذف الاستيكر"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -830,6 +1191,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                     <option value="bottom-left">أسفل اليسار</option>
                     <option value="top-right">أعلى اليمين</option>
                     <option value="top-left">أعلى اليسار</option>
+                    <option value="center">في المنتصف</option>
                   </select>
                 </div>
 
@@ -850,6 +1212,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                     <option value="bottom-right">أسفل اليمين</option>
                     <option value="top-left">أعلى اليسار</option>
                     <option value="top-right">أعلى اليمين</option>
+                    <option value="center">في المنتصف</option>
                   </select>
                 </div>
 
