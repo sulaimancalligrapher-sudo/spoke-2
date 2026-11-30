@@ -136,6 +136,8 @@ export interface StudentRegistrant {
   telegramDirectUrl?: string; // رابط الدخول السريع لتيليغرام
   telegramQrImageUrl?: string; // رابط صورة QR للدخول السريع لتيليغرام
   telegramLinked?: boolean; // هل قام الطالب بربط حسابه ببوت تيليغرام
+  photoUrl?: string; // رابط الصورة الشخصية للطالب (تظهر في الشهادة)
+  handwrittenNameUrl?: string; // رابط صورة اسم الطالب بخط اليد (لإدراجها في نص الشهادة عبر {{صورة_الاسم}})
 }
 
 export interface SocialLinkItem {
@@ -419,11 +421,23 @@ export interface PdfReportSectionsConfig {
   video: boolean;
 }
 
+export interface PdfCertStudentPhotoConfig {
+  enabled: boolean;
+  posX: number; // % from left (0 - 100)
+  posY: number; // % from top (0 - 100)
+  width: number; // px
+  height: number; // px
+  shape: 'rounded' | 'circle' | 'square';
+  borderWidth: number; // px
+  borderColor: string;
+}
+
 export interface PdfCertificateConfig {
   enabled: boolean;
   orientation: 'landscape' | 'portrait';
   backgroundUrl: string;
   frameUrl: string;
+  showDefaultBorder?: boolean;
   footerImageUrl: string;
   footerImageHeight: number;
   subjectText: string;
@@ -441,6 +455,11 @@ export interface PdfCertificateConfig {
   marginBottom: number;
   signatures: PdfSignatureConfig[];
   stamps: PdfStampConfig[];
+  studentPhoto: PdfCertStudentPhotoConfig;
+  handwrittenNameHeight: number;
+  handwrittenNameMaxWidth: number;
+  samplePhotoUrl?: string;
+  sampleHandwrittenNameUrl?: string;
 }
 
 export interface PdfReportSettings {

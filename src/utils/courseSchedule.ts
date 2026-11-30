@@ -15,6 +15,7 @@ import {
   PdfTextAlign,
   PdfSignatureConfig,
   PdfStampConfig,
+  PdfCertStudentPhotoConfig,
   PdfProgramReleaseOverride,
 } from '../types';
 import { DrawingTemplate } from '../arWriting/types/drawing';
@@ -2472,6 +2473,7 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     orientation: 'landscape',
     backgroundUrl: '',
     frameUrl: '',
+    showDefaultBorder: undefined,
     footerImageUrl: '',
     footerImageHeight: 46,
     subjectText: 'شهادة إتمام وإنجاز البرنامج التدريبي',
@@ -2492,6 +2494,20 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
       { id: 'sig_1', title: 'مدير البرنامج / المعلم المشرف', url: '', width: 120 },
     ],
     stamps: [{ id: 'stp_1', title: 'الختم الرسمي', url: '', width: 95 }],
+    studentPhoto: {
+      enabled: true,
+      posX: 85,
+      posY: 22,
+      width: 96,
+      height: 112,
+      shape: 'rounded',
+      borderWidth: 3,
+      borderColor: '#b45309',
+    },
+    handwrittenNameHeight: 74,
+    handwrittenNameMaxWidth: 320,
+    samplePhotoUrl: '',
+    sampleHandwrittenNameUrl: '',
   },
 };
 
@@ -2644,6 +2660,10 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       orientation: rawCert.orientation === 'portrait' ? 'portrait' : 'landscape',
       backgroundUrl: String(rawCert.backgroundUrl || ''),
       frameUrl: String(rawCert.frameUrl || ''),
+      showDefaultBorder:
+        rawCert.showDefaultBorder !== undefined
+          ? Boolean(rawCert.showDefaultBorder)
+          : undefined,
       footerImageUrl: String(rawCert.footerImageUrl || ''),
       footerImageHeight: Math.max(
         20,
@@ -2691,6 +2711,37 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       ),
       signatures,
       stamps,
+      studentPhoto: (() => {
+        const rawSp = rawCert.studentPhoto || {};
+        const defSp = defCert.studentPhoto;
+        const shapeRaw = String(rawSp.shape || defSp.shape);
+        const shape: PdfCertStudentPhotoConfig['shape'] =
+          shapeRaw === 'circle' || shapeRaw === 'square' ? shapeRaw : 'rounded';
+        return {
+          enabled:
+            rawSp.enabled !== undefined ? Boolean(rawSp.enabled) : defSp.enabled,
+          posX: Math.max(0, Math.min(100, Number(rawSp.posX ?? defSp.posX))),
+          posY: Math.max(0, Math.min(100, Number(rawSp.posY ?? defSp.posY))),
+          width: Math.max(36, Math.min(260, Number(rawSp.width) || defSp.width)),
+          height: Math.max(36, Math.min(300, Number(rawSp.height) || defSp.height)),
+          shape,
+          borderWidth: Math.max(
+            0,
+            Math.min(10, rawSp.borderWidth !== undefined ? Number(rawSp.borderWidth) : defSp.borderWidth)
+          ),
+          borderColor: String(rawSp.borderColor || defSp.borderColor),
+        };
+      })(),
+      handwrittenNameHeight: Math.max(
+        24,
+        Math.min(260, Number(rawCert.handwrittenNameHeight) || defCert.handwrittenNameHeight)
+      ),
+      handwrittenNameMaxWidth: Math.max(
+        80,
+        Math.min(600, Number(rawCert.handwrittenNameMaxWidth) || defCert.handwrittenNameMaxWidth)
+      ),
+      samplePhotoUrl: String(rawCert.samplePhotoUrl || ''),
+      sampleHandwrittenNameUrl: String(rawCert.sampleHandwrittenNameUrl || ''),
     },
   };
 }
@@ -2920,6 +2971,8 @@ export interface StudentReportScheduleDayRow {
 export interface StudentFullReportSummary {
   studentId: string;
   studentName: string;
+  photoUrl?: string;
+  handwrittenNameUrl?: string;
   programId: string;
   programName: string;
   issuedDateFormatted: string;
@@ -2981,7 +3034,14 @@ export interface StudentFullReportSummary {
 }
 
 export function buildStudentFullReportSummary(params: {
-  student: { id: string; name: string; programId?: string; classroomId?: string };
+  student: {
+    id: string;
+    name: string;
+    programId?: string;
+    classroomId?: string;
+    photoUrl?: string;
+    handwrittenNameUrl?: string;
+  };
   schedule: CourseScheduleData;
   attendanceRecords: AttendanceRecord[];
   curriculum: WordItem[];
@@ -3275,6 +3335,8 @@ export function buildStudentFullReportSummary(params: {
   return {
     studentId: params.student.id || '—',
     studentName: cleanName,
+    photoUrl: (params.student.photoUrl || '').trim() || undefined,
+    handwrittenNameUrl: (params.student.handwrittenNameUrl || '').trim() || undefined,
     programId: activeProgram.id,
     programName: activeProgram.name,
     issuedDateFormatted: formatScheduleDateLabel(getTodayLocalISO(), 'ar')
@@ -3830,9 +3892,19 @@ export function buildFullReportHtml(params: {
 </html>`;
 }
 
-function interpolateCertificatePlaceholders(
+export function interpolateCertificatePlaceholders(
   template: string,
-  summary: StudentFullReportSummary
+  summary: Pick<
+    StudentFullReportSummary,
+    | 'studentName'
+    | 'studentId'
+    | 'programName'
+    | 'overallPct'
+    | 'gradeLabelAr'
+    | 'issuedDateFormatted'
+    | 'attendanceList'
+    | 'completedScheduledLessons'
+  >
 ): string {
   return String(template || '')
     .replace(/\{\{اسم_الطالب\}\}/g, summary.studentName)
@@ -3843,6 +3915,26 @@ function interpolateCertificatePlaceholders(
     .replace(/\{\{تاريخ_الاصدار\}\}/g, summary.issuedDateFormatted)
     .replace(/\{\{ايام_الحضور\}\}/g, String(summary.attendanceList.length))
     .replace(/\{\{عدد_الدروس_المكتملة\}\}/g, String(summary.completedScheduledLessons));
+}
+
+function renderCertificateRichText(
+  template: string,
+  summary: StudentFullReportSummary,
+  handwrittenImgSrc: string
+): string {
+  const TOKEN = '{{صورة_الاسم}}';
+  const raw = String(template || '');
+  if (!raw.includes(TOKEN)) {
+    return escapePdfHtml(interpolateCertificatePlaceholders(raw, summary));
+  }
+  const parts = raw.split(TOKEN);
+  const replacementHtml = handwrittenImgSrc
+    ? `<img src="${escapePdfHtml(handwrittenImgSrc)}" class="handwritten-name-img" alt="${escapePdfHtml(summary.studentName)}" />`
+    : `<span class="handwritten-name-fallback">${escapePdfHtml(summary.studentName)}</span>`;
+
+  return parts
+    .map((part) => escapePdfHtml(interpolateCertificatePlaceholders(part, summary)))
+    .join(replacementHtml);
 }
 
 export function buildCertificateHtml(params: {
@@ -3860,10 +3952,23 @@ export function buildCertificateHtml(params: {
   const bgSrc = resolvePdfImageSrc(cert.backgroundUrl);
   const frameSrc = resolvePdfImageSrc(cert.frameUrl);
   const footerSrc = resolvePdfImageSrc(cert.footerImageUrl);
-  const logoSrc = resolvePdfImageSrc(pdfSettings.logoUrl || params.homeLogoUrl);
+  const stuPhotoSrc = resolvePdfImageSrc(summary.photoUrl);
+  const hwNameSrc = resolvePdfImageSrc(summary.handwrittenNameUrl);
 
-  const subjectText = interpolateCertificatePlaceholders(cert.subjectText, summary);
-  const bodyText = interpolateCertificatePlaceholders(cert.bodyText, summary);
+  const hasCustomArtwork = Boolean(bgSrc || frameSrc);
+  const shouldDrawDefaultBorder =
+    cert.showDefaultBorder !== undefined ? cert.showDefaultBorder : !hasCustomArtwork;
+
+  const sp = cert.studentPhoto || DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto;
+  const spRadius =
+    sp.shape === 'circle' ? '9999px' : sp.shape === 'rounded' ? '14px' : '0px';
+
+  const subjectTitleText = interpolateCertificatePlaceholders(
+    cert.subjectText.replace(/\{\{صورة_الاسم\}\}/g, summary.studentName),
+    summary
+  );
+  const subjectHtml = renderCertificateRichText(cert.subjectText, summary, hwNameSrc);
+  const bodyHtml = renderCertificateRichText(cert.bodyText, summary, hwNameSrc);
 
   const sigsHtml = (cert.signatures || [])
     .map((sig) => {
@@ -3890,7 +3995,7 @@ export function buildCertificateHtml(params: {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>${escapePdfHtml(subjectText)} - ${escapePdfHtml(summary.studentName)}</title>
+  <title>${escapePdfHtml(subjectTitleText)} - ${escapePdfHtml(summary.studentName)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -3914,7 +4019,7 @@ export function buildCertificateHtml(params: {
       flex-direction: column;
       justify-content: space-between;
       padding: ${cert.marginTop}px ${cert.marginSide}px ${cert.marginBottom}px;
-      ${!frameSrc ? 'border: 14px double #b45309; outline: 3px solid #065f46; outline-offset: -22px;' : ''}
+      ${shouldDrawDefaultBorder ? 'border: 14px double #b45309; outline: 3px solid #065f46; outline-offset: -22px;' : ''}
     }
     .layer-bg {
       position: absolute;
@@ -3933,6 +4038,26 @@ export function buildCertificateHtml(params: {
       z-index: 1;
       pointer-events: none;
     }
+    .student-photo-wrap {
+      position: absolute;
+      left: ${sp.posX}%;
+      top: ${sp.posY}%;
+      transform: translate(-50%, -50%);
+      width: ${sp.width}px;
+      height: ${sp.height}px;
+      z-index: 3;
+      overflow: hidden;
+      border-radius: ${spRadius};
+      border: ${sp.borderWidth > 0 ? `${sp.borderWidth}px solid ${escapePdfHtml(sp.borderColor)}` : 'none'};
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+      background: #ffffff;
+    }
+    .student-photo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
     .content {
       position: relative;
       z-index: 2;
@@ -3941,15 +4066,6 @@ export function buildCertificateHtml(params: {
       flex-direction: column;
       justify-content: space-between;
       gap: 14px;
-    }
-    .top-brand {
-      text-align: center;
-      min-height: 44px;
-    }
-    .top-brand img {
-      max-height: 62px;
-      max-width: 160px;
-      object-fit: contain;
     }
     .subject {
       font-family: '${cert.subjectFontFamily}', serif;
@@ -3969,6 +4085,18 @@ export function buildCertificateHtml(params: {
       line-height: 1.85;
       font-weight: 600;
       margin: auto 0;
+    }
+    .handwritten-name-img {
+      display: inline-block;
+      height: ${cert.handwrittenNameHeight || 74}px;
+      max-width: ${cert.handwrittenNameMaxWidth || 320}px;
+      width: auto;
+      object-fit: contain;
+      vertical-align: middle;
+      margin: 2px 6px;
+    }
+    .handwritten-name-fallback {
+      font-weight: 800;
     }
     .bottom-row {
       display: flex;
@@ -4012,12 +4140,14 @@ export function buildCertificateHtml(params: {
   <div class="sheet">
     ${bgSrc ? `<img src="${escapePdfHtml(bgSrc)}" class="layer-bg" alt="" />` : ''}
     ${frameSrc ? `<img src="${escapePdfHtml(frameSrc)}" class="layer-frame" alt="" />` : ''}
+    ${
+      sp.enabled !== false && stuPhotoSrc
+        ? `<div class="student-photo-wrap"><img src="${escapePdfHtml(stuPhotoSrc)}" alt="${escapePdfHtml(summary.studentName)}" /></div>`
+        : ''
+    }
     <div class="content">
-      <div class="top-brand">
-        ${logoSrc ? `<img src="${escapePdfHtml(logoSrc)}" alt="الشعار" />` : ''}
-      </div>
-      <h1 class="subject">${escapePdfHtml(subjectText)}</h1>
-      <div class="body-text">${escapePdfHtml(bodyText)}</div>
+      <h1 class="subject">${subjectHtml}</h1>
+      <div class="body-text">${bodyHtml}</div>
       ${
         sigsHtml || stampsHtml
           ? `<div class="bottom-row">${sigsHtml}${stampsHtml}</div>`

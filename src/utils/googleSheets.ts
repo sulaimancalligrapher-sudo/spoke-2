@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycby_YYsEVUr2Lnor9e4qyyh505Ix40bH_LKoQW63dKGLOZutVY4B4ifNGfuTNmN4YFsOAg/exec';
+  'https://script.google.com/macros/s/AKfycbxott1fhPFIKPPKYO5U7zpfU3lCcHNtG1ze-RTl9qLycy7RkgIMGYCrtGjwfGjq7lsjAw/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -659,6 +659,8 @@ function normalizeRegistrantRow(r: any): StudentRegistrant {
     telegramDirectUrl: r?.telegramDirectUrl ? String(r.telegramDirectUrl).trim() : undefined,
     telegramQrImageUrl: r?.telegramQrImageUrl ? String(r.telegramQrImageUrl).trim() : undefined,
     telegramLinked: r?.telegramLinked !== undefined ? Boolean(r.telegramLinked) : undefined,
+    photoUrl: r?.photoUrl ? String(r.photoUrl).trim() : undefined,
+    handwrittenNameUrl: r?.handwrittenNameUrl ? String(r.handwrittenNameUrl).trim() : undefined,
   };
 }
 
@@ -752,7 +754,17 @@ export async function fetchIDRegistrants(webhookUrl: string): Promise<StudentReg
  */
 export async function addIDRegistrantToSheet(
   webhookUrl: string,
-  payload: { id: string; name: string; status?: string; maxDevices?: number; requireLocation?: boolean; programId?: string; classroomId?: string }
+  payload: {
+    id: string;
+    name: string;
+    status?: string;
+    maxDevices?: number;
+    requireLocation?: boolean;
+    programId?: string;
+    classroomId?: string;
+    photoUrl?: string;
+    handwrittenNameUrl?: string;
+  }
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   const cleanId = normalizeDigits(payload.id);
   const cleanName = payload.name.trim();
@@ -772,6 +784,8 @@ export async function addIDRegistrantToSheet(
     requireLocation: Boolean(payload.requireLocation),
     programId: payload.programId ? String(payload.programId).trim() : '',
     classroomId: payload.classroomId ? String(payload.classroomId).trim() : '',
+    photoUrl: payload.photoUrl ? String(payload.photoUrl).trim() : '',
+    handwrittenNameUrl: payload.handwrittenNameUrl ? String(payload.handwrittenNameUrl).trim() : '',
     appBaseUrl: getAppOriginBaseUrl(),
   });
 
@@ -786,7 +800,7 @@ export async function addIDRegistrantToSheet(
 }
 
 /**
- * Update an existing registrant (ID, Name, Status, MaxDevices, RequireLocation, ProgramId, ClassroomId) in sheet "ID registrants"
+ * Update an existing registrant (ID, Name, Status, MaxDevices, RequireLocation, ProgramId, ClassroomId, PhotoUrl, HandwrittenNameUrl) in sheet "ID registrants"
  */
 export async function updateIDRegistrantInSheet(
   webhookUrl: string,
@@ -799,6 +813,8 @@ export async function updateIDRegistrantInSheet(
     requireLocation?: boolean;
     programId?: string;
     classroomId?: string;
+    photoUrl?: string;
+    handwrittenNameUrl?: string;
   }
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
@@ -814,6 +830,9 @@ export async function updateIDRegistrantInSheet(
     requireLocation: Boolean(payload.requireLocation),
     programId: payload.programId !== undefined ? String(payload.programId || '').trim() : undefined,
     classroomId: payload.classroomId !== undefined ? String(payload.classroomId || '').trim() : undefined,
+    photoUrl: payload.photoUrl !== undefined ? String(payload.photoUrl || '').trim() : undefined,
+    handwrittenNameUrl:
+      payload.handwrittenNameUrl !== undefined ? String(payload.handwrittenNameUrl || '').trim() : undefined,
     appBaseUrl: getAppOriginBaseUrl(),
   });
   if (!res.success) {
@@ -3982,7 +4001,7 @@ function getLessonsSheet(ss) {
   return sheet;
 }
 
-// دالة مساعدة لضمان ترويسة الأعمدة الـ 12 لورقة المشتركين "ID registrants"
+// دالة مساعدة لضمان ترويسة الأعمدة الـ 14 لورقة المشتركين "ID registrants"
 function ensureIDRegistrantsHeadersGS(sheet) {
   var expected = [
     "ID",
@@ -3996,22 +4015,27 @@ function ensureIDRegistrantsHeadersGS(sheet) {
     "البرنامج التدريبي",
     "رابط الدخول السريع لتيليغرام",
     "QR الدخول السريع لتيليغرام",
-    "ID الفصل"
+    "ID الفصل",
+    "رابط الصورة الشخصية",
+    "رابط صورة الاسم بالخط"
   ];
   if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, 12).setValues([expected])
+    sheet.getRange(1, 1, 1, 14).setValues([expected])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
     return;
   }
   var existingCols = Math.max(2, sheet.getLastColumn());
   if (existingCols < 9) {
-    sheet.getRange(1, 1, 1, 12).setValues([expected])
+    sheet.getRange(1, 1, 1, 14).setValues([expected])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 11) {
-    sheet.getRange(1, 10, 1, 3).setValues([[expected[9], expected[10], expected[11]]])
+    sheet.getRange(1, 10, 1, 5).setValues([[expected[9], expected[10], expected[11], expected[12], expected[13]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 12) {
-    sheet.getRange(1, 12).setValue(expected[11])
+    sheet.getRange(1, 12, 1, 3).setValues([[expected[11], expected[12], expected[13]]])
+      .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
+  } else if (existingCols < 14) {
+    sheet.getRange(1, 13, 1, 2).setValues([[expected[12], expected[13]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   }
 }
@@ -4157,7 +4181,7 @@ function readAllRegistrantsGS(sheet) {
   var lastR = sheet.getLastRow();
   var list = [];
   if (lastR <= 1) return list;
-  var colCount = Math.max(12, sheet.getLastColumn());
+  var colCount = Math.max(14, sheet.getLastColumn());
   var vals = sheet.getRange(2, 1, lastR - 1, colCount).getValues();
   var baseUrl = getAppBaseUrlGS();
   var botUserFromCfg = "";
@@ -4179,6 +4203,8 @@ function readAllRegistrantsGS(sheet) {
       var tgDirectUrl = String(vals[i][9] || "").trim() || buildTelegramQuickJoinUrlGS(botUserFromCfg, rId);
       var tgQrUrl = buildQrImageUrlGS(tgDirectUrl);
       var clsId = String(vals[i][11] || "").trim();
+      var photoUrl = String(vals[i][12] || "").trim();
+      var hwNameUrl = String(vals[i][13] || "").trim();
       list.push({
         rowNumber: i + 2,
         id: rId,
@@ -4192,7 +4218,9 @@ function readAllRegistrantsGS(sheet) {
         programId: progId,
         classroomId: clsId,
         telegramDirectUrl: tgDirectUrl,
-        telegramQrImageUrl: tgQrUrl
+        telegramQrImageUrl: tgQrUrl,
+        photoUrl: photoUrl,
+        handwrittenNameUrl: hwNameUrl
       });
     }
   }
@@ -4205,7 +4233,7 @@ function getIDRegistrantsSheet(ss) {
   if (!sheet) {
     sheet = ss.insertSheet("ID registrants");
     ensureIDRegistrantsHeadersGS(sheet);
-    sheet.appendRow(["1001", "أحمد علي", "مفعّل", 1, "[]", "مسموح", "", "", "", "", "", ""]);
+    sheet.appendRow(["1001", "أحمد علي", "مفعّل", 1, "[]", "مسموح", "", "", "", "", "", "", "", ""]);
   } else {
     ensureIDRegistrantsHeadersGS(sheet);
   }
@@ -8043,7 +8071,15 @@ function doGet(e) {
     if (e && e.parameter && e.parameter.action === "get_registrants") {
       var regSheet = getIDRegistrantsSheet(ss);
       var rows = readAllRegistrantsGS(regSheet).map(function(r) {
-        return { id: r.id, name: r.name, status: r.status, maxDevices: r.maxDevices, devices: r.devices };
+        return {
+          id: r.id,
+          name: r.name,
+          status: r.status,
+          maxDevices: r.maxDevices,
+          devices: r.devices,
+          photoUrl: r.photoUrl || "",
+          handwrittenNameUrl: r.handwrittenNameUrl || ""
+        };
       });
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
@@ -11204,7 +11240,9 @@ function doPost(e) {
           classroomId: r.classroomId || "",
           telegramDirectUrl: r.telegramDirectUrl || "",
           telegramQrImageUrl: r.telegramQrImageUrl || "",
-          telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, r.id, r.name))
+          telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, r.id, r.name)),
+          photoUrl: r.photoUrl || "",
+          handwrittenNameUrl: r.handwrittenNameUrl || ""
         };
       });
       return ContentService.createTextOutput(JSON.stringify({
@@ -11327,7 +11365,9 @@ function doPost(e) {
           classroomId: matchedRow.classroomId || "",
           telegramDirectUrl: matchedRow.telegramDirectUrl || "",
           telegramQrImageUrl: matchedRow.telegramQrImageUrl || "",
-          telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, matchedRow.id, matchedRow.name))
+          telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, matchedRow.id, matchedRow.name)),
+          photoUrl: matchedRow.photoUrl || "",
+          handwrittenNameUrl: matchedRow.handwrittenNameUrl || ""
         }
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -11347,6 +11387,8 @@ function doPost(e) {
         var newReqLoc = isLocationRequiredGS(data.requireLocation) ? "إجبار" : "مسموح";
         var newProgId = String(data.programId || "").trim();
         var newClsId = String(data.classroomId || "").trim();
+        var newPhotoUrl = String(data.photoUrl || "").trim();
+        var newHwNameUrl = String(data.handwrittenNameUrl || "").trim();
         var existingRows = readAllRegistrantsGS(regSheet);
         var existingRow = null;
         for (var k = 0; k < existingRows.length; k++) {
@@ -11362,8 +11404,10 @@ function doPost(e) {
           regSheet.getRange(targetRowNum, 6).setValue(newReqLoc);
           regSheet.getRange(targetRowNum, 9).setValue(newProgId);
           regSheet.getRange(targetRowNum, 12).setValue(newClsId);
+          if (data.photoUrl !== undefined) regSheet.getRange(targetRowNum, 13).setValue(newPhotoUrl);
+          if (data.handwrittenNameUrl !== undefined) regSheet.getRange(targetRowNum, 14).setValue(newHwNameUrl);
         } else {
-          regSheet.appendRow([newId, newName, newStatus, newMax, "[]", newReqLoc, "", "", newProgId, "", "", newClsId]);
+          regSheet.appendRow([newId, newName, newStatus, newMax, "[]", newReqLoc, "", "", newProgId, "", "", newClsId, newPhotoUrl, newHwNameUrl]);
           targetRowNum = regSheet.getLastRow();
         }
         syncRegistrantLinkAndQrCellsGS(regSheet, targetRowNum, newId, newName, activeBaseUrl, activeBotReg);
@@ -11382,7 +11426,7 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         registrantHandled: true,
-        message: "تم إعداد وحفظ ورقة ID registrants بالأعمدة الـ 12 بنجاح"
+        message: "تم إعداد وحفظ ورقة ID registrants بالأعمدة الـ 14 بنجاح"
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -11419,10 +11463,17 @@ function doPost(e) {
       var nextClsId = data.classroomId !== undefined
         ? String(data.classroomId || "").trim()
         : (targetRow.classroomId || "");
+      var nextPhotoUrl = data.photoUrl !== undefined
+        ? String(data.photoUrl || "").trim()
+        : (targetRow.photoUrl || "");
+      var nextHwNameUrl = data.handwrittenNameUrl !== undefined
+        ? String(data.handwrittenNameUrl || "").trim()
+        : (targetRow.handwrittenNameUrl || "");
       regSheet.getRange(targetRow.rowNumber, 1, 1, 4).setValues([[nextId, nextName, nextStatus, nextMax]]);
       regSheet.getRange(targetRow.rowNumber, 6).setValue(nextReqLoc);
       regSheet.getRange(targetRow.rowNumber, 9).setValue(nextProgId);
       regSheet.getRange(targetRow.rowNumber, 12).setValue(nextClsId);
+      regSheet.getRange(targetRow.rowNumber, 13, 1, 2).setValues([[nextPhotoUrl, nextHwNameUrl]]);
       var activeBaseUrlUpd = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
       var activeBotUpd = String(readTelegramConfigGS(ss).botUsername || data.botUsername || "").replace(/^@/, "").trim();
       syncRegistrantLinkAndQrCellsGS(regSheet, targetRow.rowNumber, nextId, nextName, activeBaseUrlUpd, activeBotUpd);

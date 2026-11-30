@@ -47,6 +47,7 @@ import {
   normalizeDigits,
 } from '../utils/googleSheets';
 import { buildTelegramBotStartLink, getSavedPortalBotUsername } from '../utils/portalSheets';
+import { getDirectImageUrl } from '../utils/mediaUrl';
 
 interface SubscribersAdminManagerProps {
   webhookUrl: string;
@@ -99,6 +100,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const [newRequireLocation, setNewRequireLocation] = useState<boolean>(false); // افتراضي مسموح (غير إجباري)
   const [newProgramId, setNewProgramId] = useState<string>('');
   const [newClassroomId, setNewClassroomId] = useState<string>('');
+  const [newPhotoUrl, setNewPhotoUrl] = useState<string>('');
+  const [newHandwrittenNameUrl, setNewHandwrittenNameUrl] = useState<string>('');
   const [isAdding, setIsAdding] = useState(false);
 
   // Row-level busy state
@@ -117,6 +120,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     requireLocation: boolean;
     programId: string;
     classroomId: string;
+    photoUrl: string;
+    handwrittenNameUrl: string;
   } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -210,6 +215,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       requireLocation: newRequireLocation,
       programId: newProgramId,
       classroomId: newClassroomId,
+      photoUrl: newPhotoUrl.trim(),
+      handwrittenNameUrl: newHandwrittenNameUrl.trim(),
     });
 
     if (res.success) {
@@ -220,6 +227,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       setNewRequireLocation(false);
       setNewProgramId('');
       setNewClassroomId('');
+      setNewPhotoUrl('');
+      setNewHandwrittenNameUrl('');
       setStatusBanner({
         type: res.needsScriptUpdate ? 'warning' : 'success',
         text: res.needsScriptUpdate
@@ -246,6 +255,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       requireLocation: Boolean(student.requireLocation),
       programId: student.programId || '',
       classroomId: student.classroomId || '',
+      photoUrl: student.photoUrl || '',
+      handwrittenNameUrl: student.handwrittenNameUrl || '',
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -276,6 +287,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       requireLocation: Boolean(student.requireLocation),
       programId: student.programId || '',
       classroomId: student.classroomId || '',
+      photoUrl: student.photoUrl || '',
+      handwrittenNameUrl: student.handwrittenNameUrl || '',
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -309,6 +322,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       requireLocation: Boolean(student.requireLocation),
       programId: nextProgramId,
       classroomId: nextClsId,
+      photoUrl: student.photoUrl || '',
+      handwrittenNameUrl: student.handwrittenNameUrl || '',
     });
     const assignedProg =
       programsList.find((p) => p.id === nextProgramId) || defaultProgram;
@@ -345,6 +360,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       requireLocation: Boolean(student.requireLocation),
       programId: student.programId || '',
       classroomId: nextClassroomId,
+      photoUrl: student.photoUrl || '',
+      handwrittenNameUrl: student.handwrittenNameUrl || '',
     });
     const clsObj = classroomsList.find((c) => c.id === nextClassroomId);
     if (res.success) {
@@ -725,6 +742,52 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
               </div>
             )}
 
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                رابط الصورة الشخصية للشهادة (اختياري) — العمود M
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newPhotoUrl}
+                  onChange={(e) => setNewPhotoUrl(e.target.value)}
+                  placeholder="https://... (Drive أو رابط مباشر)"
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                {newPhotoUrl.trim() && (
+                  <img
+                    src={getDirectImageUrl(newPhotoUrl.trim())}
+                    alt=""
+                    className="w-9 h-9 rounded-lg border border-slate-200 object-cover bg-white shrink-0"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                رابط صورة الاسم بالخط اليدوي للشهادة (اختياري) — العمود N
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newHandwrittenNameUrl}
+                  onChange={(e) => setNewHandwrittenNameUrl(e.target.value)}
+                  placeholder="https://... (PNG شفاف)"
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                {newHandwrittenNameUrl.trim() && (
+                  <img
+                    src={getDirectImageUrl(newHandwrittenNameUrl.trim())}
+                    alt=""
+                    className="w-12 h-9 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                  />
+                )}
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={isAdding}
@@ -830,12 +893,27 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                       {/* Row 1: Identity, Name, Status & Details */}
                       <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          {student.photoUrl && (
+                            <img
+                              src={getDirectImageUrl(student.photoUrl)}
+                              alt={student.name}
+                              className="w-7 h-7 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                            />
+                          )}
                           <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-amber-300 font-mono font-bold text-[11px] shrink-0">
                             #{student.id}
                           </span>
                           <span className="font-extrabold text-[13px] text-slate-900 leading-snug">
                             {student.name}
                           </span>
+                          {student.handwrittenNameUrl && (
+                            <span
+                              title="توجد صورة اسم بخط اليد للشهادة"
+                              className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold"
+                            >
+                              خط يد ✓
+                            </span>
+                          )}
                           <button
                             type="button"
                             disabled={isBusy}
@@ -1042,6 +1120,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                                 requireLocation: Boolean(student.requireLocation),
                                 programId: student.programId || '',
                                 classroomId: student.classroomId || '',
+                                photoUrl: student.photoUrl || '',
+                                handwrittenNameUrl: student.handwrittenNameUrl || '',
                               })
                             }
                             title="تعديل البيانات"
@@ -1285,6 +1365,56 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                   </select>
                 </div>
               )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  رابط الصورة الشخصية للطالب (للشهادة) — العمود M
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editingRow.photoUrl}
+                    onChange={(e) =>
+                      setEditingRow({ ...editingRow, photoUrl: e.target.value })
+                    }
+                    placeholder="https://... (Drive أو رابط مباشر)"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-[11px] font-mono"
+                  />
+                  {editingRow.photoUrl.trim() && (
+                    <img
+                      src={getDirectImageUrl(editingRow.photoUrl.trim())}
+                      alt=""
+                      className="w-9 h-9 rounded-lg border border-slate-200 object-cover bg-slate-50 shrink-0"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  رابط صورة الاسم بخط اليد (لمتغير {'{{صورة_الاسم}}'}) — العمود N
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editingRow.handwrittenNameUrl}
+                    onChange={(e) =>
+                      setEditingRow({ ...editingRow, handwrittenNameUrl: e.target.value })
+                    }
+                    placeholder="https://... (PNG شفاف)"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-[11px] font-mono"
+                  />
+                  {editingRow.handwrittenNameUrl.trim() && (
+                    <img
+                      src={getDirectImageUrl(editingRow.handwrittenNameUrl.trim())}
+                      alt=""
+                      className="w-12 h-9 rounded-lg border border-slate-200 object-contain bg-slate-50 shrink-0"
+                    />
+                  )}
+                </div>
+              </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button

@@ -495,6 +495,8 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
           name: currentStudent?.name || (isAdminAuthenticated ? 'طالب (معاينة المعلم)' : 'طالب'),
           programId: activeProgram.id,
           classroomId: activeClassroom.id,
+          photoUrl: currentStudent?.photoUrl,
+          handwrittenNameUrl: currentStudent?.handwrittenNameUrl,
         },
         schedule: normalizedSchedule,
         attendanceRecords,

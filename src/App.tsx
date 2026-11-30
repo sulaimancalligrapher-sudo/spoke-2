@@ -866,7 +866,9 @@ export default function App() {
             (match.programId !== currentStudent.programId ||
               match.name !== currentStudent.name ||
               match.status !== currentStudent.status ||
-              match.telegramLinked !== currentStudent.telegramLinked)
+              match.telegramLinked !== currentStudent.telegramLinked ||
+              match.photoUrl !== currentStudent.photoUrl ||
+              match.handwrittenNameUrl !== currentStudent.handwrittenNameUrl)
           ) {
             const updated = {
               ...currentStudent,
@@ -874,6 +876,8 @@ export default function App() {
               status: match.status || currentStudent.status,
               programId: match.programId,
               telegramLinked: match.telegramLinked ?? currentStudent.telegramLinked,
+              photoUrl: match.photoUrl,
+              handwrittenNameUrl: match.handwrittenNameUrl,
             };
             setCurrentStudent(updated);
             try {
@@ -1542,7 +1546,9 @@ export default function App() {
                   (match.programId !== parsed.programId ||
                     match.classroomId !== parsed.classroomId ||
                     match.name !== parsed.name ||
-                    match.status !== parsed.status)
+                    match.status !== parsed.status ||
+                    match.photoUrl !== parsed.photoUrl ||
+                    match.handwrittenNameUrl !== parsed.handwrittenNameUrl)
                 ) {
                   const updated = {
                     ...parsed,
@@ -1550,6 +1556,8 @@ export default function App() {
                     status: match.status || parsed.status,
                     programId: match.programId,
                     classroomId: match.classroomId,
+                    photoUrl: match.photoUrl,
+                    handwrittenNameUrl: match.handwrittenNameUrl,
                   };
                   setCurrentStudent(updated);
                   try {
@@ -1920,6 +1928,8 @@ export default function App() {
           programId: match.programId,
           classroomId: match.classroomId,
           telegramLinked: match.telegramLinked ?? currentStudent.telegramLinked,
+          photoUrl: match.photoUrl,
+          handwrittenNameUrl: match.handwrittenNameUrl,
         };
         setCurrentStudent(updated);
         try {

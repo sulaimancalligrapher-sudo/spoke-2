@@ -41,6 +41,11 @@ import {
   Lock,
   Image as ImageIcon,
   Calendar,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Move,
 } from 'lucide-react';
 import {
   SupportedLang,
@@ -60,6 +65,7 @@ import {
   fetchStudentMatchingHistory,
   fetchStudentSubmissionsFromSheet,
   fetchStudentWritingHistory,
+  updateIDRegistrantInSheet,
 } from '../utils/googleSheets';
 import { getAlternativeAudioUrls, getDirectImageUrl } from '../utils/mediaUrl';
 import {
@@ -71,6 +77,7 @@ import {
   createEmptyCourseSchedule,
   fetchAttendanceRecordsFromSheets,
   fetchPdfSettingsFromSheets,
+  interpolateCertificatePlaceholders,
   normalizeCourseScheduleData,
   normalizePdfReportSettings,
   savePdfSettingsToSheets,
@@ -1229,6 +1236,7 @@ const PDF_SECTION_LABELS: { key: keyof PdfReportSectionsConfig; label: string }[
 
 const CERT_PLACEHOLDERS: { token: string; label: string }[] = [
   { token: '{{اسم_الطالب}}', label: 'اسم الطالب' },
+  { token: '{{صورة_الاسم}}', label: 'صورة الاسم بالخط' },
   { token: '{{رقم_الطالب}}', label: 'رقم المشترك' },
   { token: '{{اسم_البرنامج}}', label: 'اسم البرنامج' },
   { token: '{{النسبة_العامة}}', label: 'النسبة العامة' },
@@ -1274,6 +1282,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
 
   const [overrideStudentIdInput, setOverrideStudentIdInput] = useState('');
   const [overrideStudentAction, setOverrideStudentAction] = useState<'allow' | 'deny'>('allow');
+
+  // Certificate photo positioning & quick student media editing state
+  const [photoMoveStep, setPhotoMoveStep] = useState<number>(2);
+  const [isSavingStudentMedia, setIsSavingStudentMedia] = useState(false);
+  const certCanvasRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingPhotoRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (settings) {
@@ -1361,10 +1375,19 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   const handleOpenPreview = async (kind: 'report' | 'certificate') => {
     setIsPreviewLoading(true);
     try {
-      let studentObj: { id: string; name: string; programId?: string } = {
+      let studentObj: {
+        id: string;
+        name: string;
+        programId?: string;
+        classroomId?: string;
+        photoUrl?: string;
+        handwrittenNameUrl?: string;
+      } = {
         id: '1001',
         name: 'أحمد بن سالم النموذجي',
         programId: programs[0]?.id,
+        photoUrl: draft.certificate.samplePhotoUrl || '',
+        handwrittenNameUrl: draft.certificate.sampleHandwrittenNameUrl || '',
       };
       let stuPron: PracticeHistoryItem[] = [
         {
@@ -1414,7 +1437,14 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       if (selectedStudentId !== '__sample__') {
         const reg = registrants.find((r) => r.id === selectedStudentId);
         if (reg) {
-          studentObj = { id: reg.id, name: reg.name, programId: reg.programId };
+          studentObj = {
+            id: reg.id,
+            name: reg.name,
+            programId: reg.programId,
+            classroomId: reg.classroomId,
+            photoUrl: reg.photoUrl,
+            handwrittenNameUrl: reg.handwrittenNameUrl,
+          };
           if (webhookUrl) {
             const [sh, mh, dh, wh, ch, vp, att] = await Promise.all([
               fetchStudentSubmissionsFromSheet(webhookUrl, reg.id, reg.name).catch(() => []),
@@ -2096,27 +2126,193 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       {/* ============================================================
           SUB-TAB 3: CERTIFICATE DESIGNER
          ============================================================ */}
-      {subTab === 'certificate' && (
+      {subTab === 'certificate' && (() => {
+        const selectedReg =
+          selectedStudentId !== '__sample__'
+            ? registrants.find((r) => r.id === selectedStudentId) || null
+            : null;
+        const activePhotoUrlRaw = selectedReg
+          ? selectedReg.photoUrl || ''
+          : draft.certificate.samplePhotoUrl || '';
+        const activeHwNameUrlRaw = selectedReg
+          ? selectedReg.handwrittenNameUrl || ''
+          : draft.certificate.sampleHandwrittenNameUrl || '';
+        const activePhotoPreview = activePhotoUrlRaw
+          ? getDirectImageUrl(activePhotoUrlRaw)
+          : '';
+        const activeHwNamePreview = activeHwNameUrlRaw
+          ? getDirectImageUrl(activeHwNameUrlRaw)
+          : '';
+
+        const sp =
+          draft.certificate.studentPhoto ||
+          DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto;
+        const moveStudentPhoto = (dx: number, dy: number) => {
+          updateDraft((p) => {
+            const cur =
+              p.certificate.studentPhoto ||
+              DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto;
+            return {
+              ...p,
+              certificate: {
+                ...p.certificate,
+                studentPhoto: {
+                  ...cur,
+                  posX: Math.max(0, Math.min(100, Number((cur.posX + dx).toFixed(1)))),
+                  posY: Math.max(0, Math.min(100, Number((cur.posY + dy).toFixed(1)))),
+                },
+              },
+            };
+          });
+        };
+
+        const handlePointerMoveOnCanvas = (clientX: number, clientY: number) => {
+          if (!isDraggingPhotoRef.current || !certCanvasRef.current) return;
+          const rect = certCanvasRef.current.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return;
+          const xPct = Math.max(
+            0,
+            Math.min(100, Number((((clientX - rect.left) / rect.width) * 100).toFixed(1)))
+          );
+          const yPct = Math.max(
+            0,
+            Math.min(100, Number((((clientY - rect.top) / rect.height) * 100).toFixed(1)))
+          );
+          updateDraft((p) => ({
+            ...p,
+            certificate: {
+              ...p.certificate,
+              studentPhoto: {
+                ...(p.certificate.studentPhoto ||
+                  DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto),
+                posX: xPct,
+                posY: yPct,
+              },
+            },
+          }));
+        };
+
+        const handleSaveSelectedStudentPhotos = async () => {
+          if (!selectedReg || !webhookUrl) return;
+          setIsSavingStudentMedia(true);
+          setStatusMsg(null);
+          try {
+            const res = await updateIDRegistrantInSheet(webhookUrl, {
+              originalId: selectedReg.id,
+              id: selectedReg.id,
+              name: selectedReg.name,
+              status: selectedReg.status || 'مفعّل',
+              maxDevices: selectedReg.maxDevices || 1,
+              requireLocation: Boolean(selectedReg.requireLocation),
+              programId: selectedReg.programId || '',
+              classroomId: selectedReg.classroomId || '',
+              photoUrl: selectedReg.photoUrl || '',
+              handwrittenNameUrl: selectedReg.handwrittenNameUrl || '',
+            });
+            setStatusMsg({
+              type: res.success ? 'success' : res.needsScriptUpdate ? 'warn' : 'error',
+              text: res.success
+                ? `تم حفظ رابط الصورة الشخصية وصورة الاسم بالخط للطالب (${selectedReg.name}) في الشيت بنجاح!`
+                : res.message,
+            });
+          } finally {
+            setIsSavingStudentMedia(false);
+          }
+        };
+
+        const previewBgSrc = draft.certificate.backgroundUrl
+          ? getDirectImageUrl(draft.certificate.backgroundUrl)
+          : '';
+        const previewFrameSrc = draft.certificate.frameUrl
+          ? getDirectImageUrl(draft.certificate.frameUrl)
+          : '';
+        const hasCustomArtworkPreview = Boolean(previewBgSrc || previewFrameSrc);
+        const showClassicBorderPreview =
+          draft.certificate.showDefaultBorder !== undefined
+            ? draft.certificate.showDefaultBorder
+            : !hasCustomArtworkPreview;
+
+        const miniSummary = {
+          studentId: selectedReg?.id || '1001',
+          studentName: selectedReg?.name || 'أحمد بن سالم النموذجي',
+          programName: programs[0]?.name || 'البرنامج التدريبي',
+          overallPct: 94,
+          gradeLabelAr: 'ممتاز',
+          issuedDateFormatted: new Date().toLocaleDateString('ar-SA'),
+          attendanceList: Array(12).fill({}),
+          completedScheduledLessons: 24,
+        };
+
+        const renderMiniLineSegments = (rawTpl: string) =>
+          String(rawTpl || '')
+            .split('{{صورة_الاسم}}')
+            .map((part, idx, arr) => (
+              <React.Fragment key={idx}>
+                <span>{interpolateCertificatePlaceholders(part, miniSummary)}</span>
+                {idx < arr.length - 1 &&
+                  (activeHwNamePreview ? (
+                    <img
+                      src={activeHwNamePreview}
+                      alt={miniSummary.studentName}
+                      style={{
+                        height: `${Math.max(12, Math.round((draft.certificate.handwrittenNameHeight || 74) * 0.52))}px`,
+                        maxWidth: `${Math.max(40, Math.round((draft.certificate.handwrittenNameMaxWidth || 320) * 0.52))}px`,
+                      }}
+                      className="inline-block object-contain align-middle mx-1"
+                    />
+                  ) : (
+                    <span className="inline-block px-1.5 py-0.5 mx-1 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-bold align-middle">
+                      [صورة الاسم: {miniSummary.studentName}]
+                    </span>
+                  ))}
+              </React.Fragment>
+            ));
+
+        return (
         <div className="space-y-4">
           <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-extrabold text-slate-900">
-                إعدادات تصميم شهادة إتمام البرنامج
-              </h3>
-              <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.certificate.enabled}
-                  onChange={(e) =>
-                    updateDraft((p) => ({
-                      ...p,
-                      certificate: { ...p.certificate, enabled: e.target.checked },
-                    }))
-                  }
-                  className="w-4 h-4 accent-amber-500"
-                />
-                <span>تفعيل الشهادة</span>
-              </label>
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  إعدادات تصميم شهادة إتمام البرنامج
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  تمت إزالة الشعار التلقائي من أعلى الشهادة لتتمكن من استخدام تصميم خلفية جاهز بكامل الصفحة.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showClassicBorderPreview}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        certificate: {
+                          ...p.certificate,
+                          showDefaultBorder: e.target.checked,
+                        },
+                      }))
+                    }
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  <span>إظهار الإطار الكلاسيكي الافتراضي</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.certificate.enabled}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        certificate: { ...p.certificate, enabled: e.target.checked },
+                      }))
+                    }
+                    className="w-4 h-4 accent-amber-500"
+                  />
+                  <span>تفعيل الشهادة</span>
+                </label>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -2270,12 +2466,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Body Text Controls + Placeholders */}
+            {/* Body Text Controls + Placeholders + Handwritten Name Image Size */}
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-slate-800">نص الشهادة التلقائي</span>
                 <span className="text-[11px] text-slate-500">
-                  انقر على أي متغير لإدراجه في نص الشهادة:
+                  انقر على أي متغير لإدراجه في نص الشهادة (بما في ذلك صورة الاسم بالخط اليدوي):
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -2284,7 +2480,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     key={tok.token}
                     type="button"
                     onClick={() => appendCertToken(tok.token)}
-                    className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-bold cursor-pointer"
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      tok.token === '{{صورة_الاسم}}'
+                        ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border-emerald-300'
+                        : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
+                    }`}
                   >
                     + {tok.label}
                   </button>
@@ -2362,13 +2562,625 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
                 />
               </div>
+
+              {/* Handwritten Name Image Size Controls */}
+              <div className="p-3 rounded-xl bg-white border border-emerald-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-emerald-950">
+                    حجم صورة الاسم بالخط اليدوي داخل النص ({'{{صورة_الاسم}}'})
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[
+                      { label: 'صغير', h: 44, w: 200 },
+                      { label: 'متوسط', h: 74, w: 320 },
+                      { label: 'كبير', h: 110, w: 420 },
+                      { label: 'ضخم', h: 150, w: 520 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          updateDraft((p) => ({
+                            ...p,
+                            certificate: {
+                              ...p.certificate,
+                              handwrittenNameHeight: preset.h,
+                              handwrittenNameMaxWidth: preset.w,
+                            },
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                          draft.certificate.handwrittenNameHeight === preset.h
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 shrink-0">الارتفاع (px):</span>
+                    <input
+                      type="range"
+                      min={24}
+                      max={220}
+                      value={draft.certificate.handwrittenNameHeight || 74}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          certificate: {
+                            ...p.certificate,
+                            handwrittenNameHeight: Number(e.target.value) || 74,
+                          },
+                        }))
+                      }
+                      className="flex-1 accent-emerald-600 cursor-pointer"
+                    />
+                    <input
+                      type="number"
+                      min={24}
+                      max={260}
+                      value={draft.certificate.handwrittenNameHeight || 74}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          certificate: {
+                            ...p.certificate,
+                            handwrittenNameHeight: Number(e.target.value) || 74,
+                          },
+                        }))
+                      }
+                      className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono text-center"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 shrink-0">أقصى عرض (px):</span>
+                    <input
+                      type="range"
+                      min={80}
+                      max={600}
+                      value={draft.certificate.handwrittenNameMaxWidth || 320}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          certificate: {
+                            ...p.certificate,
+                            handwrittenNameMaxWidth: Number(e.target.value) || 320,
+                          },
+                        }))
+                      }
+                      className="flex-1 accent-emerald-600 cursor-pointer"
+                    />
+                    <input
+                      type="number"
+                      min={80}
+                      max={600}
+                      value={draft.certificate.handwrittenNameMaxWidth || 320}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          certificate: {
+                            ...p.certificate,
+                            handwrittenNameMaxWidth: Number(e.target.value) || 320,
+                          },
+                        }))
+                      }
+                      className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono text-center"
+                    />
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-500">
+                  ملاحظة: في حال لم يُرفع رابط صورة خط يد لطالب معين، سيظهر اسمه النصي تلقائياً مكان المتغير.
+                </p>
+              </div>
+            </div>
+
+            {/* Student Photo Position & Size + Live Interactive Canvas + Quick Student Images */}
+            <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-extrabold text-indigo-950 flex items-center gap-1.5">
+                    <Move className="w-4 h-4 text-indigo-600" />
+                    <span>الصورة الشخصية للطالب وموضعها على الشهادة</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    حرّك الصورة في الاتجاهات الأربعة بالأسهم أو اسحبها مباشرة فوق المعاينة الحية لتثبيتها بدقة على تصميمك.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-indigo-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sp.enabled !== false}
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        certificate: {
+                          ...p.certificate,
+                          studentPhoto: {
+                            ...(p.certificate.studentPhoto ||
+                              DEFAULT_PDF_REPORT_SETTINGS.certificate.studentPhoto),
+                            enabled: e.target.checked,
+                          },
+                        },
+                      }))
+                    }
+                    className="w-4 h-4 accent-indigo-600"
+                  />
+                  <span>إظهار الصورة الشخصية في الشهادة</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* Controls Column */}
+                <div className="lg:col-span-5 space-y-3">
+                  {/* 4-Way Movement Pad */}
+                  <div className="p-3 rounded-2xl bg-white border border-indigo-200/80 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-800">تحريك بالاتجاهات الأربعة</span>
+                      <div className="flex items-center gap-1 text-[10px]">
+                        <span className="font-bold text-slate-500">الخطوة:</span>
+                        {[1, 2, 5].map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setPhotoMoveStep(st)}
+                            className={`px-2 py-0.5 rounded font-mono font-bold border cursor-pointer ${
+                              photoMoveStep === st
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-slate-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {st}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="grid grid-cols-3 gap-1.5 w-32 shrink-0" dir="ltr">
+                        <div />
+                        <button
+                          type="button"
+                          onClick={() => moveStudentPhoto(0, -photoMoveStep)}
+                          title="تحريك للأعلى"
+                          className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                        <div />
+                        <button
+                          type="button"
+                          onClick={() => moveStudentPhoto(-photoMoveStep, 0)}
+                          title="تحريك لليسار"
+                          className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
+                        >
+                          <ArrowLeft className="w-4 h-4" />
+                        </button>
+                        <div className="p-1.5 rounded-xl bg-slate-100 text-[10px] font-mono font-bold text-slate-600 flex items-center justify-center">
+                          {Math.round(sp.posX)},{Math.round(sp.posY)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => moveStudentPhoto(photoMoveStep, 0)}
+                          title="تحريك لليمين"
+                          className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
+                        >
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                        <div />
+                        <button
+                          type="button"
+                          onClick={() => moveStudentPhoto(0, photoMoveStep)}
+                          title="تحريك للأسفل"
+                          className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center cursor-pointer"
+                        >
+                          <ArrowDown className="w-4 h-4" />
+                        </button>
+                        <div />
+                      </div>
+
+                      <div className="flex-1 space-y-2">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 block">أفقي X (%)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={sp.posX}
+                              onChange={(e) =>
+                                updateDraft((p) => ({
+                                  ...p,
+                                  certificate: {
+                                    ...p.certificate,
+                                    studentPhoto: {
+                                      ...sp,
+                                      posX: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                                    },
+                                  },
+                                }))
+                              }
+                              className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 block">عمودي Y (%)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={sp.posY}
+                              onChange={(e) =>
+                                updateDraft((p) => ({
+                                  ...p,
+                                  certificate: {
+                                    ...p.certificate,
+                                    studentPhoto: {
+                                      ...sp,
+                                      posY: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                                    },
+                                  },
+                                }))
+                              }
+                              className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs font-mono"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            { label: 'أعلى يمين', x: 85, y: 20 },
+                            { label: 'أعلى وسط', x: 50, y: 18 },
+                            { label: 'أعلى يسار', x: 15, y: 20 },
+                            { label: 'أسفل يمين', x: 85, y: 78 },
+                            { label: 'أسفل يسار', x: 15, y: 78 },
+                          ].map((q) => (
+                            <button
+                              key={q.label}
+                              type="button"
+                              onClick={() =>
+                                updateDraft((p) => ({
+                                  ...p,
+                                  certificate: {
+                                    ...p.certificate,
+                                    studentPhoto: { ...sp, posX: q.x, posY: q.y },
+                                  },
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-[10px] font-bold text-slate-700 cursor-pointer"
+                            >
+                              {q.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Size, Shape & Border */}
+                  <div className="p-3 rounded-2xl bg-white border border-indigo-200/80 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">العرض (px)</label>
+                        <input
+                          type="number"
+                          min={36}
+                          max={260}
+                          value={sp.width}
+                          onChange={(e) =>
+                            updateDraft((p) => ({
+                              ...p,
+                              certificate: {
+                                ...p.certificate,
+                                studentPhoto: { ...sp, width: Number(e.target.value) || 96 },
+                              },
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">الارتفاع (px)</label>
+                        <input
+                          type="number"
+                          min={36}
+                          max={300}
+                          value={sp.height}
+                          onChange={(e) =>
+                            updateDraft((p) => ({
+                              ...p,
+                              certificate: {
+                                ...p.certificate,
+                                studentPhoto: { ...sp, height: Number(e.target.value) || 112 },
+                              },
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={sp.shape}
+                        onChange={(e) =>
+                          updateDraft((p) => ({
+                            ...p,
+                            certificate: {
+                              ...p.certificate,
+                              studentPhoto: {
+                                ...sp,
+                                shape: e.target.value as 'rounded' | 'circle' | 'square',
+                              },
+                            },
+                          }))
+                        }
+                        className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] font-bold bg-white"
+                      >
+                        <option value="rounded">حواف ناعمة</option>
+                        <option value="circle">دائرية</option>
+                        <option value="square">مربعة</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        value={sp.borderWidth}
+                        onChange={(e) =>
+                          updateDraft((p) => ({
+                            ...p,
+                            certificate: {
+                              ...p.certificate,
+                              studentPhoto: { ...sp, borderWidth: Number(e.target.value) || 0 },
+                            },
+                          }))
+                        }
+                        title="سُمك الإطار px"
+                        className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                      />
+                      <input
+                        type="color"
+                        value={sp.borderColor}
+                        onChange={(e) =>
+                          updateDraft((p) => ({
+                            ...p,
+                            certificate: {
+                              ...p.certificate,
+                              studentPhoto: { ...sp, borderColor: e.target.value },
+                            },
+                          }))
+                        }
+                        title="لون الإطار"
+                        className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick Photo & Handwritten Name URL Editor for Selected / Sample Student */}
+                  <div className="p-3 rounded-2xl bg-white border border-indigo-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-slate-900">
+                        {selectedReg
+                          ? `صور الطالب المحدد: ${selectedReg.name}`
+                          : 'صور تجريبية للمعاينة (طالب تجريبي)'}
+                      </span>
+                      {selectedReg && webhookUrl && (
+                        <button
+                          type="button"
+                          disabled={isSavingStudentMedia}
+                          onClick={handleSaveSelectedStudentPhotos}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          {isSavingStudentMedia ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Save className="w-3 h-3" />
+                          )}
+                          <span>حفظ للطالب</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={activePhotoUrlRaw}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (selectedReg) {
+                              setRegistrants((prev) =>
+                                prev.map((r) =>
+                                  r.id === selectedReg.id ? { ...r, photoUrl: val } : r
+                                )
+                              );
+                            } else {
+                              updateDraft((p) => ({
+                                ...p,
+                                certificate: { ...p.certificate, samplePhotoUrl: val },
+                              }));
+                            }
+                          }}
+                          placeholder="رابط الصورة الشخصية للطالب (https://...)"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                        />
+                        {activePhotoPreview && (
+                          <img
+                            src={activePhotoPreview}
+                            alt=""
+                            className="w-8 h-8 rounded object-cover border border-slate-200 shrink-0"
+                          />
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={activeHwNameUrlRaw}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (selectedReg) {
+                              setRegistrants((prev) =>
+                                prev.map((r) =>
+                                  r.id === selectedReg.id
+                                    ? { ...r, handwrittenNameUrl: val }
+                                    : r
+                                )
+                              );
+                            } else {
+                              updateDraft((p) => ({
+                                ...p,
+                                certificate: {
+                                  ...p.certificate,
+                                  sampleHandwrittenNameUrl: val,
+                                },
+                              }));
+                            }
+                          }}
+                          placeholder="رابط صورة الاسم بخط اليد (https://...)"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                        />
+                        {activeHwNamePreview && (
+                          <img
+                            src={activeHwNamePreview}
+                            alt=""
+                            className="w-10 h-8 rounded object-contain border border-slate-200 bg-slate-50 shrink-0"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Interactive Certificate Preview Canvas */}
+                <div className="lg:col-span-7 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                    <span>معاينة حيّة لموضع الصورة وتنسيق الشهادة (اسحب الصورة أو استخدم الأسهم)</span>
+                    <span className="font-mono text-indigo-700">
+                      X:{Math.round(sp.posX)}% · Y:{Math.round(sp.posY)}%
+                    </span>
+                  </div>
+                  <div
+                    ref={certCanvasRef}
+                    onPointerMove={(e) => handlePointerMoveOnCanvas(e.clientX, e.clientY)}
+                    onPointerUp={() => {
+                      isDraggingPhotoRef.current = false;
+                    }}
+                    onPointerLeave={() => {
+                      isDraggingPhotoRef.current = false;
+                    }}
+                    className={`relative w-full mx-auto overflow-hidden bg-[#fffdf8] rounded-xl shadow-md select-none border border-slate-300 ${
+                      draft.certificate.orientation === 'portrait'
+                        ? 'aspect-[210/297] max-w-[380px]'
+                        : 'aspect-[297/210]'
+                    }`}
+                    style={{
+                      padding: `${Math.round(draft.certificate.marginTop * 0.45)}px ${Math.round(
+                        draft.certificate.marginSide * 0.45
+                      )}px ${Math.round(draft.certificate.marginBottom * 0.45)}px`,
+                    }}
+                  >
+                    {previewBgSrc && (
+                      <img
+                        src={previewBgSrc}
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                      />
+                    )}
+                    {previewFrameSrc && (
+                      <img
+                        src={previewFrameSrc}
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-fill pointer-events-none"
+                      />
+                    )}
+                    {showClassicBorderPreview && (
+                      <div className="absolute inset-2 border-4 border-double border-amber-700 outline outline-1 outline-emerald-800 pointer-events-none" />
+                    )}
+
+                    <div className="relative z-10 h-full flex flex-col justify-between gap-1 pointer-events-none">
+                      <div
+                        style={{
+                          fontFamily: draft.certificate.subjectFontFamily,
+                          fontSize: `${Math.max(10, Math.round(draft.certificate.subjectFontSize * 0.5))}px`,
+                          textAlign: draft.certificate.subjectAlign,
+                          color: draft.certificate.subjectColor,
+                        }}
+                        className="font-bold leading-tight"
+                      >
+                        {renderMiniLineSegments(draft.certificate.subjectText)}
+                      </div>
+                      <div
+                        style={{
+                          fontFamily: draft.certificate.bodyFontFamily,
+                          fontSize: `${Math.max(7, Math.round(draft.certificate.bodyFontSize * 0.52))}px`,
+                          textAlign: draft.certificate.bodyAlign,
+                          color: draft.certificate.bodyColor,
+                        }}
+                        className="whitespace-pre-line font-semibold leading-relaxed my-auto"
+                      >
+                        {renderMiniLineSegments(draft.certificate.bodyText)}
+                      </div>
+                      <div className="flex items-end justify-around gap-2 text-[8px] font-bold text-slate-600">
+                        {draft.certificate.signatures.map((sig) => (
+                          <div key={sig.id} className="text-center">
+                            {sig.title}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Draggable Student Photo Marker */}
+                    {sp.enabled !== false && (
+                      <div
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          isDraggingPhotoRef.current = true;
+                        }}
+                        title="اسحب لتغيير موضع الصورة الشخصية"
+                        style={{
+                          left: `${sp.posX}%`,
+                          top: `${sp.posY}%`,
+                          width: `${Math.max(22, Math.round(sp.width * 0.5))}px`,
+                          height: `${Math.max(22, Math.round(sp.height * 0.5))}px`,
+                          borderRadius:
+                            sp.shape === 'circle'
+                              ? '9999px'
+                              : sp.shape === 'rounded'
+                              ? '8px'
+                              : '0px',
+                          border:
+                            sp.borderWidth > 0
+                              ? `${Math.max(1, Math.round(sp.borderWidth * 0.7))}px solid ${sp.borderColor}`
+                              : 'none',
+                        }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 z-20 overflow-hidden bg-white shadow-md cursor-grab active:cursor-grabbing flex items-center justify-center ring-2 ring-indigo-500/40"
+                      >
+                        {activePhotoPreview ? (
+                          <img
+                            src={activePhotoPreview}
+                            alt=""
+                            className="w-full h-full object-cover pointer-events-none"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center text-indigo-700 bg-indigo-50 w-full h-full p-1 text-center">
+                            <User className="w-4 h-4" />
+                            <span className="text-[7px] font-extrabold leading-tight">صورة الطالب</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Frame, Background, Footer Images */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                { key: 'frameUrl' as const, label: 'رابط إطار الشهادة المزخرف (PNG شفاف)' },
-                { key: 'backgroundUrl' as const, label: 'رابط صورة خلفية الشهادة' },
+                { key: 'backgroundUrl' as const, label: 'رابط تصميم خلفية الشهادة الجاهزة (A4)' },
+                { key: 'frameUrl' as const, label: 'رابط إطار الشهادة المزخرف (اختياري PNG شفاف)' },
                 { key: 'footerImageUrl' as const, label: 'رابط صورة تذييل الشهادة (اختياري)' },
               ].map((fld) => {
                 const rawVal = draft.certificate[fld.key];
@@ -2617,7 +3429,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <PdfPreviewModal
         isOpen={Boolean(previewDoc)}
