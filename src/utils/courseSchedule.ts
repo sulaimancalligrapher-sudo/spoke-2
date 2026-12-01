@@ -2539,7 +2539,13 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     certSubject: 'شهادة إتمام البرنامج - {{اسم_الطالب}} ({{اسم_البرنامج}})',
     certBody:
       'السلام عليكم ورحمة الله وبركاته،\nمبارك لكم! مرفق لكم شهادة إتمام البرنامج للطالب/ة: {{اسم_الطالب}} في {{اسم_البرنامج}} ({{اسم_الفصل}}).\nتاريخ الإصدار: {{تاريخ_الاصدار}}.',
+    bothSubject: 'تقرير الأداء الشامل وشهادة الإتمام - {{اسم_الطالب}} ({{اسم_البرنامج}})',
+    bothBody:
+      'السلام عليكم ورحمة الله وبركاته،\nمبارك لكم! مرفق لكم في هذه الرسالة ملفان (تقرير الأداء الشامل + شهادة إتمام البرنامج) للطالب/ة: {{اسم_الطالب}} في {{اسم_البرنامج}} ({{اسم_الفصل}}).\nالنسبة العامة: {{النسبة_العامة}} — التقدير: {{التقدير}}.\nتاريخ الإصدار: {{تاريخ_الاصدار}}.',
     attachPdf: true,
+    sendTelegramNotification: false,
+    telegramMessageTemplate:
+      '🎉 مبارك للطالب/ة: {{اسم_الطالب}} (#{{رقم_الطالب}})\nتم إصدار {{نوع_المستند}} في برنامج «{{اسم_البرنامج}}» ({{اسم_الفصل}}).\nالتقدير: {{التقدير}} — النسبة العامة: {{النسبة_العامة}}.\nيرجى مراجعة بريدك الإلكتروني أو حسابك في المنصة.',
   },
 };
 
@@ -2761,8 +2767,24 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       rawEmail.certSubject !== undefined ? String(rawEmail.certSubject) : defEmail.certSubject,
     certBody:
       rawEmail.certBody !== undefined ? String(rawEmail.certBody) : defEmail.certBody,
+    bothSubject:
+      rawEmail.bothSubject !== undefined
+        ? String(rawEmail.bothSubject)
+        : defEmail.bothSubject,
+    bothBody:
+      rawEmail.bothBody !== undefined
+        ? String(rawEmail.bothBody)
+        : defEmail.bothBody,
     attachPdf:
       rawEmail.attachPdf !== undefined ? Boolean(rawEmail.attachPdf) : defEmail.attachPdf,
+    sendTelegramNotification:
+      rawEmail.sendTelegramNotification !== undefined
+        ? Boolean(rawEmail.sendTelegramNotification)
+        : Boolean(defEmail.sendTelegramNotification),
+    telegramMessageTemplate:
+      rawEmail.telegramMessageTemplate !== undefined
+        ? String(rawEmail.telegramMessageTemplate)
+        : defEmail.telegramMessageTemplate,
   };
 
   const accentRaw = String(raw.accentColor || def.accentColor);
@@ -3514,14 +3536,14 @@ const PDF_THEME_PALETTE: Record<
   },
 };
 
-export function buildFullReportHtml(params: {
+function buildFullReportBodyFragment(params: {
   summary: StudentFullReportSummary;
   pdfSettings: PdfReportSettings;
   platformTitle?: string;
   homeLogoUrl?: string;
-}): string {
+  pageBreakAfter?: boolean;
+}): { bodyFragment: string; bgSrc: string } {
   const { summary, pdfSettings } = params;
-  const palette = PDF_THEME_PALETTE[pdfSettings.accentColor] || PDF_THEME_PALETTE.emerald;
   const sec = pdfSettings.includeSections;
 
   const logoSrc = resolvePdfImageSrc(pdfSettings.logoUrl || params.homeLogoUrl);
@@ -3655,16 +3677,172 @@ export function buildFullReportHtml(params: {
     )
     .join('');
 
-  return `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <title>${escapePdfHtml(pdfSettings.headerTitle)} - ${escapePdfHtml(summary.studentName)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
-  <style>
-    @page { size: A4 portrait; margin: 12mm; }
+  const bodyFragment = `
+  <div class="report-doc-wrapper" style="${params.pageBreakAfter ? 'page-break-after: always; break-after: page;' : ''}">
+    ${coverBeforeSrc ? `<div class="cover-img-page"><img src="${escapePdfHtml(coverBeforeSrc)}" class="full-img" alt="غلاف" /></div>` : ''}
+    <div class="container">
+      <header class="header">
+        <div class="header-brand">
+          ${logoSrc ? `<img src="${escapePdfHtml(logoSrc)}" class="header-logo" alt="شعار" />` : ''}
+          <div>
+            <h1>${escapePdfHtml(pdfSettings.headerTitle || 'تقرير الأداء الشامل')}</h1>
+            <p>${escapePdfHtml(pdfSettings.headerSubtitle || params.platformTitle || '')}</p>
+          </div>
+        </div>
+        <div class="score-pill">
+          <div class="num">${summary.overallPct}%</div>
+          <div class="lbl">${escapePdfHtml(summary.gradeLabelAr)}</div>
+        </div>
+      </header>
+
+      <div class="info-grid">
+        <div class="info-box"><div class="k">اسم المشترك</div><div class="v">${escapePdfHtml(summary.studentName)}</div></div>
+        <div class="info-box"><div class="k">رقم المشترك (ID)</div><div class="v">${escapePdfHtml(summary.studentId)}</div></div>
+        <div class="info-box"><div class="k">البرنامج التدريبي</div><div class="v">${escapePdfHtml(summary.programName)}${summary.classroomName ? ` · ${escapePdfHtml(summary.classroomName)}` : ''}</div></div>
+        <div class="info-box"><div class="k">تاريخ التقرير</div><div class="v">${escapePdfHtml(summary.issuedDateFormatted)}</div></div>
+      </div>
+
+      ${
+        sec.overallSummary
+          ? `<section class="card">
+              <div class="section-head">
+                <h3>الملخص العام والتقييم بالنجوم</h3>
+                <span class="badge">${summary.starsOutOf10} / 10 نجوم</span>
+              </div>
+              <div class="stars-box">
+                <div>${starsHtml}</div>
+                <div style="font-size:12px;font-weight:800;color:#92400e;">إنجاز الخطة: ${summary.completedScheduledLessons} / ${summary.totalScheduledLessons} (${summary.scheduleCompletionPct}%)</div>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi-item"><span class="name">تدريب النطق</span><span class="val">${summary.pronunciationAvg}%</span></div>
+                <div class="kpi-item"><span class="name">تمارين الوصل</span><span class="val">${summary.matchingAvg}%</span></div>
+                <div class="kpi-item"><span class="name">تمرين الإملاء</span><span class="val">${summary.dictationAvg}%</span></div>
+                <div class="kpi-item"><span class="name">تمرين الكتابة</span><span class="val">${summary.writingAvg}%</span></div>
+                <div class="kpi-item"><span class="name">تحدي الصيد AR</span><span class="val">${summary.catchAvg}%</span></div>
+                <div class="kpi-item"><span class="name">الفيديو التفاعلي</span><span class="val">${summary.videoCompletedCount}/${summary.videoRows.length}</span></div>
+              </div>
+            </section>`
+          : ''
+      }
+
+      ${
+        sec.encouragement
+          ? `<div class="encourage">
+              <h4>${escapePdfHtml(summary.encouragementTitle)}</h4>
+              <p>${escapePdfHtml(summary.encouragementMessage)}</p>
+            </div>`
+          : ''
+      }
+
+      ${
+        sec.attendance
+          ? sectionTable(
+              'سجل حضور الحصص اليومية',
+              ['#', 'التاريخ', 'الوقت', 'عنوان الحصة'],
+              attendanceRowsHtml,
+              'لم تُسجل أيام حضور بعد.',
+              `${summary.attendanceList.length} حضور`
+            )
+          : ''
+      }
+
+      ${
+        sec.scheduleProgress
+          ? sectionTable(
+              'التقدم حسب أيام الجدول الدراسي',
+              ['التاريخ', 'اليوم', 'النوع', 'المجموعة', 'الإنجاز'],
+              scheduleRowsHtml,
+              'لا توجد أيام مجدولة في هذا البرنامج.',
+              `${summary.scheduleCompletionPct}%`
+            )
+          : ''
+      }
+
+      ${
+        sec.pronunciation
+          ? sectionTable(
+              'نتائج تدريب النطق (answers 1)',
+              ['#', 'الكلمة المستهدفة', 'النطق المرصود', 'الدرجة', 'التقدير'],
+              pronRowsHtml,
+              'لا توجد محاولات نطق مسجلة حتى الآن.',
+              `المتوسط: ${summary.pronunciationAvg}%`
+            )
+          : ''
+      }
+
+      ${
+        sec.matching
+          ? sectionTable(
+              'نتائج تمارين الوصل (answers 2)',
+              ['#', 'موضوع الدرس', 'عدد التمارين', 'النسبة', 'الحالة'],
+              matchingRowsHtml,
+              'لا توجد نتائج في تمارين الوصل.',
+              `المتوسط: ${summary.matchingAvg}%`
+            )
+          : ''
+      }
+
+      ${
+        sec.dictation
+          ? sectionTable(
+              'نتائج تمارين الإملاء (answers 3)',
+              ['#', 'موضوع الدرس', 'عدد الكلمات', 'النسبة', 'الحالة'],
+              dictationRowsHtml,
+              'لا توجد نتائج في تمارين الإملاء.',
+              `المتوسط: ${summary.dictationAvg}%`
+            )
+          : ''
+      }
+
+      ${
+        sec.writing
+          ? sectionTable(
+              'نتائج تمارين الخط والكتابة (answers 4)',
+              ['#', 'الموضوع', 'عدد اللوحات', 'المتوسط', 'الحالة'],
+              writingRowsHtml,
+              'لا توجد نتائج في تمارين الكتابة.',
+              `المتوسط: ${summary.writingAvg}%`
+            )
+          : ''
+      }
+
+      ${
+        sec.catchAr
+          ? sectionTable(
+              'نتائج تحدي صيد الكلمات AR (اجابات صيد)',
+              ['#', 'موضوع الدرس', 'عدد الجولات', 'النسبة', 'الحالة'],
+              catchRowsHtml,
+              'لا توجد نتائج في تحدي الصيد AR.',
+              `المتوسط: ${summary.catchAvg}%`
+            )
+          : ''
+      }
+
+      ${
+        sec.video
+          ? sectionTable(
+              'نتائج دروس الفيديو التفاعلي والواجبات',
+              ['#', 'الدرس', 'الفيديو', 'واجب الصورة', 'الواجب الصوتي', 'الإنجاز'],
+              videoRowsHtml,
+              'لا توجد دروس فيديو مسجلة.',
+              `${summary.videoCompletedCount} / ${summary.videoRows.length}`
+            )
+          : ''
+      }
+
+      <footer class="footer">
+        <span>${escapePdfHtml(pdfSettings.footerNote || '')}</span>
+        <span>${escapePdfHtml(params.platformTitle || '')} · ${escapePdfHtml(summary.issuedDateFormatted)}</span>
+      </footer>
+    </div>
+    ${closingAfterSrc ? `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="خاتمة" /></div>` : ''}
+  </div>`;
+
+  return { bodyFragment, bgSrc };
+}
+
+function buildReportBaseCss(palette: { primary: string; primaryDark: string; softBg: string; border: string }, bgSrc: string): string {
+  return `
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -3674,6 +3852,9 @@ export function buildFullReportHtml(params: {
       background: #ffffff;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
+    }
+    .report-doc-wrapper {
+      page: reportPage;
     }
     .page-bg {
       position: fixed;
@@ -3829,167 +4010,86 @@ export function buildFullReportHtml(params: {
       font-size: 10px;
       color: #64748b;
     }
+  `;
+}
+
+export function buildFullReportHtml(params: {
+  summary: StudentFullReportSummary;
+  pdfSettings: PdfReportSettings;
+  platformTitle?: string;
+  homeLogoUrl?: string;
+}): string {
+  const { summary, pdfSettings } = params;
+  const palette = PDF_THEME_PALETTE[pdfSettings.accentColor] || PDF_THEME_PALETTE.emerald;
+  const { bodyFragment, bgSrc } = buildFullReportBodyFragment({
+    ...params,
+    pageBreakAfter: false,
+  });
+
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapePdfHtml(`تقرير_${summary.studentName}_${summary.studentId}`)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    @page reportPage { size: A4 portrait; margin: 12mm; }
+    ${buildReportBaseCss(palette, bgSrc)}
   </style>
 </head>
 <body>
   ${bgSrc ? '<div class="page-bg"></div>' : ''}
-  ${coverBeforeSrc ? `<div class="cover-img-page"><img src="${escapePdfHtml(coverBeforeSrc)}" class="full-img" alt="غلاف" /></div>` : ''}
-  <div class="container">
-    <header class="header">
-      <div class="header-brand">
-        ${logoSrc ? `<img src="${escapePdfHtml(logoSrc)}" class="header-logo" alt="شعار" />` : ''}
-        <div>
-          <h1>${escapePdfHtml(pdfSettings.headerTitle || 'تقرير الأداء الشامل')}</h1>
-          <p>${escapePdfHtml(pdfSettings.headerSubtitle || params.platformTitle || '')}</p>
-        </div>
-      </div>
-      <div class="score-pill">
-        <div class="num">${summary.overallPct}%</div>
-        <div class="lbl">${escapePdfHtml(summary.gradeLabelAr)}</div>
-      </div>
-    </header>
+  ${bodyFragment}
+</body>
+</html>`;
+}
 
-    <div class="info-grid">
-      <div class="info-box"><div class="k">اسم المشترك</div><div class="v">${escapePdfHtml(summary.studentName)}</div></div>
-      <div class="info-box"><div class="k">رقم المشترك (ID)</div><div class="v">${escapePdfHtml(summary.studentId)}</div></div>
-      <div class="info-box"><div class="k">البرنامج التدريبي</div><div class="v">${escapePdfHtml(summary.programName)}</div></div>
-      <div class="info-box"><div class="k">تاريخ التقرير</div><div class="v">${escapePdfHtml(summary.issuedDateFormatted)}</div></div>
-    </div>
+export function buildBatchReportsHtml(params: {
+  items: Array<{ summary: StudentFullReportSummary }>;
+  pdfSettings: PdfReportSettings;
+  platformTitle?: string;
+  homeLogoUrl?: string;
+  batchTitle?: string;
+}): string {
+  const { items, pdfSettings, batchTitle = 'تقارير الأداء الشاملة' } = params;
+  if (!items || items.length === 0) return '';
+  const palette = PDF_THEME_PALETTE[pdfSettings.accentColor] || PDF_THEME_PALETTE.emerald;
+  const bgSrc = resolvePdfImageSrc(pdfSettings.backgroundUrl);
+  const fragments = items.map((entry, idx) =>
+    buildFullReportBodyFragment({
+      summary: entry.summary,
+      pdfSettings,
+      platformTitle: params.platformTitle,
+      homeLogoUrl: params.homeLogoUrl,
+      pageBreakAfter: idx < items.length - 1,
+    }).bodyFragment
+  );
 
-    ${
-      sec.overallSummary
-        ? `<section class="card">
-            <div class="section-head">
-              <h3>الملخص العام والتقييم بالنجوم</h3>
-              <span class="badge">${summary.starsOutOf10} / 10 نجوم</span>
-            </div>
-            <div class="stars-box">
-              <div>${starsHtml}</div>
-              <div style="font-size:12px;font-weight:800;color:#92400e;">إنجاز الخطة: ${summary.completedScheduledLessons} / ${summary.totalScheduledLessons} (${summary.scheduleCompletionPct}%)</div>
-            </div>
-            <div class="kpi-grid">
-              <div class="kpi-item"><span class="name">تدريب النطق</span><span class="val">${summary.pronunciationAvg}%</span></div>
-              <div class="kpi-item"><span class="name">تمارين الوصل</span><span class="val">${summary.matchingAvg}%</span></div>
-              <div class="kpi-item"><span class="name">تمرين الإملاء</span><span class="val">${summary.dictationAvg}%</span></div>
-              <div class="kpi-item"><span class="name">تمرين الكتابة</span><span class="val">${summary.writingAvg}%</span></div>
-              <div class="kpi-item"><span class="name">تحدي الصيد AR</span><span class="val">${summary.catchAvg}%</span></div>
-              <div class="kpi-item"><span class="name">الفيديو التفاعلي</span><span class="val">${summary.videoCompletedCount}/${summary.videoRows.length}</span></div>
-            </div>
-          </section>`
-        : ''
-    }
+  const singleTitle =
+    items.length === 1
+      ? `تقرير_${items[0].summary.studentName}_${items[0].summary.studentId}`
+      : `${batchTitle} (${items.length})`;
 
-    ${
-      sec.encouragement
-        ? `<div class="encourage">
-            <h4>${escapePdfHtml(summary.encouragementTitle)}</h4>
-            <p>${escapePdfHtml(summary.encouragementMessage)}</p>
-          </div>`
-        : ''
-    }
-
-    ${
-      sec.attendance
-        ? sectionTable(
-            'سجل حضور الحصص اليومية',
-            ['#', 'التاريخ', 'الوقت', 'عنوان الحصة'],
-            attendanceRowsHtml,
-            'لم تُسجل أيام حضور بعد.',
-            `${summary.attendanceList.length} حضور`
-          )
-        : ''
-    }
-
-    ${
-      sec.scheduleProgress
-        ? sectionTable(
-            'التقدم حسب أيام الجدول الدراسي',
-            ['التاريخ', 'اليوم', 'النوع', 'المجموعة', 'الإنجاز'],
-            scheduleRowsHtml,
-            'لا توجد أيام مجدولة في هذا البرنامج.',
-            `${summary.scheduleCompletionPct}%`
-          )
-        : ''
-    }
-
-    ${
-      sec.pronunciation
-        ? sectionTable(
-            'نتائج تدريب النطق (answers 1)',
-            ['#', 'الكلمة المستهدفة', 'النطق المرصود', 'الدرجة', 'التقدير'],
-            pronRowsHtml,
-            'لا توجد محاولات نطق مسجلة حتى الآن.',
-            `المتوسط: ${summary.pronunciationAvg}%`
-          )
-        : ''
-    }
-
-    ${
-      sec.matching
-        ? sectionTable(
-            'نتائج تمارين الوصل (answers 2)',
-            ['#', 'موضوع الدرس', 'عدد التمارين', 'النسبة', 'الحالة'],
-            matchingRowsHtml,
-            'لا توجد نتائج في تمارين الوصل.',
-            `المتوسط: ${summary.matchingAvg}%`
-          )
-        : ''
-    }
-
-    ${
-      sec.dictation
-        ? sectionTable(
-            'نتائج تمارين الإملاء (answers 3)',
-            ['#', 'موضوع الدرس', 'عدد الكلمات', 'النسبة', 'الحالة'],
-            dictationRowsHtml,
-            'لا توجد نتائج في تمارين الإملاء.',
-            `المتوسط: ${summary.dictationAvg}%`
-          )
-        : ''
-    }
-
-    ${
-      sec.writing
-        ? sectionTable(
-            'نتائج تمارين الخط والكتابة (answers 4)',
-            ['#', 'الموضوع', 'عدد اللوحات', 'المتوسط', 'الحالة'],
-            writingRowsHtml,
-            'لا توجد نتائج في تمارين الكتابة.',
-            `المتوسط: ${summary.writingAvg}%`
-          )
-        : ''
-    }
-
-    ${
-      sec.catchAr
-        ? sectionTable(
-            'نتائج تحدي صيد الكلمات AR (اجابات صيد)',
-            ['#', 'موضوع الدرس', 'عدد الجولات', 'النسبة', 'الحالة'],
-            catchRowsHtml,
-            'لا توجد نتائج في تحدي الصيد AR.',
-            `المتوسط: ${summary.catchAvg}%`
-          )
-        : ''
-    }
-
-    ${
-      sec.video
-        ? sectionTable(
-            'نتائج دروس الفيديو التفاعلي والواجبات',
-            ['#', 'الدرس', 'الفيديو', 'واجب الصورة', 'الواجب الصوتي', 'الإنجاز'],
-            videoRowsHtml,
-            'لا توجد دروس فيديو مسجلة.',
-            `${summary.videoCompletedCount} / ${summary.videoRows.length}`
-          )
-        : ''
-    }
-
-    <footer class="footer">
-      <span>${escapePdfHtml(pdfSettings.footerNote || '')}</span>
-      <span>${escapePdfHtml(params.platformTitle || '')} · ${escapePdfHtml(summary.issuedDateFormatted)}</span>
-    </footer>
-  </div>
-  ${closingAfterSrc ? `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="خاتمة" /></div>` : ''}
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapePdfHtml(singleTitle)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    @page reportPage { size: A4 portrait; margin: 12mm; }
+    ${buildReportBaseCss(palette, bgSrc)}
+  </style>
+</head>
+<body>
+  ${bgSrc ? '<div class="page-bg"></div>' : ''}
+  ${fragments.join('\n')}
 </body>
 </html>`;
 }
@@ -4330,7 +4430,7 @@ export function buildCertificateHtml(params: {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>${escapePdfHtml(assets.titleText)} - ${escapePdfHtml(summary.studentName)}</title>
+  <title>${escapePdfHtml(`شهادة_${summary.studentName}_${summary.studentId}`)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -4384,11 +4484,16 @@ export function buildBatchCertificatesHtml(params: {
     });
   });
 
+  const singleTitle =
+    items.length === 1
+      ? `شهادة_${items[0].summary.studentName}_${items[0].summary.studentId}`
+      : `${batchTitle} (${items.length})`;
+
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>${escapePdfHtml(batchTitle)} (${items.length})</title>
+  <title>${escapePdfHtml(singleTitle)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -4404,6 +4509,91 @@ export function buildBatchCertificatesHtml(params: {
 </html>`;
 }
 
+export function buildBatchReportsAndCertificatesHtml(params: {
+  items: Array<{
+    summary: StudentFullReportSummary;
+    certConfigOverride?: PdfCertificateConfig;
+  }>;
+  pdfSettings: PdfReportSettings;
+  platformTitle?: string;
+  homeLogoUrl?: string;
+  batchTitle?: string;
+}): string {
+  const { items, pdfSettings, batchTitle = 'التقارير والشهادات' } = params;
+  if (!items || items.length === 0) return '';
+
+  const palette = PDF_THEME_PALETTE[pdfSettings.accentColor] || PDF_THEME_PALETTE.emerald;
+  const bgSrc = resolvePdfImageSrc(pdfSettings.backgroundUrl);
+  const firstCert =
+    items[0].certConfigOverride ||
+    resolveCertificateConfigForStudent(
+      pdfSettings,
+      items[0].summary.programId,
+      items[0].summary.classroomId
+    );
+  const certOri = firstCert.orientation || 'landscape';
+
+  const blocks: string[] = [];
+  const certCssChunks: string[] = [];
+
+  items.forEach((entry, idx) => {
+    const isLastStudent = idx === items.length - 1;
+    const reportAssets = buildFullReportBodyFragment({
+      summary: entry.summary,
+      pdfSettings,
+      platformTitle: params.platformTitle,
+      homeLogoUrl: params.homeLogoUrl,
+      pageBreakAfter: true,
+    });
+    blocks.push(reportAssets.bodyFragment);
+
+    const cert =
+      entry.certConfigOverride ||
+      resolveCertificateConfigForStudent(
+        pdfSettings,
+        entry.summary.programId,
+        entry.summary.classroomId
+      );
+    const certAssets = buildCertificateSheetAssets({
+      summary: entry.summary,
+      cert,
+      sheetId: `cert-both-${idx}`,
+      pageBreakAfter: !isLastStudent,
+    });
+    certCssChunks.push(certAssets.scopedCss);
+    certCssChunks.push(`#cert-both-${idx} { page: certPage; }`);
+    blocks.push(certAssets.sheetHtml);
+  });
+
+  const docTitle =
+    items.length === 1
+      ? `تقرير_وشهادة_${items[0].summary.studentName}_${items[0].summary.studentId}`
+      : `${batchTitle} (${items.length})`;
+
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapePdfHtml(docTitle)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    @page reportPage { size: A4 portrait; margin: 12mm; }
+    @page certPage { size: A4 ${certOri}; margin: 0; }
+    ${buildReportBaseCss(palette, bgSrc)}
+    ${CERTIFICATE_BASE_CSS}
+    ${certCssChunks.join('\n')}
+  </style>
+</head>
+<body>
+  ${bgSrc ? '<div class="page-bg"></div>' : ''}
+  ${blocks.join('\n')}
+</body>
+</html>`;
+}
+
 export async function sendPdfDocumentEmailToStudent(
   webhookUrl: string,
   payload: {
@@ -4412,15 +4602,24 @@ export async function sendPdfDocumentEmailToStudent(
     bodyText: string;
     bodyHtml?: string;
     pdfHtml?: string;
-    fileName: string;
+    fileName?: string;
+    pdfAttachments?: Array<{ pdfHtml: string; fileName: string }>;
     attachPdf?: boolean;
     academyName?: string;
+    sendTelegram?: boolean;
+    telegramText?: string;
+    studentId?: string;
+    studentName?: string;
   }
 ): Promise<{
   success: boolean;
   emailHandled?: boolean;
   pdfAttached?: boolean;
+  pdfAttachedCount?: number;
   pdfConvertError?: string;
+  telegramSent?: boolean;
+  telegramLinked?: boolean;
+  telegramError?: string;
   remainingQuota?: number;
   needsScriptUpdate?: boolean;
   error?: string;
@@ -4443,9 +4642,14 @@ export async function sendPdfDocumentEmailToStudent(
         bodyText: payload.bodyText,
         bodyHtml: payload.bodyHtml || '',
         pdfHtml: payload.pdfHtml || '',
-        fileName: payload.fileName,
+        fileName: payload.fileName || 'document',
+        pdfAttachments: Array.isArray(payload.pdfAttachments) ? payload.pdfAttachments : [],
         attachPdf: payload.attachPdf !== false,
         academyName: payload.academyName || 'المنصة التعليمية',
+        sendTelegram: Boolean(payload.sendTelegram),
+        telegramText: payload.telegramText || '',
+        studentId: payload.studentId || '',
+        studentName: payload.studentName || '',
       }),
     });
     const json = await res.json();
@@ -4461,7 +4665,12 @@ export async function sendPdfDocumentEmailToStudent(
       success: Boolean(json.success),
       emailHandled: true,
       pdfAttached: Boolean(json.pdfAttached),
+      pdfAttachedCount:
+        typeof json.pdfAttachedCount === 'number' ? json.pdfAttachedCount : undefined,
       pdfConvertError: json.pdfConvertError ? String(json.pdfConvertError) : undefined,
+      telegramSent: Boolean(json.telegramSent),
+      telegramLinked: Boolean(json.telegramLinked),
+      telegramError: json.telegramError ? String(json.telegramError) : undefined,
       remainingQuota:
         typeof json.remainingQuota === 'number' ? json.remainingQuota : undefined,
       error: json.error ? String(json.error) : undefined,
@@ -4474,8 +4683,60 @@ export async function sendPdfDocumentEmailToStudent(
   }
 }
 
+export async function sendStudentPdfTelegramNotice(
+  webhookUrl: string,
+  payload: {
+    studentId: string;
+    studentName: string;
+    telegramText: string;
+  }
+): Promise<{
+  success: boolean;
+  telegramLinked?: boolean;
+  needsScriptUpdate?: boolean;
+  error?: string;
+}> {
+  if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
+    return { success: false, error: 'رابط Google Sheets Webhook غير مضبوط.' };
+  }
+  try {
+    const res = await fetch(webhookUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'send_student_pdf_telegram',
+        studentId: payload.studentId,
+        studentName: payload.studentName,
+        telegramText: payload.telegramText,
+      }),
+    });
+    const json = await res.json();
+    if (!json || json.telegramHandled !== true) {
+      return {
+        success: false,
+        needsScriptUpdate: true,
+        error: 'يرجى تحديث Google Apps Script لدعم إشعارات تيليغرام المباشرة.',
+      };
+    }
+    return {
+      success: Boolean(json.success),
+      telegramLinked: Boolean(json.telegramLinked),
+      error: json.error ? String(json.error) : undefined,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'تعذر إرسال إشعار تيليغرام.',
+    };
+  }
+}
+
 export async function printHtmlViaIframe(html: string): Promise<void> {
   return new Promise((resolve) => {
+    const originalTitle = document.title;
+    const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+    const extractedTitle = titleMatch?.[1]?.trim();
+
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -4490,6 +4751,7 @@ export async function printHtmlViaIframe(html: string): Promise<void> {
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      document.title = originalTitle;
       setTimeout(() => {
         try {
           if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
@@ -4525,6 +4787,9 @@ export async function printHtmlViaIframe(html: string): Promise<void> {
         }
         const win = iframe.contentWindow;
         if (win) {
+          if (extractedTitle) {
+            document.title = extractedTitle;
+          }
           win.addEventListener('afterprint', cleanup, { once: true });
           win.focus();
           win.print();

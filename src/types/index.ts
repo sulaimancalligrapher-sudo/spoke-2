@@ -476,7 +476,11 @@ export interface PdfEmailExportConfig {
   reportBody: string;
   certSubject: string;
   certBody: string;
+  bothSubject?: string;
+  bothBody?: string;
   attachPdf: boolean;
+  sendTelegramNotification?: boolean;
+  telegramMessageTemplate?: string;
 }
 
 export interface PdfReportSettings {

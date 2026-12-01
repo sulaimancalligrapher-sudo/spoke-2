@@ -969,7 +969,11 @@ export async function uploadPortalFileToDrive(
   base64Data: string,
   fileName: string,
   mimeType: string,
-  folderId?: string
+  folderId?: string,
+  options?: {
+    subFolderName?: string;
+    keepExactName?: boolean;
+  }
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
   if (!url.startsWith('http')) {
@@ -981,6 +985,8 @@ export async function uploadPortalFileToDrive(
     fileName,
     mimeType,
     folderId: folderId || STUDENT_AUDIO_DRIVE_FOLDER_ID,
+    subFolderName: options?.subFolderName || '',
+    keepExactName: Boolean(options?.keepExactName),
   });
   if (res.success && res.data?.url) {
     return { success: true, url: String(res.data.url) };

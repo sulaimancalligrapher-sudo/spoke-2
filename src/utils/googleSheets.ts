@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyB_G-j7__x_HVJ88nRbNvfXptC-ZEP6th7J7_pHbJAtj_QpACjvRGKTHHXiz84PtRydw/exec';
+  'https://script.google.com/macros/s/AKfycbwdnki9CM1GXMJOfldNiXX8tH6LPNGfPbJCjl00KBORElYyQfjRa86gY-0l-zXrad8xdA/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -5836,8 +5836,25 @@ function buildStudentAchievementSummaryGS(ss, studentId, studentName) {
   };
 }
 
-function uploadVideoBase64ToDriveGS(base64Data, filePrefix, mimeType, folderId) {
+function uploadVideoBase64ToDriveGS(base64Data, filePrefix, mimeType, folderId, subFolderName, keepExactName) {
   var folder = getOrCreateAudioFolder(folderId || "1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA");
+  var cleanSub = String(subFolderName || "").replace(/[/\\\\?%*:|"<>]/g, "_").trim();
+  if (cleanSub) {
+    try {
+      var subIt = folder.getFoldersByName(cleanSub);
+      if (subIt.hasNext()) {
+        folder = subIt.next();
+      } else {
+        var createdSub = folder.createFolder(cleanSub);
+        try {
+          createdSub.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (subShareErr) {}
+        folder = createdSub;
+      }
+    } catch (subErr) {
+      Logger.log("Subfolder fallback: " + subErr);
+    }
+  }
   var cleanBase64 = String(base64Data || "").trim();
   if (cleanBase64.indexOf("base64,") !== -1) {
     cleanBase64 = cleanBase64.split("base64,")[1];
@@ -5848,6 +5865,8 @@ function uploadVideoBase64ToDriveGS(base64Data, filePrefix, mimeType, folderId) 
   if (resolvedMime.indexOf("pdf") !== -1) ext = ".pdf";
   else if (resolvedMime.indexOf("png") !== -1) ext = ".png";
   else if (resolvedMime.indexOf("jpeg") !== -1 || resolvedMime.indexOf("jpg") !== -1) ext = ".jpg";
+  else if (resolvedMime.indexOf("webp") !== -1) ext = ".webp";
+  else if (resolvedMime.indexOf("gif") !== -1) ext = ".gif";
   else if (resolvedMime.indexOf("image/") === 0) ext = ".jpg";
   else if (resolvedMime.indexOf("mp4") !== -1) ext = ".mp4";
   else if (resolvedMime.indexOf("quicktime") !== -1 || resolvedMime.indexOf("mov") !== -1) ext = ".mov";
@@ -5855,8 +5874,12 @@ function uploadVideoBase64ToDriveGS(base64Data, filePrefix, mimeType, folderId) 
   else if (resolvedMime.indexOf("wav") !== -1) ext = ".wav";
   else if (resolvedMime.indexOf("audio/") === 0) ext = ".mp3";
   var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "GMT+3", "yyyy-MM-dd_HH-mm-ss");
-  var safePrefix = String(filePrefix || "video_media").replace(/[/\\?%*:|"<>]/g, "_");
-  var blob = Utilities.newBlob(Utilities.base64Decode(cleanBase64), resolvedMime, safePrefix + "_" + stamp + ext);
+  var safePrefix = String(filePrefix || "video_media")
+    .replace(/[/\\\\?%*:|"<>]/g, "_")
+    .replace(new RegExp("\\\\.(png|jpe?g|webp|gif|pdf|mp4|mov|webm|wav|mp3)$", "i"), "")
+    .trim() || "media_file";
+  var finalFileName = keepExactName ? (safePrefix + ext) : (safePrefix + "_" + stamp + ext);
+  var blob = Utilities.newBlob(Utilities.base64Decode(cleanBase64), resolvedMime, finalFileName);
   var file;
   try {
     file = folder.createFile(blob);
@@ -10093,14 +10116,18 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    // (E-0-B) إرسال تقرير التقييم (PDF) أو الشهادة (PDF) عبر البريد الإلكتروني مع مرفق PDF
+    // (E-0-B) إرسال تقرير التقييم (PDF) أو الشهادة (PDF) أو كليهما معاً عبر البريد الإلكتروني + إشعار تيليغرام اختياري
     if (data.action === "send_pdf_document_email") {
       var toAddrPdf = String(data.toEmail || "").trim();
       var subjPdf = String(data.subject || "مستند تعليمي (PDF)").trim();
       var bodyHtmlPdf = String(data.bodyHtml || "").trim();
       var bodyTextPdf = String(data.bodyText || "").trim();
       var pdfHtmlSrc = String(data.pdfHtml || "").trim();
-      var fileNamePdf = String(data.fileName || "document").replace(/[\\/?%*:|"<>]/g, "_");
+      var fileNamePdf = String(data.fileName || "document")
+        .replace(/[\\\\/?%*:|"<>]/g, "_")
+        .replace(new RegExp("\\\\.pdf$", "i"), "")
+        .trim() || "document";
+      var rawAttachments = Array.isArray(data.pdfAttachments) ? data.pdfAttachments : [];
       var attachPdfFlag = data.attachPdf !== false;
       var portalTitlePdf = String(data.academyName || "المنصة التعليمية").trim();
       if (!toAddrPdf || toAddrPdf.indexOf("@") === -1) {
@@ -10123,27 +10150,81 @@ function doPost(e) {
           body: bodyTextPdf || subjPdf,
           htmlBody: bodyHtmlPdf || ('<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;padding:20px;background:#f8fafc;color:#0f172a;"><div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:20px;"><p style="margin:0;line-height:1.8;font-size:14px;">' + safeTextHtml + '</p></div></div>')
         };
-        var pdfAttachedOk = false;
+        var pdfAttachedCount = 0;
         var pdfConvErr = "";
-        if (attachPdfFlag && pdfHtmlSrc) {
-          try {
-            var htmlBlob = Utilities.newBlob(pdfHtmlSrc, "text/html", fileNamePdf + ".html");
-            var pdfBlob = htmlBlob.getAs("application/pdf");
-            pdfBlob.setName(fileNamePdf + ".pdf");
-            optsPdf.attachments = [pdfBlob];
-            pdfAttachedOk = true;
-          } catch (convErr) {
-            pdfConvErr = String(convErr && convErr.message ? convErr.message : convErr);
+        var attList = [];
+        if (attachPdfFlag) {
+          var itemsToConvert = [];
+          if (rawAttachments.length > 0) {
+            for (var ai = 0; ai < rawAttachments.length; ai++) {
+              var aItem = rawAttachments[ai];
+              if (aItem && aItem.pdfHtml) {
+                var cleanAttName = String(aItem.fileName || ("document_" + (ai + 1)))
+                  .replace(/[\\\\/?%*:|"<>]/g, "_")
+                  .replace(new RegExp("\\\\.pdf$", "i"), "")
+                  .trim() || ("document_" + (ai + 1));
+                itemsToConvert.push({
+                  html: String(aItem.pdfHtml),
+                  name: cleanAttName
+                });
+              }
+            }
+          } else if (pdfHtmlSrc) {
+            itemsToConvert.push({
+              html: pdfHtmlSrc,
+              name: fileNamePdf
+            });
+          }
+          for (var ci = 0; ci < itemsToConvert.length; ci++) {
+            try {
+              var cEntry = itemsToConvert[ci];
+              var htmlBlob = Utilities.newBlob(cEntry.html, "text/html", cEntry.name + ".html");
+              var pdfBlob = htmlBlob.getAs("application/pdf");
+              pdfBlob.setName(cEntry.name + ".pdf");
+              attList.push(pdfBlob);
+              pdfAttachedCount++;
+            } catch (convErr) {
+              pdfConvErr += (pdfConvErr ? " | " : "") + String(convErr && convErr.message ? convErr.message : convErr);
+            }
+          }
+          if (attList.length > 0) {
+            optsPdf.attachments = attList;
           }
         }
         MailApp.sendEmail(optsPdf);
+
+        var tgSentOk = false;
+        var tgLinked = false;
+        var tgNoticeErr = "";
+        if (data.sendTelegram && data.telegramText) {
+          try {
+            var tgChat = findStudentTelegramChatIdGS(ss, data.studentId || "", data.studentName || "");
+            if (tgChat) {
+              tgLinked = true;
+              var tgSendRes = sendTelegramBotMessageGS(ss, tgChat, String(data.telegramText));
+              tgSentOk = Boolean(tgSendRes && tgSendRes.ok);
+              if (!tgSentOk && tgSendRes && tgSendRes.error) {
+                tgNoticeErr = String(tgSendRes.error);
+              }
+            } else {
+              tgNoticeErr = "حساب الطالب غير مربوط ببوت تيليغرام";
+            }
+          } catch (tgEx) {
+            tgNoticeErr = String(tgEx && tgEx.message ? tgEx.message : tgEx);
+          }
+        }
+
         var remQuotaPdf = -1;
         try { remQuotaPdf = MailApp.getRemainingDailyQuota(); } catch (qErr) {}
         return ContentService.createTextOutput(JSON.stringify({
           success: true,
           emailHandled: true,
-          pdfAttached: pdfAttachedOk,
+          pdfAttached: pdfAttachedCount > 0,
+          pdfAttachedCount: pdfAttachedCount,
           pdfConvertError: pdfConvErr,
+          telegramSent: tgSentOk,
+          telegramLinked: tgLinked,
+          telegramError: tgNoticeErr,
           remainingQuota: remQuotaPdf
         })).setMimeType(ContentService.MimeType.JSON);
       } catch (sendPdfErr) {
@@ -10153,6 +10234,36 @@ function doPost(e) {
           error: String(sendPdfErr && sendPdfErr.message ? sendPdfErr.message : sendPdfErr)
         })).setMimeType(ContentService.MimeType.JSON);
       }
+    }
+
+    // (E-0-C) إرسال إشعار تيليغرام للطالب عند إصدار الشهادة أو التقرير (يمكن استدعاؤه منفرداً بعد التصدير)
+    if (data.action === "send_student_pdf_telegram") {
+      var tgStuId = String(data.studentId || "").trim();
+      var tgStuName = String(data.studentName || "").trim();
+      var tgMsgText = String(data.telegramText || "").trim();
+      if (!tgMsgText) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          telegramHandled: true,
+          error: "نص رسالة تيليغرام فارغ."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var targetChat = findStudentTelegramChatIdGS(ss, tgStuId, tgStuName);
+      if (!targetChat) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          telegramHandled: true,
+          telegramLinked: false,
+          error: "حساب الطالب غير مربوط ببوت تيليغرام"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var tgDirectRes = sendTelegramBotMessageGS(ss, targetChat, tgMsgText);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: Boolean(tgDirectRes && tgDirectRes.ok),
+        telegramHandled: true,
+        telegramLinked: true,
+        error: tgDirectRes && tgDirectRes.error ? String(tgDirectRes.error) : ""
+      })).setMimeType(ContentService.MimeType.JSON);
     }
 
     // (E-1) اختبار وتشخيص إرسال البريد الإلكتروني (MailApp) من لوحة الإدارة
@@ -10409,7 +10520,9 @@ function doPost(e) {
         data.base64Data,
         String(data.fileName || ("reg_attachment_" + new Date().getTime())),
         String(data.mimeType || "image/jpeg"),
-        String(data.folderId || "1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA")
+        String(data.folderId || "1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA"),
+        String(data.subFolderName || ""),
+        Boolean(data.keepExactName)
       );
       return ContentService.createTextOutput(JSON.stringify({
         success: true,

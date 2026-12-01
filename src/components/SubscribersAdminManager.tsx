@@ -30,6 +30,9 @@ import {
   ExternalLink,
   Upload,
   Mail,
+  Image as ImageIcon,
+  PenTool,
+  FolderOpen,
 } from 'lucide-react';
 import { StudentRegistrant } from '../types';
 import {
@@ -123,6 +126,33 @@ async function prepareImageFileForDriveUpload(file: File): Promise<{
   };
 }
 
+function normalizeArabicForFileMatch(text: string): string {
+  return String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const DRIVE_SUBFOLDER_PHOTOS = 'صور_الطلاب_الشخصية';
+const DRIVE_SUBFOLDER_HANDWRITTEN = 'صور_الأسماء_بالخط_اليدوي';
+
+interface BulkMatchRow {
+  uid: string;
+  file: File;
+  previewUrl: string;
+  baseName: string;
+  matchedStudentId: string; // '' if unmatched/ignored
+  matchReason: 'id' | 'name' | 'manual' | 'none';
+  uploadStatus: 'pending' | 'uploading' | 'saved' | 'skipped' | 'error';
+  detail?: string;
+}
+
 interface SubscribersAdminManagerProps {
   webhookUrl: string;
   coursePrograms?: CourseProgram[];
@@ -152,8 +182,37 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   );
   const getClassroomsForProgram = (progId?: string) => {
     const targetPid = progId || defaultProgram?.id;
-    return classroomsList.filter((c) => (c.programId || defaultProgram?.id) === targetPid);
+    const list = classroomsList.filter(
+      (c) => (c.programId || defaultProgram?.id) === targetPid
+    );
+    if (list.length > 0) return list;
+    const fallbackId = getDefaultClassroomIdForProgram(targetPid);
+    return [
+      {
+        id: fallbackId,
+        programId: targetPid || 'prog_default',
+        name: 'الفصل الأساسي الافتراضي',
+        isDefault: true,
+        settings: defaultProgram?.settings,
+      } as CourseClassroom,
+    ];
   };
+
+  const resolveExplicitProgramId = (rawPid?: string) => {
+    const trimmed = String(rawPid || '').trim();
+    if (trimmed && programsList.some((p) => p.id === trimmed)) return trimmed;
+    return trimmed || defaultProgram?.id || 'prog_default';
+  };
+
+  const resolveExplicitClassroomId = (rawPid?: string, rawCid?: string) => {
+    const pid = resolveExplicitProgramId(rawPid);
+    const clsList = getClassroomsForProgram(pid);
+    const trimmedCid = String(rawCid || '').trim();
+    if (trimmedCid && clsList.some((c) => c.id === trimmedCid)) return trimmedCid;
+    const defCls = clsList.find((c) => c.isDefault) || clsList[0];
+    return trimmedCid || defCls?.id || getDefaultClassroomIdForProgram(pid);
+  };
+
   const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
   const [loading, setLoading] = useState(false);
   const [supportsDeviceSecurity, setSupportsDeviceSecurity] = useState<boolean>(true);
@@ -172,8 +231,12 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const [newMaxDevices, setNewMaxDevices] = useState<number>(1);
   const [newStatus, setNewStatus] = useState<'مفعّل' | 'معطّل'>('مفعّل');
   const [newRequireLocation, setNewRequireLocation] = useState<boolean>(false); // افتراضي مسموح (غير إجباري)
-  const [newProgramId, setNewProgramId] = useState<string>('');
-  const [newClassroomId, setNewClassroomId] = useState<string>('');
+  const [newProgramId, setNewProgramId] = useState<string>(
+    () => defaultProgram?.id || 'prog_default'
+  );
+  const [newClassroomId, setNewClassroomId] = useState<string>(() =>
+    getDefaultClassroomIdForProgram(defaultProgram?.id || 'prog_default')
+  );
   const [newPhotoUrl, setNewPhotoUrl] = useState<string>('');
   const [newHandwrittenNameUrl, setNewHandwrittenNameUrl] = useState<string>('');
   const [newEmail, setNewEmail] = useState<string>('');
@@ -181,6 +244,13 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const [uploadingField, setUploadingField] = useState<
     'add_photo' | 'add_hw' | 'edit_photo' | 'edit_hw' | null
   >(null);
+
+  // Bulk image auto-match modal state
+  const [bulkMode, setBulkMode] = useState<'photo' | 'hw' | null>(null);
+  const [bulkRows, setBulkRows] = useState<BulkMatchRow[]>([]);
+  const [bulkSkipExisting, setBulkSkipExisting] = useState<boolean>(false);
+  const [bulkUploading, setBulkUploading] = useState<boolean>(false);
+  const [bulkProgressText, setBulkProgressText] = useState<string>('');
 
   // Row-level busy state
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
@@ -271,18 +341,25 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     try {
       const prepared = await prepareImageFileForDriveUpload(file);
       const isHw = field === 'add_hw' || field === 'edit_hw';
-      const prefix = isHw ? 'handwritten_name' : 'student_photo';
       const targetId =
         field === 'edit_photo' || field === 'edit_hw'
           ? editingRow?.id || 'student'
-          : newId.trim() || 'new';
-      const cleanName = `${prefix}_${targetId}_${Date.now()}_${prepared.fileName}`;
+          : normalizeDigits(newId) || 'new';
+      const targetName =
+        field === 'edit_photo' || field === 'edit_hw'
+          ? editingRow?.name || ''
+          : newName.trim();
+      const safeNamePart = targetName ? `_${targetName.replace(/\s+/g, '_')}` : '';
+      const cleanName = `${targetId}${safeNamePart}${isHw ? '_خط' : ''}`;
+      const subFolderName = isHw ? DRIVE_SUBFOLDER_HANDWRITTEN : DRIVE_SUBFOLDER_PHOTOS;
+
       const res = await uploadPortalFileToDrive(
         webhookUrl,
         prepared.base64Data,
-        prepared.mimeType,
         cleanName,
-        STUDENT_AUDIO_DRIVE_FOLDER_ID
+        prepared.mimeType,
+        STUDENT_AUDIO_DRIVE_FOLDER_ID,
+        { subFolderName, keepExactName: false }
       );
       if (res.success && res.url) {
         const uploadedUrl = res.url;
@@ -297,8 +374,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         setStatusBanner({
           type: 'success',
           text: isHw
-            ? 'تم رفع صورة الاسم بالخط اليدوي إلى Google Drive وتعبئة الرابط بنجاح!'
-            : 'تم رفع الصورة الشخصية إلى Google Drive وتعبئة الرابط بنجاح!',
+            ? `تم رفع صورة الاسم بالخط اليدوي إلى مجلد «${subFolderName}» في Google Drive وتعبئة الرابط بنجاح!`
+            : `تم رفع الصورة الشخصية إلى مجلد «${subFolderName}» في Google Drive وتعبئة الرابط بنجاح!`,
         });
       } else {
         setStatusBanner({
@@ -313,6 +390,250 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       });
     } finally {
       setUploadingField(null);
+    }
+  };
+
+  const handleOpenBulkUploadModal = (mode: 'photo' | 'hw', fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).filter((f) =>
+      f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name)
+    );
+    if (files.length === 0) {
+      setStatusBanner({
+        type: 'warning',
+        text: 'يرجى اختيار ملفات صور صالحة (PNG, JPG, WEBP).',
+      });
+      return;
+    }
+
+    const normRegs = registrants.map((r) => ({
+      reg: r,
+      normId: normalizeDigits(r.id),
+      normName: normalizeArabicForFileMatch(r.name),
+    }));
+
+    const rows: BulkMatchRow[] = files.map((file, idx) => {
+      const baseName = file.name.replace(/\.[^.]+$/, '');
+      const previewUrl = URL.createObjectURL(file);
+      const fileDigitsFull = normalizeDigits(baseName);
+      const digitTokens: string[] = Array.from(fileDigitsFull.match(/\d+/g) || []);
+      const normFileName = normalizeArabicForFileMatch(baseName);
+
+      let matchedId = '';
+      let matchReason: BulkMatchRow['matchReason'] = 'none';
+
+      // 1. Exact ID match or numeric token match
+      for (const item of normRegs) {
+        if (!item.normId) continue;
+        if (fileDigitsFull === item.normId || digitTokens.includes(item.normId)) {
+          matchedId = item.reg.id;
+          matchReason = 'id';
+          break;
+        }
+      }
+
+      // 2. Exact normalized Arabic name match
+      if (!matchedId && normFileName) {
+        const exactNameMatch = normRegs.find((x) => x.normName === normFileName);
+        if (exactNameMatch) {
+          matchedId = exactNameMatch.reg.id;
+          matchReason = 'name';
+        } else {
+          // Partial unambiguous containment
+          const partialMatches = normRegs.filter(
+            (x) =>
+              x.normName.length >= 3 &&
+              (normFileName.includes(x.normName) || x.normName.includes(normFileName))
+          );
+          if (partialMatches.length === 1) {
+            matchedId = partialMatches[0].reg.id;
+            matchReason = 'name';
+          }
+        }
+      }
+
+      return {
+        uid: `bulk_${Date.now()}_${idx}`,
+        file,
+        previewUrl,
+        baseName,
+        matchedStudentId: matchedId,
+        matchReason,
+        uploadStatus: 'pending',
+      };
+    });
+
+    setBulkMode(mode);
+    setBulkRows(rows);
+    setBulkProgressText('');
+  };
+
+  const handleCloseBulkModal = () => {
+    if (bulkUploading) return;
+    bulkRows.forEach((r) => {
+      try {
+        URL.revokeObjectURL(r.previewUrl);
+      } catch {}
+    });
+    setBulkRows([]);
+    setBulkMode(null);
+    setBulkProgressText('');
+  };
+
+  const handleExecuteBulkUpload = async () => {
+    if (!bulkMode || bulkUploading || bulkRows.length === 0) return;
+    setBulkUploading(true);
+    const isHw = bulkMode === 'hw';
+    const subFolderName = isHw ? DRIVE_SUBFOLDER_HANDWRITTEN : DRIVE_SUBFOLDER_PHOTOS;
+
+    let savedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const updatedMap = new Map<string, string>();
+
+    try {
+      for (let i = 0; i < bulkRows.length; i++) {
+        const row = bulkRows[i];
+        if (!row.matchedStudentId) {
+          skippedCount++;
+          setBulkRows((prev) =>
+            prev.map((x, idx) =>
+              idx === i ? { ...x, uploadStatus: 'skipped', detail: 'غير مطابق — تم تجاهله' } : x
+            )
+          );
+          continue;
+        }
+
+        const stu = registrants.find((r) => r.id === row.matchedStudentId);
+        if (!stu) {
+          skippedCount++;
+          setBulkRows((prev) =>
+            prev.map((x, idx) =>
+              idx === i ? { ...x, uploadStatus: 'skipped', detail: 'المشترك غير موجود' } : x
+            )
+          );
+          continue;
+        }
+
+        const existingVal = isHw ? stu.handwrittenNameUrl : stu.photoUrl;
+        if (bulkSkipExisting && existingVal && existingVal.trim()) {
+          skippedCount++;
+          setBulkRows((prev) =>
+            prev.map((x, idx) =>
+              idx === i
+                ? { ...x, uploadStatus: 'skipped', detail: 'لديه رابط سابق (تم التخطي)' }
+                : x
+            )
+          );
+          continue;
+        }
+
+        setBulkProgressText(
+          `جاري رفع وحفظ (${i + 1} / ${bulkRows.length}): ${stu.name} (#${stu.id})`
+        );
+        setBulkRows((prev) =>
+          prev.map((x, idx) =>
+            idx === i ? { ...x, uploadStatus: 'uploading', detail: 'جاري الرفع إلى Drive...' } : x
+          )
+        );
+
+        try {
+          const prepared = await prepareImageFileForDriveUpload(row.file);
+          const cleanFileName = `${stu.id}_${stu.name.replace(/\s+/g, '_')}${isHw ? '_خط' : ''}`;
+          const uploadRes = await uploadPortalFileToDrive(
+            webhookUrl,
+            prepared.base64Data,
+            cleanFileName,
+            prepared.mimeType,
+            STUDENT_AUDIO_DRIVE_FOLDER_ID,
+            { subFolderName, keepExactName: true }
+          );
+
+          if (!uploadRes.success || !uploadRes.url) {
+            failedCount++;
+            setBulkRows((prev) =>
+              prev.map((x, idx) =>
+                idx === i
+                  ? {
+                      ...x,
+                      uploadStatus: 'error',
+                      detail: uploadRes.error || 'فشل الرفع إلى Drive',
+                    }
+                  : x
+              )
+            );
+            continue;
+          }
+
+          const newUrl = uploadRes.url;
+          const updRes = await updateIDRegistrantInSheet(webhookUrl, {
+            originalId: stu.id,
+            id: stu.id,
+            name: stu.name,
+            status: stu.status || 'مفعّل',
+            maxDevices: stu.maxDevices || 1,
+            requireLocation: Boolean(stu.requireLocation),
+            programId: resolveExplicitProgramId(stu.programId),
+            classroomId: resolveExplicitClassroomId(stu.programId, stu.classroomId),
+            photoUrl: isHw ? stu.photoUrl || '' : newUrl,
+            handwrittenNameUrl: isHw ? newUrl : stu.handwrittenNameUrl || '',
+            email: stu.email || '',
+          });
+
+          if (!updRes.success) {
+            failedCount++;
+            setBulkRows((prev) =>
+              prev.map((x, idx) =>
+                idx === i
+                  ? { ...x, uploadStatus: 'error', detail: updRes.message || 'فشل حفظ الرابط بالشيت' }
+                  : x
+              )
+            );
+            continue;
+          }
+
+          updatedMap.set(stu.id, newUrl);
+          savedCount++;
+          setBulkRows((prev) =>
+            prev.map((x, idx) =>
+              idx === i
+                ? { ...x, uploadStatus: 'saved', detail: `تم الحفظ في ${subFolderName}` }
+                : x
+            )
+          );
+        } catch (itemErr: any) {
+          failedCount++;
+          setBulkRows((prev) =>
+            prev.map((x, idx) =>
+              idx === i
+                ? {
+                    ...x,
+                    uploadStatus: 'error',
+                    detail: itemErr?.message || 'خطأ غير متوقع أثناء الرفع',
+                  }
+                : x
+            )
+          );
+        }
+      }
+
+      if (updatedMap.size > 0) {
+        setRegistrants((prev) =>
+          prev.map((r) => {
+            const url = updatedMap.get(r.id);
+            if (!url) return r;
+            return isHw ? { ...r, handwrittenNameUrl: url } : { ...r, photoUrl: url };
+          })
+        );
+      }
+
+      setStatusBanner({
+        type: failedCount === 0 ? 'success' : savedCount > 0 ? 'warning' : 'error',
+        text: `اكتمل الرفع الجماعي إلى مجلد «${subFolderName}»: تم حفظ ${savedCount}، وتخطي ${skippedCount}، وفشل ${failedCount}.`,
+      });
+    } finally {
+      setBulkUploading(false);
+      setBulkProgressText('');
     }
   };
 
@@ -340,6 +661,9 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     const cleanName = newName.trim();
     if (!cleanId || !cleanName) return;
 
+    const resolvedProgId = resolveExplicitProgramId(newProgramId);
+    const resolvedClsId = resolveExplicitClassroomId(resolvedProgId, newClassroomId);
+
     setIsAdding(true);
     setStatusBanner(null);
     const res = await addIDRegistrantToSheet(webhookUrl, {
@@ -348,8 +672,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: newStatus,
       maxDevices: newMaxDevices,
       requireLocation: newRequireLocation,
-      programId: newProgramId,
-      classroomId: newClassroomId,
+      programId: resolvedProgId,
+      classroomId: resolvedClsId,
       photoUrl: newPhotoUrl.trim(),
       handwrittenNameUrl: newHandwrittenNameUrl.trim(),
       email: newEmail.trim(),
@@ -361,8 +685,9 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       setNewMaxDevices(1);
       setNewStatus('مفعّل');
       setNewRequireLocation(false);
-      setNewProgramId('');
-      setNewClassroomId('');
+      const defPid = defaultProgram?.id || 'prog_default';
+      setNewProgramId(defPid);
+      setNewClassroomId(resolveExplicitClassroomId(defPid, ''));
       setNewPhotoUrl('');
       setNewHandwrittenNameUrl('');
       setNewEmail('');
@@ -370,7 +695,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         type: res.needsScriptUpdate ? 'warning' : 'success',
         text: res.needsScriptUpdate
           ? 'تمت إضافة المشترك بالصيغة الأساسية. لتفعيل الأعمدة المحدّثة يرجى نشر New Version من Apps Script.'
-          : `تمت إضافة/تحديث المشترك (${cleanName}) مع روابط الدخول المباشر وتيليغرام وQR في ورقة ID registrants بنجاح.`,
+          : `تمت إضافة/تحديث المشترك (${cleanName}) مع تسجيل البرنامج والفصل وروابط الدخول وQR في ورقة ID registrants بنجاح.`,
       });
       await loadRegistrants();
     } else {
@@ -446,12 +771,11 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setBusyRowId(null);
   };
 
-  const handleChangeProgram = async (student: StudentRegistrant, nextProgramId: string) => {
+  const handleChangeProgram = async (student: StudentRegistrant, nextProgramIdRaw: string) => {
     setBusyRowId(student.id);
     setStatusBanner(null);
-    const progClassrooms = getClassroomsForProgram(nextProgramId);
-    const defCls = progClassrooms.find((c) => c.isDefault) || progClassrooms[0];
-    const nextClsId = defCls ? defCls.id : '';
+    const nextProgramId = resolveExplicitProgramId(nextProgramIdRaw);
+    const nextClsId = resolveExplicitClassroomId(nextProgramId, '');
     const res = await updateIDRegistrantInSheet(webhookUrl, {
       originalId: student.id,
       id: student.id,
@@ -477,7 +801,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       );
       setStatusBanner({
         type: 'success',
-        text: `تم تخصيص برنامج «${assignedProg?.name || 'الافتراضي'}» للطالب (${student.name}) بنجاح.`,
+        text: `تم تخصيص برنامج «${assignedProg?.name || 'الافتراضي'}» للطالب (${student.name}) وحفظه في العمود I بنجاح.`,
       });
     } else {
       setStatusBanner({
@@ -488,9 +812,11 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setBusyRowId(null);
   };
 
-  const handleChangeClassroom = async (student: StudentRegistrant, nextClassroomId: string) => {
+  const handleChangeClassroom = async (student: StudentRegistrant, nextClassroomIdRaw: string) => {
     setBusyRowId(student.id);
     setStatusBanner(null);
+    const resolvedPid = resolveExplicitProgramId(student.programId);
+    const nextClassroomId = resolveExplicitClassroomId(resolvedPid, nextClassroomIdRaw);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
       originalId: student.id,
       id: student.id,
@@ -498,20 +824,24 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: student.status || 'مفعّل',
       maxDevices: student.maxDevices || 1,
       requireLocation: Boolean(student.requireLocation),
-      programId: student.programId || '',
+      programId: resolvedPid,
       classroomId: nextClassroomId,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
     });
-    const clsObj = classroomsList.find((c) => c.id === nextClassroomId);
+    const clsObj = getClassroomsForProgram(resolvedPid).find((c) => c.id === nextClassroomId);
     if (res.success) {
       setRegistrants((prev) =>
-        prev.map((r) => (r.id === student.id ? { ...r, classroomId: nextClassroomId } : r))
+        prev.map((r) =>
+          r.id === student.id
+            ? { ...r, programId: resolvedPid, classroomId: nextClassroomId }
+            : r
+        )
       );
       setStatusBanner({
         type: 'success',
-        text: `تم تخصيص فصل «${clsObj?.name || 'الأساسي'}» للطالب (${student.name}) بنجاح.`,
+        text: `تم تخصيص فصل «${clsObj?.name || 'الأساسي'}» للطالب (${student.name}) وحفظه في العمود L بنجاح.`,
       });
     } else {
       setStatusBanner({
@@ -569,11 +899,17 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     if (!editingRow) return;
     setIsSavingEdit(true);
     setStatusBanner(null);
-    const res = await updateIDRegistrantInSheet(webhookUrl, editingRow);
+    const cleanProgId = resolveExplicitProgramId(editingRow.programId);
+    const cleanClsId = resolveExplicitClassroomId(cleanProgId, editingRow.classroomId);
+    const res = await updateIDRegistrantInSheet(webhookUrl, {
+      ...editingRow,
+      programId: cleanProgId,
+      classroomId: cleanClsId,
+    });
     if (res.success) {
       setStatusBanner({
         type: 'success',
-        text: `تم تحديث بيانات (${editingRow.name}) بنجاح.`,
+        text: `تم تحديث بيانات (${editingRow.name}) وحفظ البرنامج والفصل بنجاح.`,
       });
       setEditingRow(null);
       await loadRegistrants();
@@ -740,6 +1076,60 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         </div>
       </div>
 
+      {/* Bulk Image Upload & Auto-Match Card */}
+      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+            <FolderOpen className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900">
+              الرفع الجماعي للصور ومطابقتها تلقائياً بالاسم أو الـ ID
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              ارفع عشرات الصور دفعة واحدة (مثل <code className="font-mono font-bold">1001.png</code> أو{' '}
+              <code className="font-mono font-bold">خالد المنصور.png</code>)؛ تُحفظ تلقائياً في مجلدين منفصلين داخل Google Drive:{' '}
+              <strong className="text-indigo-700">{DRIVE_SUBFOLDER_PHOTOS}</strong> و{' '}
+              <strong className="text-emerald-700">{DRIVE_SUBFOLDER_HANDWRITTEN}</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label className="px-3.5 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors">
+            <ImageIcon className="w-4 h-4 text-indigo-600" />
+            <span>رفع جماعي للصور الشخصية (العمود M)</span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const fl = e.target.files;
+                handleOpenBulkUploadModal('photo', fl);
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          <label className="px-3.5 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors">
+            <PenTool className="w-4 h-4 text-emerald-600" />
+            <span>رفع جماعي لصور الخط اليدوي (العمود N)</span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const fl = e.target.files;
+                handleOpenBulkUploadModal('hw', fl);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+      </div>
+
       {/* Main Content: Add Form + List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left: Add New Subscriber */}
@@ -843,45 +1233,43 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                 البرنامج التدريبي المخصص — العمود I
               </label>
               <select
-                value={newProgramId}
+                value={resolveExplicitProgramId(newProgramId)}
                 onChange={(e) => {
-                  setNewProgramId(e.target.value);
-                  setNewClassroomId('');
+                  const pid = resolveExplicitProgramId(e.target.value);
+                  setNewProgramId(pid);
+                  setNewClassroomId(resolveExplicitClassroomId(pid, ''));
                 }}
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
-                <option value="">
-                  البرنامج الافتراضي ({defaultProgram?.name})
-                </option>
                 {programsList.map((prog) => (
                   <option key={prog.id} value={prog.id}>
                     {prog.name}
-                    {prog.isDefault ? ' (افتراضي)' : ''}
+                    {prog.isDefault ? ' (البرنامج الافتراضي)' : ''}
                   </option>
                 ))}
               </select>
             </div>
 
-            {getClassroomsForProgram(newProgramId).length > 1 && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  الفصل / الدفعة المخصصة — العمود L
-                </label>
-                <select
-                  value={newClassroomId}
-                  onChange={(e) => setNewClassroomId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl bg-indigo-50/50 border border-indigo-200 text-xs font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">الفصل الأساسي الافتراضي</option>
-                  {getClassroomsForProgram(newProgramId).map((cls) => (
-                    <option key={cls.id} value={cls.id}>
-                      {cls.name}
-                      {cls.isDefault ? ' (أساسي)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                الفصل / الدفعة المخصصة — العمود L
+              </label>
+              <select
+                value={resolveExplicitClassroomId(newProgramId, newClassroomId)}
+                onChange={(e) => setNewClassroomId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-indigo-50/50 border border-indigo-200 text-xs font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                {getClassroomsForProgram(newProgramId).map((cls) => (
+                  <option key={cls.id} value={cls.id}>
+                    {cls.name}
+                    {cls.isDefault ? ' (أساسي)' : ''}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-slate-400 mt-1">
+                يُحفظ معرّف البرنامج في العمود I ومعرّف الفصل في العمود L تلقائياً.
+              </p>
+            </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1159,9 +1547,9 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                             <span>{stuProg?.name || 'البرنامج الافتراضي'}</span>
                           </span>
 
-                          {stuProgClassrooms.length > 1 && stuCls && (
+                          {stuCls && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                              <span>{stuCls.name}</span>
+                              <span>فصل: {stuCls.name}</span>
                             </span>
                           )}
                         </div>
@@ -1193,51 +1581,44 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                       {/* Row 2: Controls & Action Buttons */}
                       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/70">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {programsList.length > 1 && (
-                            <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200">
-                              <span className="text-[10px] font-bold text-slate-500">البرنامج:</span>
-                              <select
-                                disabled={isBusy}
-                                value={student.programId || ''}
-                                onChange={(e) =>
-                                  handleChangeProgram(student, e.target.value)
-                                }
-                                className="text-[11px] font-extrabold text-indigo-800 bg-transparent focus:outline-none cursor-pointer max-w-[140px]"
-                              >
-                                <option value="">
-                                  افتراضي ({defaultProgram?.name})
+                          <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200">
+                            <span className="text-[10px] font-bold text-slate-500">البرنامج:</span>
+                            <select
+                              disabled={isBusy}
+                              value={resolveExplicitProgramId(student.programId)}
+                              onChange={(e) =>
+                                handleChangeProgram(student, e.target.value)
+                              }
+                              className="text-[11px] font-extrabold text-indigo-800 bg-transparent focus:outline-none cursor-pointer max-w-[140px]"
+                            >
+                              {programsList.map((prog) => (
+                                <option key={prog.id} value={prog.id}>
+                                  {prog.name}
                                 </option>
-                                {programsList.map((prog) => (
-                                  <option key={prog.id} value={prog.id}>
-                                    {prog.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
+                              ))}
+                            </select>
+                          </div>
 
-                          {stuProgClassrooms.length > 1 && (
-                            <div className="flex items-center gap-1 bg-indigo-50/70 px-2 py-1 rounded-lg border border-indigo-200">
-                              <span className="text-[10px] font-bold text-indigo-700">الفصل:</span>
-                              <select
-                                disabled={isBusy}
-                                value={
-                                  student.classroomId ||
-                                  getDefaultClassroomIdForProgram(stuProg?.id || defaultProgram.id)
-                                }
-                                onChange={(e) =>
-                                  handleChangeClassroom(student, e.target.value)
-                                }
-                                className="text-[11px] font-extrabold text-indigo-900 bg-transparent focus:outline-none cursor-pointer max-w-[140px]"
-                              >
-                                {stuProgClassrooms.map((cls) => (
-                                  <option key={cls.id} value={cls.id}>
-                                    {cls.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
+                          <div className="flex items-center gap-1 bg-indigo-50/70 px-2 py-1 rounded-lg border border-indigo-200">
+                            <span className="text-[10px] font-bold text-indigo-700">الفصل:</span>
+                            <select
+                              disabled={isBusy}
+                              value={resolveExplicitClassroomId(
+                                student.programId,
+                                student.classroomId
+                              )}
+                              onChange={(e) =>
+                                handleChangeClassroom(student, e.target.value)
+                              }
+                              className="text-[11px] font-extrabold text-indigo-900 bg-transparent focus:outline-none cursor-pointer max-w-[140px]"
+                            >
+                              {stuProgClassrooms.map((cls) => (
+                                <option key={cls.id} value={cls.id}>
+                                  {cls.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
                           <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200">
                             <span className="text-[10px] font-bold text-slate-500">الأجهزة:</span>
@@ -1321,8 +1702,11 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                                 status: disabled ? 'معطّل' : 'مفعّل',
                                 maxDevices: maxDev,
                                 requireLocation: Boolean(student.requireLocation),
-                                programId: student.programId || '',
-                                classroomId: student.classroomId || '',
+                                programId: resolveExplicitProgramId(student.programId),
+                                classroomId: resolveExplicitClassroomId(
+                                  student.programId,
+                                  student.classroomId
+                                ),
                                 photoUrl: student.photoUrl || '',
                                 handwrittenNameUrl: student.handwrittenNameUrl || '',
                                 email: student.email || '',
@@ -1522,53 +1906,51 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  البرنامج التدريبي المخصص
+                  البرنامج التدريبي المخصص — العمود I
                 </label>
                 <select
-                  value={editingRow.programId}
-                  onChange={(e) =>
+                  value={resolveExplicitProgramId(editingRow.programId)}
+                  onChange={(e) => {
+                    const pid = resolveExplicitProgramId(e.target.value);
                     setEditingRow({
                       ...editingRow,
-                      programId: e.target.value,
-                      classroomId: '',
-                    })
-                  }
+                      programId: pid,
+                      classroomId: resolveExplicitClassroomId(pid, ''),
+                    });
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50"
                 >
-                  <option value="">
-                    البرنامج الافتراضي ({defaultProgram?.name})
-                  </option>
                   {programsList.map((prog) => (
                     <option key={prog.id} value={prog.id}>
                       {prog.name}
-                      {prog.isDefault ? ' (افتراضي)' : ''}
+                      {prog.isDefault ? ' (البرنامج الافتراضي)' : ''}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {getClassroomsForProgram(editingRow.programId).length > 1 && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    الفصل / الدفعة المخصصة
-                  </label>
-                  <select
-                    value={editingRow.classroomId}
-                    onChange={(e) =>
-                      setEditingRow({ ...editingRow, classroomId: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-indigo-200 text-xs font-bold bg-indigo-50/50 text-indigo-950"
-                  >
-                    <option value="">الفصل الأساسي الافتراضي</option>
-                    {getClassroomsForProgram(editingRow.programId).map((cls) => (
-                      <option key={cls.id} value={cls.id}>
-                        {cls.name}
-                        {cls.isDefault ? ' (أساسي)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  الفصل / الدفعة المخصصة — العمود L
+                </label>
+                <select
+                  value={resolveExplicitClassroomId(
+                    editingRow.programId,
+                    editingRow.classroomId
+                  )}
+                  onChange={(e) =>
+                    setEditingRow({ ...editingRow, classroomId: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-indigo-200 text-xs font-bold bg-indigo-50/50 text-indigo-950"
+                >
+                  {getClassroomsForProgram(editingRow.programId).map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      {cls.name}
+                      {cls.isDefault ? ' (أساسي)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1820,6 +2202,213 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
           </div>
         );
       })()}
+
+      {/* Bulk Image Upload & Auto-Match Modal */}
+      {bulkMode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold flex items-center gap-2">
+                  {bulkMode === 'hw' ? (
+                    <PenTool className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <ImageIcon className="w-4 h-4 text-indigo-400" />
+                  )}
+                  <span>
+                    {bulkMode === 'hw'
+                      ? 'الرفع الجماعي لصور الأسماء بالخط اليدوي (العمود N)'
+                      : 'الرفع الجماعي للصور الشخصية (العمود M)'}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  مجلد الحفظ في Google Drive:{' '}
+                  <strong className="text-amber-300">
+                    {bulkMode === 'hw' ? DRIVE_SUBFOLDER_HANDWRITTEN : DRIVE_SUBFOLDER_PHOTOS}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={bulkUploading}
+                onClick={handleCloseBulkModal}
+                className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 font-bold text-slate-700">
+                  إجمالي الملفات: {bulkRows.length}
+                </span>
+                <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
+                  مطابق تلقائياً/يدوياً: {bulkRows.filter((r) => Boolean(r.matchedStudentId)).length}
+                </span>
+                <span className="px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 font-bold text-rose-800">
+                  غير مطابق: {bulkRows.filter((r) => !r.matchedStudentId).length}
+                </span>
+              </div>
+
+              <label className="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={bulkUploading}
+                  checked={bulkSkipExisting}
+                  onChange={(e) => setBulkSkipExisting(e.target.checked)}
+                  className="w-4 h-4 accent-indigo-600"
+                />
+                <span>تخطي المشتركين الذين لديهم صورة مسجلة مسبقاً</span>
+              </label>
+            </div>
+
+            {bulkProgressText && (
+              <div className="px-4 py-2.5 bg-indigo-50 border-b border-indigo-200 text-xs font-bold text-indigo-900 flex items-center gap-2 shrink-0">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>{bulkProgressText}</span>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {bulkRows.map((row, idx) => {
+                const matchedStu = row.matchedStudentId
+                  ? registrants.find((s) => s.id === row.matchedStudentId)
+                  : undefined;
+                const hasExisting = Boolean(
+                  matchedStu &&
+                    (bulkMode === 'hw'
+                      ? matchedStu.handwrittenNameUrl?.trim()
+                      : matchedStu.photoUrl?.trim())
+                );
+                return (
+                  <div
+                    key={row.uid}
+                    className={`p-2.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      row.uploadStatus === 'saved'
+                        ? 'bg-emerald-50/70 border-emerald-200'
+                        : row.uploadStatus === 'error'
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : !row.matchedStudentId
+                        ? 'bg-amber-50/50 border-amber-200'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={row.previewUrl}
+                        alt={row.baseName}
+                        className="w-11 h-11 rounded-xl border border-slate-200 object-contain bg-slate-50 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate" dir="auto">
+                          {row.file.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
+                          {row.matchReason === 'id' && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                              مطابقة بالـ ID ✓
+                            </span>
+                          )}
+                          {row.matchReason === 'name' && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-bold">
+                              مطابقة بالاسم ✓
+                            </span>
+                          )}
+                          {row.matchReason === 'manual' && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold">
+                              اختيار يدوي
+                            </span>
+                          )}
+                          {row.matchReason === 'none' && !row.matchedStudentId && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">
+                              لم يتم التعرف — اختر طالباً أو تجاهل
+                            </span>
+                          )}
+                          {hasExisting && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">
+                              {bulkSkipExisting ? 'لديه رابط (سيُتخطى)' : 'لديه رابط (سيُستبدل)'}
+                            </span>
+                          )}
+                          {row.detail && (
+                            <span className="text-slate-600 font-bold">· {row.detail}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="sm:w-64 shrink-0">
+                      <select
+                        disabled={bulkUploading || row.uploadStatus === 'saved'}
+                        value={row.matchedStudentId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setBulkRows((prev) =>
+                            prev.map((x, j) =>
+                              j === idx
+                                ? {
+                                    ...x,
+                                    matchedStudentId: nextId,
+                                    matchReason: nextId ? 'manual' : 'none',
+                                  }
+                                : x
+                            )
+                          );
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900"
+                      >
+                        <option value="">— تجاهل هذا الملف —</option>
+                        {registrants.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            #{r.id} — {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={bulkUploading}
+                onClick={handleCloseBulkModal}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                إغلاق
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  bulkUploading ||
+                  bulkRows.filter((r) => Boolean(r.matchedStudentId) && r.uploadStatus !== 'saved')
+                    .length === 0
+                }
+                onClick={() => void handleExecuteBulkUpload()}
+                className="px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm cursor-pointer"
+              >
+                {bulkUploading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                <span>
+                  {bulkUploading
+                    ? 'جاري الرفع والحفظ...'
+                    : `بدء رفع وحفظ المطابقين (${
+                        bulkRows.filter(
+                          (r) => Boolean(r.matchedStudentId) && r.uploadStatus !== 'saved'
+                        ).length
+                      })`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

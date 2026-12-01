@@ -54,6 +54,8 @@ import {
   Square,
   Users,
   Layers,
+  Copy,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   SupportedLang,
@@ -81,6 +83,8 @@ import {
   CourseScheduleData,
   DEFAULT_PDF_REPORT_SETTINGS,
   buildBatchCertificatesHtml,
+  buildBatchReportsAndCertificatesHtml,
+  buildBatchReportsHtml,
   buildCertificateHtml,
   buildFullReportHtml,
   buildStudentFullReportSummary,
@@ -94,6 +98,7 @@ import {
   resolveCertificateConfigForStudent,
   savePdfSettingsToSheets,
   sendPdfDocumentEmailToStudent,
+  sendStudentPdfTelegramNotice,
 } from '../utils/courseSchedule';
 import {
   fetchRegistrationSubmissionsFromSheets,
@@ -1386,10 +1391,17 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   const [batchEmailOverrides, setBatchEmailOverrides] = useState<Record<string, string>>({});
   const [savingEmailStudentId, setSavingEmailStudentId] = useState<string | null>(null);
   const [batchEmailDocMode, setBatchEmailDocMode] = useState<'certificate' | 'report' | 'both'>('certificate');
-  const [batchBusy, setBatchBusy] = useState<'pdf' | 'email' | null>(null);
+  const [batchBusy, setBatchBusy] = useState<'pdf' | 'email' | 'telegram' | null>(null);
   const [batchProgressText, setBatchProgressText] = useState<string>('');
   const [batchResults, setBatchResults] = useState<
-    Array<{ studentId: string; name: string; email: string; ok: boolean; detail: string }>
+    Array<{
+      studentId: string;
+      name: string;
+      email: string;
+      ok: boolean;
+      detail: string;
+      telegramNote?: string;
+    }>
   >([]);
 
   useEffect(() => {
@@ -1776,8 +1788,17 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
       const fileName =
         kind === 'report'
-          ? `Report_${summary.studentId}_${summary.studentName}.pdf`
-          : `Certificate_${summary.studentId}_${summary.studentName}.pdf`;
+          ? `تقرير_${summary.studentName}_${summary.studentId}`
+          : `شهادة_${summary.studentName}_${summary.studentId}`;
+      const docTypeLabel =
+        kind === 'report' ? 'تقرير الأداء الشامل' : 'شهادة إتمام البرنامج';
+      const tgText = emailCfg.sendTelegramNotification
+        ? interpolateCertificatePlaceholders(
+            emailCfg.telegramMessageTemplate ||
+              DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
+            summary
+          ).replace(/\{\{نوع_المستند\}\}/g, docTypeLabel)
+        : '';
 
       const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
         toEmail: cleanEmail,
@@ -1787,6 +1808,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         fileName,
         attachPdf: emailCfg.attachPdf !== false,
         academyName: platformTitle || 'المنصة التعليمية',
+        sendTelegram: Boolean(emailCfg.sendTelegramNotification && targetReg),
+        telegramText: tgText,
+        studentId: summary.studentId,
+        studentName: summary.studentName,
       });
 
       setStatusMsg({
@@ -2569,14 +2594,20 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           setStatusMsg(null);
           try {
             const prepared = await prepareCertImageForDriveUpload(file);
-            const prefix = field === 'hw' ? 'handwritten_name' : 'student_photo';
-            const cleanName = `${prefix}_${selectedReg?.id || 'sample'}_${Date.now()}_${prepared.fileName}`;
+            const isHw = field === 'hw';
+            const stuIdPart = selectedReg?.id || 'sample';
+            const stuNamePart = selectedReg?.name ? `_${selectedReg.name.replace(/\s+/g, '_')}` : '';
+            const cleanName = `${stuIdPart}${stuNamePart}${isHw ? '_خط' : ''}`;
+            const subFolderName = isHw
+              ? 'صور_الأسماء_بالخط_اليدوي'
+              : 'صور_الطلاب_الشخصية';
             const res = await uploadPortalFileToDrive(
               webhookUrl,
               prepared.base64Data,
-              prepared.mimeType,
               cleanName,
-              STUDENT_AUDIO_DRIVE_FOLDER_ID
+              prepared.mimeType,
+              STUDENT_AUDIO_DRIVE_FOLDER_ID,
+              { subFolderName, keepExactName: false }
             );
             if (res.success && res.url) {
               const uploadedUrl = res.url;
@@ -2744,26 +2775,30 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   className="px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-extrabold text-slate-900 min-w-[240px]"
                 >
                   <option value="__default__">التصميم العام الافتراضي (لجميع البرامج والفصول)</option>
-                  {programs.map((prog) => {
-                    const key = `program:${prog.id}`;
-                    const hasCustom = Boolean(draft.certificateOverrides?.[key]);
-                    return (
-                      <option key={key} value={key}>
-                        برنامج: {prog.name} {hasCustom ? '✓ (تصميم مخصص)' : '(يرث العام)'}
-                      </option>
-                    );
-                  })}
-                  {classrooms.map((cls) => {
-                    const key = `classroom:${cls.id}`;
-                    const pName = programs.find((p) => p.id === cls.programId)?.name;
-                    const hasCustom = Boolean(draft.certificateOverrides?.[key]);
-                    return (
-                      <option key={key} value={key}>
-                        فصل: {pName ? `${pName} ← ` : ''}{cls.name}{' '}
-                        {hasCustom ? '✓ (تصميم مخصص)' : '(يرث التصميم)'}
-                      </option>
-                    );
-                  })}
+                  <optgroup label="── البرامج التدريبية ──">
+                    {programs.map((prog) => {
+                      const key = `program:${prog.id}`;
+                      const hasCustom = Boolean(draft.certificateOverrides?.[key]);
+                      return (
+                        <option key={key} value={key}>
+                          برنامج: {prog.name} {hasCustom ? '✓ (تصميم مخصص)' : '(يرث العام)'}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                  <optgroup label="── الفصول / الدفعات ──">
+                    {classrooms.map((cls) => {
+                      const key = `classroom:${cls.id}`;
+                      const pName = programs.find((p) => p.id === cls.programId)?.name;
+                      const hasCustom = Boolean(draft.certificateOverrides?.[key]);
+                      return (
+                        <option key={key} value={key}>
+                          فصل: {cls.name} {pName ? `(${pName})` : ''}{' '}
+                          {hasCustom ? '✓ (تصميم مخصص)' : '(يرث البرنامج/العام)'}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
                 </select>
               </div>
             </div>
@@ -4349,6 +4384,20 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
          ============================================================ */}
       {subTab === 'batch_email' && (() => {
         const defaultProg = programs.find((p) => p.isDefault) || programs[0];
+        const resolveStuProgramId = (r: StudentRegistrant) =>
+          (r.programId && programs.some((p) => p.id === r.programId)
+            ? r.programId
+            : r.programId || defaultProg?.id || '');
+        const resolveStuClassroomId = (r: StudentRegistrant) => {
+          const rProgId = resolveStuProgramId(r);
+          const progClassrooms = classrooms.filter(
+            (c) => (c.programId || defaultProg?.id) === rProgId
+          );
+          const defCls =
+            progClassrooms.find((c) => c.isDefault) || progClassrooms[0];
+          return r.classroomId || defCls?.id || '';
+        };
+
         const availableClassroomsForFilter =
           batchProgramFilter === '__ALL__'
             ? classrooms
@@ -4357,16 +4406,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               );
 
         const filteredBatchStudents = registrants.filter((r) => {
-          const rProgId = r.programId || defaultProg?.id || '';
+          const rProgId = resolveStuProgramId(r);
           if (batchProgramFilter !== '__ALL__' && rProgId !== batchProgramFilter) {
             return false;
           }
-          const progClassrooms = classrooms.filter(
-            (c) => (c.programId || defaultProg?.id) === rProgId
-          );
-          const defCls =
-            progClassrooms.find((c) => c.isDefault) || progClassrooms[0];
-          const rClsId = r.classroomId || defCls?.id || '';
+          const rClsId = resolveStuClassroomId(r);
           if (
             batchClassroomFilter !== '__ALL__' &&
             rClsId !== batchClassroomFilter
@@ -4391,6 +4435,18 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         const emailCfg =
           draft.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!;
 
+        const countForProgram = (pid: string) =>
+          registrants.filter((r) => resolveStuProgramId(r) === pid).length;
+        const countForClassroom = (cid: string) =>
+          registrants.filter((r) => resolveStuClassroomId(r) === cid).length;
+
+        const docModeLabelAr =
+          batchEmailDocMode === 'both'
+            ? 'تقرير الأداء الشامل وشهادة الإتمام'
+            : batchEmailDocMode === 'report'
+            ? 'تقرير الأداء الشامل'
+            : 'شهادة إتمام البرنامج';
+
         const handleSaveRowEmail = async (reg: StudentRegistrant) => {
           if (!webhookUrl) return;
           const nextEmail = getEffectiveEmail(reg);
@@ -4403,8 +4459,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               status: reg.status || 'مفعّل',
               maxDevices: reg.maxDevices || 1,
               requireLocation: Boolean(reg.requireLocation),
-              programId: reg.programId || '',
-              classroomId: reg.classroomId || '',
+              programId: resolveStuProgramId(reg),
+              classroomId: resolveStuClassroomId(reg),
               photoUrl: reg.photoUrl || '',
               handwrittenNameUrl: reg.handwrittenNameUrl || '',
               email: nextEmail,
@@ -4428,11 +4484,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
         };
 
-        const handleBatchExportCertificatesPdf = async () => {
+        const handleBatchExportDocumentsPdf = async () => {
           if (visibleSelectedStudents.length === 0) {
             setStatusMsg({
               type: 'warn',
-              text: 'يرجى تحديد طالب واحد على الأقل من الجدول لإصدار شهاداته.',
+              text: 'يرجى تحديد طالب واحد على الأقل من الجدول لتصدير ملف PDF.',
             });
             return;
           }
@@ -4443,7 +4499,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             for (let i = 0; i < visibleSelectedStudents.length; i++) {
               const stu = visibleSelectedStudents[i];
               setBatchProgressText(
-                `جاري تجهيز بيانات الشهادة (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+                `جاري تجهيز بيانات التصدير (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
               );
               const summary = await loadStudentSummaryForAdmin(stu);
               items.push({ summary });
@@ -4461,17 +4517,106 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               batchClassroomFilter === '__ALL__'
                 ? 'كل الفصول'
                 : classrooms.find((c) => c.id === batchClassroomFilter)?.name || '';
-            const batchTitle = `شهادات ${[progLabel, clsLabel].filter(Boolean).join(' - ')}`;
-            const html = buildBatchCertificatesHtml({
-              items,
-              pdfSettings: draft,
-              batchTitle,
-              defaultOrientation: firstCert.orientation,
-            });
+            const scopeSuffix = [progLabel, clsLabel].filter(Boolean).join(' - ');
+
+            let html = '';
+            let orientation: 'portrait' | 'landscape' = 'portrait';
+            let titlePrefix = '';
+
+            if (batchEmailDocMode === 'certificate') {
+              titlePrefix =
+                items.length === 1
+                  ? `شهادة_${items[0].summary.studentName}_${items[0].summary.studentId}`
+                  : `شهادات ${scopeSuffix} (${items.length})`;
+              orientation = firstCert.orientation;
+              html = buildBatchCertificatesHtml({
+                items,
+                pdfSettings: draft,
+                batchTitle: titlePrefix,
+                defaultOrientation: firstCert.orientation,
+              });
+            } else if (batchEmailDocMode === 'report') {
+              titlePrefix =
+                items.length === 1
+                  ? `تقرير_${items[0].summary.studentName}_${items[0].summary.studentId}`
+                  : `تقارير ${scopeSuffix} (${items.length})`;
+              orientation = 'portrait';
+              html = buildBatchReportsHtml({
+                items,
+                pdfSettings: draft,
+                platformTitle,
+                homeLogoUrl,
+                batchTitle: titlePrefix,
+              });
+            } else {
+              titlePrefix =
+                items.length === 1
+                  ? `تقرير_وشهادة_${items[0].summary.studentName}_${items[0].summary.studentId}`
+                  : `تقارير وشهادات ${scopeSuffix} (${items.length})`;
+              orientation = firstCert.orientation;
+              html = buildBatchReportsAndCertificatesHtml({
+                items,
+                pdfSettings: draft,
+                platformTitle,
+                homeLogoUrl,
+                batchTitle: titlePrefix,
+              });
+            }
+
             setPreviewDoc({
-              title: `${batchTitle} (${items.length} شهادة)`,
-              orientation: firstCert.orientation,
+              title: titlePrefix,
+              orientation,
               html,
+            });
+          } finally {
+            setBatchBusy(null);
+            setBatchProgressText('');
+          }
+        };
+
+        const handleBatchSendTelegramOnly = async () => {
+          if (visibleSelectedStudents.length === 0 || !webhookUrl) return;
+          setBatchBusy('telegram');
+          const results: Array<{
+            studentId: string;
+            name: string;
+            email: string;
+            ok: boolean;
+            detail: string;
+          }> = [];
+          setBatchResults([]);
+          try {
+            for (let i = 0; i < visibleSelectedStudents.length; i++) {
+              const stu = visibleSelectedStudents[i];
+              setBatchProgressText(
+                `جاري إرسال إشعار تيليغرام (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+              );
+              const summary = await loadStudentSummaryForAdmin(stu);
+              const tgMsg = interpolateCertificatePlaceholders(
+                emailCfg.telegramMessageTemplate ||
+                  DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
+                summary
+              ).replace(/\{\{نوع_المستند\}\}/g, docModeLabelAr);
+              const tgRes = await sendStudentPdfTelegramNotice(webhookUrl, {
+                studentId: stu.id,
+                studentName: stu.name,
+                telegramText: tgMsg,
+              });
+              results.push({
+                studentId: stu.id,
+                name: stu.name,
+                email: getEffectiveEmail(stu) || 'تيليغرام',
+                ok: tgRes.success,
+                detail: tgRes.success
+                  ? 'تم إرسال إشعار تيليغرام ✓'
+                  : tgRes.error || 'تعذر الإرسال على تيليغرام',
+              });
+              setBatchResults([...results]);
+            }
+            const okCount = results.filter((r) => r.ok).length;
+            setStatusMsg({
+              type: okCount === results.length ? 'success' : okCount > 0 ? 'warn' : 'error',
+              text: `إشعارات تيليغرام: نجح ${okCount} من ${results.length}.`,
             });
           } finally {
             setBatchBusy(null);
@@ -4501,6 +4646,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             email: string;
             ok: boolean;
             detail: string;
+            telegramNote?: string;
           }> = [];
           setBatchResults([]);
           let lastQuota: number | undefined;
@@ -4525,70 +4671,110 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 `جاري تجهيز وإرسال بريد (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
               );
               const summary = await loadStudentSummaryForAdmin(stu);
-              const sendKinds: Array<'report' | 'certificate'> =
+
+              const reportAttachment =
+                batchEmailDocMode === 'report' || batchEmailDocMode === 'both'
+                  ? {
+                      pdfHtml: buildFullReportHtml({
+                        summary,
+                        pdfSettings: draft,
+                        platformTitle,
+                        homeLogoUrl,
+                      }),
+                      fileName: `تقرير_${summary.studentName}_${summary.studentId}`,
+                    }
+                  : null;
+
+              const certAttachment =
+                batchEmailDocMode === 'certificate' || batchEmailDocMode === 'both'
+                  ? {
+                      pdfHtml: buildCertificateHtml({
+                        summary,
+                        pdfSettings: draft,
+                        platformTitle,
+                        homeLogoUrl,
+                      }),
+                      fileName: `شهادة_${summary.studentName}_${summary.studentId}`,
+                    }
+                  : null;
+
+              const pdfAttachments = [reportAttachment, certAttachment].filter(
+                (x): x is { pdfHtml: string; fileName: string } => Boolean(x)
+              );
+
+              const rawSubject =
                 batchEmailDocMode === 'both'
-                  ? ['report', 'certificate']
-                  : [batchEmailDocMode];
+                  ? emailCfg.bothSubject ||
+                    DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
+                  : batchEmailDocMode === 'report'
+                  ? emailCfg.reportSubject
+                  : emailCfg.certSubject;
 
-              for (const k of sendKinds) {
-                const docHtml =
-                  k === 'report'
-                    ? buildFullReportHtml({
-                        summary,
-                        pdfSettings: draft,
-                        platformTitle,
-                        homeLogoUrl,
-                      })
-                    : buildCertificateHtml({
-                        summary,
-                        pdfSettings: draft,
-                        platformTitle,
-                        homeLogoUrl,
-                      });
-                const subject = interpolateCertificatePlaceholders(
-                  k === 'report' ? emailCfg.reportSubject : emailCfg.certSubject,
-                  summary
-                );
-                const bodyText = interpolateCertificatePlaceholders(
-                  k === 'report' ? emailCfg.reportBody : emailCfg.certBody,
-                  summary
-                );
-                const fileName =
-                  k === 'report'
-                    ? `Report_${summary.studentId}_${summary.studentName}.pdf`
-                    : `Certificate_${summary.studentId}_${summary.studentName}.pdf`;
+              const rawBody =
+                batchEmailDocMode === 'both'
+                  ? emailCfg.bothBody ||
+                    DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
+                  : batchEmailDocMode === 'report'
+                  ? emailCfg.reportBody
+                  : emailCfg.certBody;
 
-                const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
-                  toEmail,
-                  subject,
-                  bodyText,
-                  pdfHtml: docHtml,
-                  fileName,
-                  attachPdf: emailCfg.attachPdf !== false,
-                  academyName: platformTitle || 'المنصة التعليمية',
-                });
-                if (typeof res.remainingQuota === 'number') {
-                  lastQuota = res.remainingQuota;
-                }
-                results.push({
-                  studentId: stu.id,
-                  name: `${stu.name} (${k === 'report' ? 'تقرير' : 'شهادة'})`,
-                  email: toEmail,
-                  ok: res.success,
-                  detail: res.success
-                    ? res.pdfAttached
-                      ? 'تم الإرسال مع ملف PDF'
-                      : 'تم إرسال الرسالة'
-                    : res.error || 'فشل الإرسال',
-                });
-                setBatchResults([...results]);
+              const subject = interpolateCertificatePlaceholders(rawSubject, summary);
+              const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
+              const tgText = emailCfg.sendTelegramNotification
+                ? interpolateCertificatePlaceholders(
+                    emailCfg.telegramMessageTemplate ||
+                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
+                    summary
+                  ).replace(/\{\{نوع_المستند\}\}/g, docModeLabelAr)
+                : '';
+
+              const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
+                toEmail,
+                subject,
+                bodyText,
+                pdfAttachments,
+                attachPdf: emailCfg.attachPdf !== false,
+                academyName: platformTitle || 'المنصة التعليمية',
+                sendTelegram: Boolean(emailCfg.sendTelegramNotification),
+                telegramText: tgText,
+                studentId: stu.id,
+                studentName: stu.name,
+              });
+
+              if (typeof res.remainingQuota === 'number') {
+                lastQuota = res.remainingQuota;
               }
+              const attCount = res.pdfAttachedCount ?? (res.pdfAttached ? 1 : 0);
+              const telegramNote = emailCfg.sendTelegramNotification
+                ? res.telegramSent
+                  ? 'تيليغرام: تم الإشعار ✓'
+                  : res.telegramError || 'تيليغرام: غير مربوط'
+                : undefined;
+
+              results.push({
+                studentId: stu.id,
+                name: stu.name,
+                email: toEmail,
+                ok: res.success,
+                detail: res.success
+                  ? attCount > 1
+                    ? `تم الإرسال مع مرفقين PDF (التقرير + الشهادة)`
+                    : attCount === 1
+                    ? `تم الإرسال مع ملف PDF (${batchEmailDocMode === 'report' ? 'التقرير' : 'الشهادة'})`
+                    : 'تم إرسال الرسالة'
+                  : res.error || 'فشل الإرسال',
+                telegramNote,
+              });
+              setBatchResults([...results]);
             }
 
             const okCount = results.filter((r) => r.ok).length;
+            const failCount = results.length - okCount;
             setStatusMsg({
-              type: okCount === results.length ? 'success' : okCount > 0 ? 'warn' : 'error',
-              text: `اكتمل الإرسال الجماعي: نجح ${okCount} من ${results.length}.${
+              type: failCount === 0 ? 'success' : okCount > 0 ? 'warn' : 'error',
+              text: `اكتمل الإرسال الجماعي: نجح ${okCount} من ${results.length}${
+                failCount > 0 ? ` (تعذّر الإرسال لـ ${failCount})` : ''
+              }.${
                 typeof lastQuota === 'number'
                   ? ` المتبقي من حصة Gmail اليومية: ${lastQuota}.`
                   : ''
@@ -4600,18 +4786,21 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
         };
 
+        const failedBatchResults = batchResults.filter((r) => !r.ok);
+        const succeededBatchResults = batchResults.filter((r) => r.ok);
+
         return (
           <div className="space-y-4">
-            {/* Classroom Filter & Selection */}
+            {/* Program & Classroom Filter + Students Table */}
             <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                     <Users className="w-4 h-4 text-sky-600" />
-                    <span>تحديد الفصل والطلاب للإصدار الجماعي والإرسال البريدي</span>
+                    <span>اختيار البرنامج والفصل والطلاب للإصدار الجماعي والإرسال</span>
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    يُعتمد البريد من عمود المشترك (O) أو تلقائياً من استمارة تسجيل الطالب إن وجد، مع إمكانية تعديله وحفظه مباشرة.
+                    يُفصل اختيار <strong>البرنامج (العمود I)</strong> عن <strong>الفصل (العمود L)</strong>؛ ويُقرأ البريد من العمود O أو استمارة التسجيل تلقائياً.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -4636,38 +4825,50 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-600">تصفية حسب البرنامج</label>
+                  <label className="text-[11px] font-extrabold text-purple-900 flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5 text-purple-600" />
+                    <span>1) البرنامج التدريبي (العمود I)</span>
+                  </label>
                   <select
                     value={batchProgramFilter}
                     onChange={(e) => {
                       setBatchProgramFilter(e.target.value);
                       setBatchClassroomFilter('__ALL__');
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50"
+                    className="w-full px-3 py-2 rounded-xl border border-purple-200 text-xs font-bold bg-purple-50/40 text-slate-900"
                   >
-                    <option value="__ALL__">جميع البرامج ({programs.length})</option>
+                    <option value="__ALL__">
+                      جميع البرامج ({programs.length} برامج — {registrants.length} طالب)
+                    </option>
                     {programs.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {p.name} ({countForProgram(p.id)} طالب)
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-600">تصفية حسب الفصل</label>
+                  <label className="text-[11px] font-extrabold text-indigo-900 flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>2) الفصل / الدفعة (العمود L)</span>
+                  </label>
                   <select
                     value={batchClassroomFilter}
                     onChange={(e) => setBatchClassroomFilter(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50"
+                    className="w-full px-3 py-2 rounded-xl border border-indigo-200 text-xs font-bold bg-indigo-50/40 text-slate-900"
                   >
-                    <option value="__ALL__">جميع الفصول ({availableClassroomsForFilter.length})</option>
+                    <option value="__ALL__">
+                      {batchProgramFilter === '__ALL__'
+                        ? `جميع الفصول (${availableClassroomsForFilter.length})`
+                        : `كل فصول هذا البرنامج (${availableClassroomsForFilter.length})`}
+                    </option>
                     {availableClassroomsForFilter.map((c) => {
                       const pName = programs.find((p) => p.id === c.programId)?.name;
                       return (
                         <option key={c.id} value={c.id}>
-                          {batchProgramFilter === '__ALL__' && pName ? `${pName} ← ` : ''}
-                          {c.name}
+                          {batchProgramFilter === '__ALL__' && pName ? `[${pName}] ` : ''}
+                          {c.name} ({countForClassroom(c.id)} طالب)
                         </option>
                       );
                     })}
@@ -4675,12 +4876,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-600">بحث بالاسم أو ID أو الإيميل</label>
+                  <label className="text-[11px] font-bold text-slate-600">3) بحث سريع</label>
                   <input
                     type="text"
                     value={batchSearch}
                     onChange={(e) => setBatchSearch(e.target.value)}
-                    placeholder="اكتب للبحث السريع..."
+                    placeholder="ابحث بالاسم أو ID أو الإيميل..."
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                   />
                 </div>
@@ -4696,10 +4897,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   filteredBatchStudents.map((stu) => {
                     const checked = selectedSet.has(stu.id);
                     const effEmail = getEffectiveEmail(stu);
+                    const stuProgId = resolveStuProgramId(stu);
+                    const stuClsId = resolveStuClassroomId(stu);
                     const stuProg =
-                      programs.find((p) => p.id === (stu.programId || defaultProg?.id)) ||
-                      defaultProg;
-                    const stuCls = classrooms.find((c) => c.id === stu.classroomId);
+                      programs.find((p) => p.id === stuProgId) || defaultProg;
+                    const stuCls = classrooms.find((c) => c.id === stuClsId);
                     const isDirtyEmail =
                       batchEmailOverrides[stu.id] !== undefined &&
                       batchEmailOverrides[stu.id].trim() !== (stu.email || '').trim();
@@ -4711,7 +4913,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                           checked ? 'bg-sky-50/70' : 'bg-white hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                           <button
                             type="button"
                             onClick={() =>
@@ -4736,9 +4938,13 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                             {stu.name}
                           </span>
                           {stuProg && (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold shrink-0">
+                              برنامج: {stuProg.name}
+                            </span>
+                          )}
+                          {stuCls && (
                             <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold shrink-0">
-                              {stuProg.name}
-                              {stuCls ? ` · ${stuCls.name}` : ''}
+                              فصل: {stuCls.name}
                             </span>
                           )}
                           {stu.photoUrl && (
@@ -4765,7 +4971,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                               }))
                             }
                             placeholder="student@example.com"
-                            className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-mono"
+                            className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
+                              effEmail && effEmail.includes('@')
+                                ? 'border-slate-300 bg-white'
+                                : 'border-amber-300 bg-amber-50/50'
+                            }`}
                           />
                           {isDirtyEmail && webhookUrl && (
                             <button
@@ -4790,37 +5000,21 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-xs font-extrabold text-slate-700">
-                  تم تحديد <span className="text-sky-700 font-mono">{visibleSelectedStudents.length}</span> طالب من أصل {filteredBatchStudents.length}
-                </span>
-
-                <button
-                  type="button"
-                  disabled={batchBusy !== null || visibleSelectedStudents.length === 0}
-                  onClick={handleBatchExportCertificatesPdf}
-                  className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
-                >
-                  {batchBusy === 'pdf' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Award className="w-4 h-4" />
-                  )}
-                  <span>تصدير شهادات المحددين (ملف PDF واحد متعدد الصفحات)</span>
-                </button>
+              <div className="text-xs font-extrabold text-slate-700">
+                تم تحديد <span className="text-sky-700 font-mono">{visibleSelectedStudents.length}</span> طالب من أصل {filteredBatchStudents.length}
               </div>
             </div>
 
-            {/* Email Templates & Batch Send Card */}
+            {/* Email Templates, Telegram Notice & Action Bar */}
             <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                     <Mail className="w-4 h-4 text-sky-600" />
-                    <span>إعدادات رسائل البريد الإلكتروني والإرسال الجماعي (PDF مرفق)</span>
+                    <span>قوالب البريد الإلكتروني، إشعار تيليغرام، وأزرار الإصدار والإرسال</span>
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    يُحوّل النظام التقرير أو الشهادة إلى ملف PDF رسمي ويرفقه برسالة البريد الإلكتروني عبر Google Apps Script (حصة Gmail اليومية ~100 رسالة في الحساب المجاني).
+                    عند اختيار «كلاهما»، يُرسل التقرير والشهادة معاً كملفين PDF مرفقين في <strong>رسالة واحدة</strong> (بأسماء تحتوي على اسم الطالب ورقمه).
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
@@ -4838,13 +5032,13 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     }
                     className="w-4 h-4 accent-sky-600"
                   />
-                  <span>إرفاق ملف PDF مع الرسالة</span>
+                  <span>إرفاق ملفات PDF مع الرسالة</span>
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="text-xs font-extrabold text-slate-800">قالب رسالة التقرير الشامل</div>
+                  <div className="text-xs font-extrabold text-slate-800">1) قالب التقرير الشامل فقط</div>
                   <input
                     type="text"
                     value={emailCfg.reportSubject}
@@ -4877,7 +5071,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="text-xs font-extrabold text-slate-800">قالب رسالة الشهادة</div>
+                  <div className="text-xs font-extrabold text-slate-800">2) قالب الشهادة فقط</div>
                   <input
                     type="text"
                     value={emailCfg.certSubject}
@@ -4908,23 +5102,124 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     className="w-full p-2.5 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
                   />
                 </div>
+
+                <div className="p-3.5 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
+                  <div className="text-xs font-extrabold text-sky-950">
+                    3) قالب كلاهما معاً (ملفان في إيميل واحد)
+                  </div>
+                  <input
+                    type="text"
+                    value={
+                      emailCfg.bothSubject ??
+                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
+                    }
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          bothSubject: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="عنوان رسالة التقرير + الشهادة"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-sky-300 text-xs font-bold"
+                  />
+                  <textarea
+                    rows={3}
+                    value={
+                      emailCfg.bothBody ??
+                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
+                    }
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          bothBody: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full p-2.5 rounded-xl bg-white border border-sky-300 text-xs leading-relaxed"
+                  />
+                </div>
+              </div>
+
+              {/* Telegram Confirmation Option */}
+              <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-extrabold text-indigo-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(emailCfg.sendTelegramNotification)}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          emailConfig: {
+                            ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                            sendTelegramNotification: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="w-4 h-4 accent-indigo-600"
+                    />
+                    <Send className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>إرسال إشعار تأكيد تلقائي عبر بوت تيليغرام للطلاب المربوط حسابهم</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
+                    onClick={handleBatchSendTelegramOnly}
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 disabled:opacity-50 text-indigo-900 border border-indigo-300 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {batchBusy === 'telegram' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>إرسال إشعار تيليغرام فقط للمحددين ({visibleSelectedStudents.length})</span>
+                  </button>
+                </div>
+
+                {emailCfg.sendTelegramNotification && (
+                  <textarea
+                    rows={2}
+                    value={
+                      emailCfg.telegramMessageTemplate ??
+                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!
+                    }
+                    onChange={(e) =>
+                      updateDraft((p) => ({
+                        ...p,
+                        emailConfig: {
+                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                          telegramMessageTemplate: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full p-2.5 rounded-xl bg-white border border-indigo-200 text-xs leading-relaxed"
+                    placeholder="نص إشعار تيليغرام..."
+                  />
+                )}
               </div>
 
               <div className="text-[11px] text-slate-500">
-                المتغيرات المدعومة في العنوان والنص:{' '}
+                المتغيرات المدعومة:{' '}
                 <code className="font-mono text-slate-700">
-                  {'{{اسم_الطالب}}'} · {'{{رقم_الطالب}}'} · {'{{اسم_البرنامج}}'} · {'{{اسم_الفصل}}'} · {'{{النسبة_العامة}}'} · {'{{التقدير}}'} · {'{{تاريخ_الاصدار}}'}
+                  {'{{اسم_الطالب}}'} · {'{{رقم_الطالب}}'} · {'{{اسم_البرنامج}}'} · {'{{اسم_الفصل}}'} · {'{{النسبة_العامة}}'} · {'{{التقدير}}'} · {'{{تاريخ_الاصدار}}'} · {'{{نوع_المستند}}'}
                 </code>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* Unified Document Mode + Paired Export PDF & Send Email Buttons */}
+              <div className="p-4 rounded-2xl bg-sky-50/80 border border-sky-200 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold text-sky-950">المستند المراد إرساله:</span>
+                  <span className="text-xs font-extrabold text-sky-950">المستند المراد إصداره / إرساله:</span>
                   {(
                     [
                       { key: 'certificate', label: 'الشهادة فقط' },
                       { key: 'report', label: 'تقرير التقييم الشامل فقط' },
-                      { key: 'both', label: 'كلاهما (رسالتان: التقرير + الشهادة)' },
+                      { key: 'both', label: 'كلاهما معاً (التقرير + الشهادة)' },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -4942,19 +5237,45 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
-                  onClick={handleBatchSendEmails}
-                  className="px-5 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-                >
-                  {batchBusy === 'email' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                  <span>إرسال للمحددين بالبريد الإلكتروني ({visibleSelectedStudents.length})</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null || visibleSelectedStudents.length === 0}
+                    onClick={handleBatchExportDocumentsPdf}
+                    className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    {batchBusy === 'pdf' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <FileText className="w-4 h-4" />
+                    )}
+                    <span>
+                      تصدير PDF للمحددين ({visibleSelectedStudents.length}) —{' '}
+                      {batchEmailDocMode === 'certificate'
+                        ? 'شهادات'
+                        : batchEmailDocMode === 'report'
+                        ? 'تقارير'
+                        : 'تقرير + شهادة'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
+                    onClick={handleBatchSendEmails}
+                    className="px-5 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    {batchBusy === 'email' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>
+                      إرسال بالإيميل للمحددين ({visibleSelectedStudents.length})
+                      {batchEmailDocMode === 'both' ? ' (مرفقان في رسالة واحدة)' : ''}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {batchProgressText && (
@@ -4964,27 +5285,114 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </div>
               )}
 
+              {/* Results Summary + Dedicated Failed List */}
               {batchResults.length > 0 && (
-                <div className="max-h-56 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100 text-xs">
-                  {batchResults.map((res, idx) => (
-                    <div
-                      key={`${res.studentId}_${idx}`}
-                      className={`px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
-                        res.ok ? 'bg-emerald-50/50 text-emerald-900' : 'bg-rose-50/60 text-rose-900'
-                      }`}
-                    >
-                      <div className="font-bold">
-                        #{res.studentId} — {res.name}{' '}
-                        <span className="font-mono text-[11px] text-slate-600" dir="ltr">
-                          ({res.email})
-                        </span>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-900 font-extrabold">
+                        نجح: {succeededBatchResults.length}
+                      </span>
+                      <span
+                        className={`px-2.5 py-1 rounded-xl font-extrabold ${
+                          failedBatchResults.length > 0
+                            ? 'bg-rose-100 text-rose-900'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        تعذّر: {failedBatchResults.length}
+                      </span>
+                    </div>
+
+                    {failedBatchResults.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const failIds = Array.from(
+                              new Set(failedBatchResults.map((f) => f.studentId))
+                            );
+                            setBatchSelectedIds(failIds);
+                            setStatusMsg({
+                              type: 'warn',
+                              text: `تم تحديد ${failIds.length} طالب من المتعذر إرسالهم فقط لتعديل بريدهم أو إعادة المحاولة.`,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold cursor-pointer"
+                        >
+                          تحديد المتعذر إرسالهم فقط ({failedBatchResults.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = failedBatchResults
+                              .map((f) => `#${f.studentId} | ${f.name} | ${f.email} | ${f.detail}`)
+                              .join('\n');
+                            void navigator.clipboard.writeText(txt);
+                            setStatusMsg({
+                              type: 'success',
+                              text: 'تم نسخ قائمة الطلاب الذين تعذّر الإرسال لهم.',
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-800 border border-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>نسخ المتعذرين</span>
+                        </button>
                       </div>
-                      <div className="font-extrabold">
-                        {res.ok ? '✓ ' : '✗ '}
-                        {res.detail}
+                    )}
+                  </div>
+
+                  {failedBatchResults.length > 0 && (
+                    <div className="rounded-2xl border border-rose-300 bg-rose-50/70 p-3 space-y-1.5">
+                      <div className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600" />
+                        <span>الطلاب الذين تعذّر الإرسال لهم ({failedBatchResults.length}):</span>
+                      </div>
+                      <div className="max-h-40 overflow-y-auto divide-y divide-rose-200/70 text-xs">
+                        {failedBatchResults.map((res, idx) => (
+                          <div
+                            key={`fail_${res.studentId}_${idx}`}
+                            className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-rose-950"
+                          >
+                            <div className="font-bold">
+                              #{res.studentId} — {res.name}{' '}
+                              <span className="font-mono text-[11px] text-rose-700" dir="ltr">
+                                ({res.email})
+                              </span>
+                            </div>
+                            <div className="font-extrabold text-rose-700">✗ {res.detail}</div>
+                          </div>
+                        ))}
                       </div>
                     </div>
-                  ))}
+                  )}
+
+                  {succeededBatchResults.length > 0 && (
+                    <div className="max-h-44 overflow-y-auto rounded-2xl border border-emerald-200 divide-y divide-emerald-100 text-xs">
+                      {succeededBatchResults.map((res, idx) => (
+                        <div
+                          key={`ok_${res.studentId}_${idx}`}
+                          className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-emerald-50/40 text-emerald-950"
+                        >
+                          <div className="font-bold">
+                            #{res.studentId} — {res.name}{' '}
+                            <span className="font-mono text-[11px] text-slate-600" dir="ltr">
+                              ({res.email})
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 font-extrabold text-emerald-800">
+                            <span>✓ {res.detail}</span>
+                            {res.telegramNote && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">
+                                {res.telegramNote}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
