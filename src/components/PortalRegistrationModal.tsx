@@ -90,6 +90,7 @@ const REG_UI = {
     camConfirm: 'اعتماد ورفع الصورة',
     camSnap: 'التقاط الآن',
     camSwitch: 'تبديل الكاميرا',
+    langLabel: 'لغة واجهة الطالب والتقارير المفضلة (PDF / البريد / تيليغرام)',
   },
   en: {
     title: 'Academy Registration Application',
@@ -127,6 +128,7 @@ const REG_UI = {
     camConfirm: 'Use Photo',
     camSnap: 'Capture',
     camSwitch: 'Switch Camera',
+    langLabel: 'Preferred Student Language (Reports, Certificates, Email & Telegram)',
   },
   th: {
     title: 'แบบฟอร์มสมัครเรียนและลงทะเบียน',
@@ -163,6 +165,7 @@ const REG_UI = {
     camConfirm: 'ใช้ภาพนี้',
     camSnap: 'ถ่ายภาพ',
     camSwitch: 'สลับกล้อง',
+    langLabel: 'ภาษาที่ต้องการสำหรับรายงาน เกียรติบัตร และข้อความแจ้งเตือน',
   },
 } as const;
 
@@ -191,6 +194,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   );
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [preferredLang, setPreferredLang] = useState<SupportedLang>(currentLang);
   const [uploadingQId, setUploadingQId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -230,17 +234,20 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     if (!isOpen) {
       stopCamera();
       setErrorMsg(null);
-    } else if (initialPrefilledName) {
-      const nameQ =
-        activeQuestions.find((q) => q.id === 'q_full_name') ||
-        activeQuestions.find((q) => q.label.includes('الاسم') || q.type === 'text');
-      if (nameQ) {
-        setAnswers((prev) =>
-          prev[nameQ.id] ? prev : { ...prev, [nameQ.id]: initialPrefilledName }
-        );
+    } else {
+      setPreferredLang(currentLang);
+      if (initialPrefilledName) {
+        const nameQ =
+          activeQuestions.find((q) => q.id === 'q_full_name') ||
+          activeQuestions.find((q) => q.label.includes('الاسم') || q.type === 'text');
+        if (nameQ) {
+          setAnswers((prev) =>
+            prev[nameQ.id] ? prev : { ...prev, [nameQ.id]: initialPrefilledName }
+          );
+        }
       }
     }
-  }, [isOpen, initialPrefilledName]);
+  }, [isOpen, initialPrefilledName, currentLang]);
 
   useEffect(() => {
     const deepUrl = completedResult?.telegramDeepLink;
@@ -436,6 +443,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
         phone: phoneQ ? answers[phoneQ.id]?.trim() : undefined,
         email: emailQ ? answers[emailQ.id]?.trim() : undefined,
         telegramUsername: tgQ ? answers[tgQ.id]?.trim() : undefined,
+        preferredLang,
         answers: formattedAnswers,
         attachments,
         settings: portalSettings,
@@ -832,6 +840,38 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                   </div>
                 );
               })}
+
+              <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-2">
+                <label className="block text-xs sm:text-sm font-extrabold text-slate-900">
+                  {ui.langLabel}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { code: 'ar', label: 'العربية', flag: '🇸🇦' },
+                      { code: 'th', label: 'ภาษาไทย', flag: '🇹🇭' },
+                      { code: 'en', label: 'English', flag: '🇬🇧' },
+                    ] as const
+                  ).map((item) => {
+                    const active = preferredLang === item.code;
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => setPreferredLang(item.code)}
+                        className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          active
+                            ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                        }`}
+                      >
+                        <span>{item.flag}</span>
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="pt-2 space-y-3">
                 <button

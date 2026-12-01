@@ -139,6 +139,7 @@ export interface StudentRegistrant {
   photoUrl?: string; // رابط الصورة الشخصية للطالب (تظهر في الشهادة)
   handwrittenNameUrl?: string; // رابط صورة اسم الطالب بخط اليد (لإدراجها في نص الشهادة عبر {{صورة_الاسم}})
   email?: string; // البريد الإلكتروني للمشترك (العمود O)
+  preferredLang?: 'ar' | 'th' | 'en'; // اللغة المفضلة للطالب (العمود P)
 }
 
 export interface SocialLinkItem {
@@ -389,6 +390,8 @@ export type PdfReleaseControlMode =
 
 export type PdfFontFamily = 'Cairo' | 'Amiri' | 'Aref Ruqaa';
 export type PdfTextAlign = 'right' | 'center' | 'left';
+export type PdfLanguageMode = 'auto' | 'ar' | 'th' | 'en';
+export type PdfCertificateExportMode = 'single' | 'dual_separate' | 'bilingual_one_page';
 
 export interface PdfSignatureConfig {
   id: string;
@@ -448,17 +451,34 @@ export interface PdfCertificateConfig {
   footerImageUrl: string;
   footerImageHeight: number;
   subjectText: string;
+  subjectTextTh?: string;
+  subjectTextEn?: string;
   subjectFontSize: number;
+  subjectFontSizeTh?: number;
+  subjectFontSizeEn?: number;
   subjectAlign: PdfTextAlign;
+  subjectAlignTh?: PdfTextAlign;
+  subjectAlignEn?: PdfTextAlign;
   subjectFontFamily: PdfFontFamily;
   subjectColor: string;
   subjectOffsetY?: number;
   bodyText: string;
+  bodyTextTh?: string;
+  bodyTextEn?: string;
   bodyFontSize: number;
+  bodyFontSizeTh?: number;
+  bodyFontSizeEn?: number;
   bodyAlign: PdfTextAlign;
+  bodyAlignTh?: PdfTextAlign;
+  bodyAlignEn?: PdfTextAlign;
   bodyFontFamily: PdfFontFamily;
   bodyColor: string;
   bodyOffsetY?: number;
+  bilingualSecondLang?: 'th' | 'en';
+  bilingualSecondSubjectText?: string;
+  bilingualSecondBodyText?: string;
+  bilingualSecondOffsetY?: number;
+  bilingualSecondFontSize?: number;
   marginTop: number;
   marginSide: number;
   marginBottom: number;
@@ -473,16 +493,33 @@ export interface PdfCertificateConfig {
 
 export interface PdfEmailExportConfig {
   reportSubject: string;
+  reportSubjectTh?: string;
+  reportSubjectEn?: string;
   reportBody: string;
+  reportBodyTh?: string;
+  reportBodyEn?: string;
   certSubject: string;
+  certSubjectTh?: string;
+  certSubjectEn?: string;
   certBody: string;
+  certBodyTh?: string;
+  certBodyEn?: string;
   bothSubject?: string;
+  bothSubjectTh?: string;
+  bothSubjectEn?: string;
   bothBody?: string;
+  bothBodyTh?: string;
+  bothBodyEn?: string;
   attachPdf: boolean;
   sendTelegramNotification?: boolean;
   telegramMessageTemplate?: string;
+  telegramMessageTemplateTh?: string;
+  telegramMessageTemplateEn?: string;
   useTelegramBotTemplate?: boolean;
   attachPdfInTelegram?: boolean;
+  defaultExportLangMode?: PdfLanguageMode;
+  defaultCertExportMode?: PdfCertificateExportMode;
+  defaultCertDualLang?: 'th' | 'en';
 }
 
 export interface PdfCustomReportPage {
@@ -491,7 +528,11 @@ export interface PdfCustomReportPage {
   enabled: boolean;
   pageType?: 'text_and_image' | 'image_only' | 'certificate';
   title: string;
+  titleTh?: string;
+  titleEn?: string;
   bodyText: string;
+  bodyTextTh?: string;
+  bodyTextEn?: string;
   imageUrl: string;
   backgroundUrl?: string;
   imageLayout?: 'top' | 'background' | 'full';
@@ -517,8 +558,15 @@ export interface PdfReportSettings {
   tableBackgroundOpacity?: number;
   logoUrl: string;
   headerTitle: string;
+  headerTitleTh?: string;
+  headerTitleEn?: string;
   headerSubtitle: string;
+  headerSubtitleTh?: string;
+  headerSubtitleEn?: string;
   footerNote: string;
+  footerNoteTh?: string;
+  footerNoteEn?: string;
+  reportUiTranslations?: Record<string, { ar?: string; th?: string; en?: string }>;
   coverImageBeforeUrl: string;
   closingImageAfterUrl: string;
   customPages?: PdfCustomReportPage[];
@@ -737,6 +785,7 @@ export interface RegistrationSubmissionRecord {
   telegramUsername?: string;
   email?: string;
   phone?: string;
+  preferredLang?: 'ar' | 'th' | 'en';
   answers: Record<string, string>;
   attachments: RegistrationAttachment[];
   adminNotes?: string;

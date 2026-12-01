@@ -498,6 +498,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
           classroomId: activeClassroom.id,
           photoUrl: currentStudent?.photoUrl,
           handwrittenNameUrl: currentStudent?.handwrittenNameUrl,
+          preferredLang: currentLang,
         },
         schedule: normalizedSchedule,
         attendanceRecords,
@@ -513,6 +514,9 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
         catchHistory,
         videoLessons,
         videoProgressMap,
+        lang: currentLang,
+        pdfSettings,
+        translations,
       }),
     [
       currentStudent,
@@ -533,6 +537,9 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
       catchHistory,
       videoLessons,
       videoProgressMap,
+      currentLang,
+      pdfSettings,
+      translations,
     ]
   );
 
@@ -981,6 +988,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                               pdfSettings,
                               platformTitle,
                               homeLogoUrl,
+                              lang: currentLang,
                             }),
                           })
                         }
@@ -1006,6 +1014,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                               pdfSettings,
                               platformTitle,
                               homeLogoUrl,
+                              lang: currentLang,
                             }),
                           })
                         }
@@ -1439,6 +1448,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                                   pdfSettings,
                                   platformTitle,
                                   homeLogoUrl,
+                                  lang: currentLang,
                                 }),
                               })
                             }
@@ -1465,6 +1475,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                                   pdfSettings,
                                   platformTitle,
                                   homeLogoUrl,
+                                  lang: currentLang,
                                 }),
                               })
                             }

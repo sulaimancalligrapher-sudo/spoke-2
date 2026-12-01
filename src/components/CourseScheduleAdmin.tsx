@@ -1533,51 +1533,85 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           </div>
 
           {editingProgramMeta && (
-            <div className="p-3 rounded-2xl bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-600 block">
-                  اسم البرنامج
-                </label>
-                <input
-                  type="text"
-                  value={activeProgram.name}
-                  onChange={(e) =>
-                    handleUpdateActiveProgram({ name: e.target.value })
-                  }
-                  placeholder="اسم البرنامج"
-                  className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-extrabold"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">
-                  ملاحظة داخلية للإدارة (لا تظهر للطالب)
-                </label>
-                <input
-                  type="text"
-                  value={activeProgram.description || ''}
-                  onChange={(e) =>
-                    handleUpdateActiveProgram({ description: e.target.value })
-                  }
-                  placeholder="ملاحظة إدارية داخلية (اختياري)"
-                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
-                />
-              </div>
-              <div className="flex items-center gap-1.5 pb-1">
-                <span className="text-[11px] font-bold text-slate-600">اللون:</span>
-                {PROGRAM_COLORS_LIST.map((ck) => (
-                  <button
-                    key={ck}
-                    type="button"
-                    onClick={() => handleUpdateActiveProgram({ color: ck })}
-                    className={`w-5 h-5 rounded-lg border-2 cursor-pointer ${
-                      PROGRAM_COLOR_META[ck].dotBg
-                    } ${
-                      (activeProgram.color || 'emerald') === ck
-                        ? 'border-slate-900 scale-110'
-                        : 'border-white opacity-70 hover:opacity-100'
-                    }`}
+            <div className="p-3 rounded-2xl bg-white border border-slate-200 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-600 block">
+                    اسم البرنامج (عربي / افتراضي)
+                  </label>
+                  <input
+                    type="text"
+                    value={activeProgram.name}
+                    onChange={(e) =>
+                      handleUpdateActiveProgram({ name: e.target.value })
+                    }
+                    placeholder="اسم البرنامج"
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-extrabold"
                   />
-                ))}
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 block">
+                    اسم البرنامج (بالتايلاندية — اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={activeProgram.nameTh || ''}
+                    onChange={(e) =>
+                      handleUpdateActiveProgram({ nameTh: e.target.value })
+                    }
+                    placeholder="ชื่อหลักสูตร (ภาษาไทย)"
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 block">
+                    اسم البرنامج (بالإنجليزية — اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={activeProgram.nameEn || ''}
+                    onChange={(e) =>
+                      handleUpdateActiveProgram({ nameEn: e.target.value })
+                    }
+                    placeholder="Program Name (English)"
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 block">
+                    ملاحظة داخلية للإدارة (لا تظهر للطالب)
+                  </label>
+                  <input
+                    type="text"
+                    value={activeProgram.description || ''}
+                    onChange={(e) =>
+                      handleUpdateActiveProgram({ description: e.target.value })
+                    }
+                    placeholder="ملاحظة إدارية داخلية (اختياري)"
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 pb-1">
+                  <span className="text-[11px] font-bold text-slate-600">اللون:</span>
+                  {PROGRAM_COLORS_LIST.map((ck) => (
+                    <button
+                      key={ck}
+                      type="button"
+                      onClick={() => handleUpdateActiveProgram({ color: ck })}
+                      className={`w-5 h-5 rounded-lg border-2 cursor-pointer ${
+                        PROGRAM_COLOR_META[ck].dotBg
+                      } ${
+                        (activeProgram.color || 'emerald') === ck
+                          ? 'border-slate-900 scale-110'
+                          : 'border-white opacity-70 hover:opacity-100'
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -1772,10 +1806,10 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           </div>
 
           {editingClassroomMeta && (
-            <div className="p-3 rounded-2xl bg-white border border-indigo-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-2xl bg-white border border-indigo-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-600 block">
-                  اسم الفصل
+                  اسم الفصل (عربي / افتراضي)
                 </label>
                 <input
                   type="text"
@@ -1785,6 +1819,36 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                   }
                   placeholder="اسم الفصل"
                   className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-extrabold"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 block">
+                  اسم الفصل (بالتايلاندية — اختياري)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={activeClassroom.nameTh || ''}
+                  onChange={(e) =>
+                    handleUpdateActiveClassroomMeta({ nameTh: e.target.value })
+                  }
+                  placeholder="ชื่อรุ่น / ห้องเรียน (ไทย)"
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 block">
+                  اسم الفصل (بالإنجليزية — اختياري)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={activeClassroom.nameEn || ''}
+                  onChange={(e) =>
+                    handleUpdateActiveClassroomMeta({ nameEn: e.target.value })
+                  }
+                  placeholder="Classroom Name (English)"
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
                 />
               </div>
               <div className="space-y-1">

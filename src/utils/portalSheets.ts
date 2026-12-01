@@ -1136,9 +1136,18 @@ export async function testPortalWelcomeEmail(
 export async function sendCustomAdminEmails(
   webhookUrl: string,
   payload: {
-    recipients: { email: string; name?: string; registrationId?: string }[];
+    recipients: {
+      email: string;
+      name?: string;
+      registrationId?: string;
+      preferredLang?: 'ar' | 'th' | 'en';
+    }[];
     subject: string;
     body: string;
+    subjectMap?: { ar?: string; th?: string; en?: string };
+    bodyMap?: { ar?: string; th?: string; en?: string };
+    useRecipientLang?: boolean;
+    forceLang?: 'ar' | 'th' | 'en';
     senderName?: string;
     replyToEmail?: string;
   }
@@ -1163,6 +1172,10 @@ export async function sendCustomAdminEmails(
       recipients: payload.recipients,
       subject: payload.subject,
       body: payload.body,
+      subjectMap: payload.subjectMap || undefined,
+      bodyMap: payload.bodyMap || undefined,
+      useRecipientLang: Boolean(payload.useRecipientLang),
+      forceLang: payload.forceLang || undefined,
       senderName: payload.senderName || 'الأكاديمية التعليمية',
       replyToEmail: payload.replyToEmail || '',
     });
@@ -1199,6 +1212,7 @@ export async function submitPortalRegistrationToSheets(
     email?: string;
     phone?: string;
     telegramUsername?: string;
+    preferredLang?: 'ar' | 'th' | 'en';
     answers: Record<string, string>;
     attachments: RegistrationAttachment[];
     settings: PortalSettingsConfig;
@@ -1238,6 +1252,7 @@ export async function submitPortalRegistrationToSheets(
         email: payload.email || '',
         phone: payload.phone || '',
         telegramUsername: payload.telegramUsername || '',
+        preferredLang: payload.preferredLang || 'ar',
         answers: payload.answers,
         attachments: payload.attachments,
         stage1DefaultProgramId: stage1ProgId,

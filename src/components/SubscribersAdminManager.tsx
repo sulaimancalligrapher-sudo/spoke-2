@@ -47,11 +47,14 @@ import {
   ensureIDRegistrantsSheet,
   addIDRegistrantToSheet,
   updateIDRegistrantInSheet,
+  updateIDRegistrantLangInSheet,
   resetRegistrantDevicesInSheet,
   deleteIDRegistrantFromSheet,
   normalizeDigits,
+  normalizeStudentLang,
   STUDENT_AUDIO_DRIVE_FOLDER_ID,
 } from '../utils/googleSheets';
+import { SupportedLang } from '../utils/translations';
 import {
   buildTelegramBotStartLink,
   getSavedPortalBotUsername,
@@ -269,6 +272,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const [newPhotoUrl, setNewPhotoUrl] = useState<string>('');
   const [newHandwrittenNameUrl, setNewHandwrittenNameUrl] = useState<string>('');
   const [newEmail, setNewEmail] = useState<string>('');
+  const [newPreferredLang, setNewPreferredLang] = useState<SupportedLang>('ar');
   const [isAdding, setIsAdding] = useState(false);
   const [uploadingField, setUploadingField] = useState<
     'add_photo' | 'add_hw' | 'edit_photo' | 'edit_hw' | null
@@ -302,6 +306,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     photoUrl: string;
     handwrittenNameUrl: string;
     email: string;
+    preferredLang: SupportedLang;
   } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -611,6 +616,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
             photoUrl: isHw ? stu.photoUrl || '' : newUrl,
             handwrittenNameUrl: isHw ? newUrl : stu.handwrittenNameUrl || '',
             email: stu.email || '',
+            preferredLang: normalizeStudentLang(stu.preferredLang),
           });
 
           if (!updRes.success) {
@@ -712,6 +718,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       photoUrl: newPhotoUrl.trim(),
       handwrittenNameUrl: newHandwrittenNameUrl.trim(),
       email: newEmail.trim(),
+      preferredLang: newPreferredLang,
     });
 
     if (res.success) {
@@ -726,6 +733,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       setNewPhotoUrl('');
       setNewHandwrittenNameUrl('');
       setNewEmail('');
+      setNewPreferredLang('ar');
       setStatusBanner({
         type: res.needsScriptUpdate ? 'warning' : 'success',
         text: res.needsScriptUpdate
@@ -757,6 +765,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
+      preferredLang: normalizeStudentLang(student.preferredLang),
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -792,6 +801,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
+      preferredLang: normalizeStudentLang(student.preferredLang),
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -829,6 +839,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
+      preferredLang: normalizeStudentLang(student.preferredLang),
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -870,6 +881,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
+      preferredLang: normalizeStudentLang(student.preferredLang),
     });
     if (res.success) {
       setRegistrants((prev) =>
@@ -887,6 +899,31 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       setStatusBanner({
         type: res.needsScriptUpdate ? 'warning' : 'error',
         text: res.message,
+      });
+    }
+    setBusyRowId(null);
+  };
+
+  const handleChangePreferredLang = async (
+    student: StudentRegistrant,
+    nextLang: SupportedLang
+  ) => {
+    setBusyRowId(student.id);
+    setStatusBanner(null);
+    const ok = await updateIDRegistrantLangInSheet(webhookUrl, student.id, nextLang);
+    if (ok) {
+      setRegistrants((prev) =>
+        prev.map((r) => (r.id === student.id ? { ...r, preferredLang: nextLang } : r))
+      );
+      const label = nextLang === 'th' ? 'التايلاندية (ไทย)' : nextLang === 'en' ? 'الإنجليزية (English)' : 'العربية';
+      setStatusBanner({
+        type: 'success',
+        text: `تم تحديث اللغة المفضلة للطالب (${student.name}) إلى: ${label} في العمود P.`,
+      });
+    } else {
+      setStatusBanner({
+        type: 'error',
+        text: 'تعذر حفظ اللغة المفضلة في الشيت.',
       });
     }
     setBusyRowId(null);
@@ -973,6 +1010,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
           photoUrl: stu.photoUrl || '',
           handwrittenNameUrl: stu.handwrittenNameUrl || '',
           email: stu.email || '',
+          preferredLang: normalizeStudentLang(stu.preferredLang),
         });
         if (res.success) updatedCount++;
         else failedCount++;
@@ -1398,6 +1436,21 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
+                اللغة المفضلة للشهادة والتقرير والإشعارات — العمود P
+              </label>
+              <select
+                value={newPreferredLang}
+                onChange={(e) => setNewPreferredLang(e.target.value as SupportedLang)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="ar">🇸🇦 العربية (ar)</option>
+                <option value="th">🇹🇭 التايلاندية — ภาษาไทย (th)</option>
+                <option value="en">🇬🇧 الإنجليزية — English (en)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 رابط الصورة الشخصية للشهادة (اختياري) — العمود M
               </label>
               <div className="flex items-center gap-1.5">
@@ -1662,6 +1715,18 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                               <span>فصل: {stuCls.name}</span>
                             </span>
                           )}
+
+                          {(() => {
+                            const sLang = normalizeStudentLang(student.preferredLang);
+                            return (
+                              <span
+                                title="اللغة المفضلة المحفوظة في العمود P"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-purple-50 text-purple-800 border border-purple-200"
+                              >
+                                {sLang === 'th' ? '🇹🇭 ไทย' : sLang === 'en' ? '🇬🇧 EN' : '🇸🇦 عربي'}
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         {/* Devices & Last Location Summary */}
@@ -1747,6 +1812,22 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                               ))}
                             </select>
                           </div>
+
+                          <div className="flex items-center gap-1 bg-purple-50/70 px-2 py-1 rounded-lg border border-purple-200">
+                            <span className="text-[10px] font-bold text-purple-700">اللغة:</span>
+                            <select
+                              disabled={isBusy}
+                              value={normalizeStudentLang(student.preferredLang)}
+                              onChange={(e) =>
+                                handleChangePreferredLang(student, e.target.value as SupportedLang)
+                              }
+                              className="text-[11px] font-extrabold text-purple-900 bg-transparent focus:outline-none cursor-pointer"
+                            >
+                              <option value="ar">🇸🇦 عربي</option>
+                              <option value="th">🇹🇭 ไทย</option>
+                              <option value="en">🇬🇧 EN</option>
+                            </select>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1820,6 +1901,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                                 photoUrl: student.photoUrl || '',
                                 handwrittenNameUrl: student.handwrittenNameUrl || '',
                                 email: student.email || '',
+                                preferredLang: normalizeStudentLang(student.preferredLang),
                               })
                             }
                             title="تعديل البيانات"
@@ -2076,6 +2158,26 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                   placeholder="student@example.com"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  اللغة المفضلة للطالب (الشهادة والتقرير والإشعارات) — العمود P
+                </label>
+                <select
+                  value={editingRow.preferredLang}
+                  onChange={(e) =>
+                    setEditingRow({
+                      ...editingRow,
+                      preferredLang: e.target.value as SupportedLang,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-purple-200 text-xs font-bold bg-purple-50/50 text-purple-950"
+                >
+                  <option value="ar">🇸🇦 العربية (ar)</option>
+                  <option value="th">🇹🇭 التايلاندية — ภาษาไทย (th)</option>
+                  <option value="en">🇬🇧 الإنجليزية — English (en)</option>
+                </select>
               </div>
 
               <div>

@@ -126,6 +126,8 @@ export type TelegramTemplateKey =
 export interface TelegramTemplateConfig {
   enabled: boolean;
   text: string;
+  textTh?: string;
+  textEn?: string;
 }
 
 export type TelegramTemplatesMap = Partial<Record<TelegramTemplateKey, TelegramTemplateConfig>>;
@@ -441,29 +443,100 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
   },
 ];
 
+export const DEFAULT_STUDENT_TG_TRANSLATIONS: Partial<
+  Record<TelegramTemplateKey, { th: string; en: string }>
+> = {
+  student_welcome: {
+    th: 'ยินดีต้อนรับคุณ {studentName}! เชื่อมต่อบัญชีของคุณเรียบร้อยแล้ว เพื่อรับการแจ้งเตือนบทเรียนและผลการตรวจจากครู\nรหัสผู้เรียน: <code>{studentId}</code>',
+    en: 'Welcome, {studentName}! Your account has been linked successfully to receive lesson alerts and teacher feedback.\nStudent ID: <code>{studentId}</code>',
+  },
+  student_id_not_found: {
+    th: 'ไม่พบรหัสผู้เรียน ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี',
+    en: 'Student ID ({studentId}) was not found. Please send a valid Student ID to link your account.',
+  },
+  student_disabled: {
+    th: 'ขออภัยคุณ {studentName} บัญชีนี้ถูกปิดใช้งานชั่วคราว กรุณาติดต่อฝ่ายบริหาร',
+    en: 'Sorry {studentName}, this account is currently disabled. Please contact the administration.',
+  },
+  student_stage_transfer: {
+    th: '<b>ขอแสดงความยินดีคุณ {studentName}!</b>\nคุณได้รับการอนุมัติและย้ายเข้าสู่หลักสูตร: <b>{programName}</b> เรียบร้อยแล้ว\nสามารถเข้าสู่หน้าส่วนตัวเพื่อเริ่มฝึกฝนได้ทันที',
+    en: '<b>Congratulations, {studentName}!</b>\nYou have been approved and transferred to: <b>{programName}</b>.\nYou can now sign in to your page and start training.',
+  },
+  student_program_approved: {
+    th: '<b>ขอแสดงความยินดีคุณ {studentName}!</b>\nคำขอเข้าร่วมหลักสูตรของคุณได้รับการอนุมัติแล้ว: <b>{programName}</b> (ID: <code>{studentId}</code>)\nเข้าสู่ระบบเพื่อเริ่มเรียนได้ทันที',
+    en: '<b>Congratulations, {studentName}!</b>\nYour enrollment request has been approved for: <b>{programName}</b> (ID: <code>{studentId}</code>).\nYou can now access your program.',
+  },
+  student_video_correction: {
+    th: '<b>ตรวจการบ้านบทเรียน: {lessonTitle} เรียบร้อยแล้ว</b>\nคะแนนภาพ: {imageScore}\nหมายเหตุจากครู: {imageNotes}\nคะแนนเสียง: {audioScore}\nคำแนะนำเสียง: {audioNotes}',
+    en: '<b>Your homework has been graded: {lessonTitle}</b>\nImage score: {imageScore}\nTeacher notes: {imageNotes}\nAudio score: {audioScore}\nAudio feedback: {audioNotes}',
+  },
+  student_class_reminder: {
+    th: '⏰ <b>แจ้งเตือนเวลาเรียน</b>\nสวัสดีคุณ {studentName} คาบเรียน <b>{sessionTitle}</b> ({programName}) จะเริ่มเวลา <b>{scheduledTime}</b> วันที่ {date}\nกรุณาเข้าสู่ระบบเพื่อยืนยันการเข้าเรียน',
+    en: '⏰ <b>Class Reminder</b>\nHello {studentName}, session <b>{sessionTitle}</b> ({programName}) starts at <b>{scheduledTime}</b> on {date}.\nPlease sign in and confirm attendance.',
+  },
+  student_attendance_early: {
+    th: '🌟 <b>ยอดเยี่ยมคุณ {studentName}! เข้าเรียนก่อนเวลา</b>\nบันทึกการเข้าเรียน <b>{sessionTitle}</b> เวลา <code>{time}</code> (ก่อนเวลา {minutesDelta} นาที)',
+    en: '🌟 <b>Great job, {studentName}! Early Attendance</b>\nRecorded attendance for <b>{sessionTitle}</b> at <code>{time}</code> ({minutesDelta} min early).',
+  },
+  student_attendance_ontime: {
+    th: '✅ <b>บันทึกการเข้าเรียนตรงเวลา</b>\nผู้เรียน: {studentName}\nคาบเรียน: <b>{sessionTitle}</b>\nเวลาที่บันทึก: <code>{time}</code>',
+    en: '✅ <b>On-Time Attendance Recorded</b>\nStudent: {studentName}\nSession: <b>{sessionTitle}</b>\nCheck-in time: <code>{time}</code>',
+  },
+  student_attendance_late: {
+    th: '⚠️ <b>แจ้งเตือน: บันทึกการเข้าเรียนสาย</b>\nผู้เรียน: {studentName}\nคาบเรียน: <b>{sessionTitle}</b> (เวลาปกติ {scheduledTime})\nเวลาเข้าเรียน: <code>{time}</code> (สาย {minutesDelta} นาที)',
+    en: '⚠️ <b>Notice: Late Attendance Recorded</b>\nStudent: {studentName}\nSession: <b>{sessionTitle}</b> (Scheduled {scheduledTime})\nCheck-in: <code>{time}</code> ({minutesDelta} min late).',
+  },
+  student_attendance_absent: {
+    th: '❌ <b>แจ้งเตือนการขาดเรียนวันนี้</b>\nสวัสดีคุณ {studentName} ไม่พบการบันทึกเข้าเรียนในคาบ <b>{sessionTitle}</b> ({programName}) วันที่ {date} เวลา {scheduledTime}\nคุณสามารถเข้าสู่ระบบเพื่อทบทวนบทเรียนได้',
+    en: '❌ <b>Absence Notice</b>\nHello {studentName}, no attendance was recorded for <b>{sessionTitle}</b> ({programName}) on {date} at {scheduledTime}.\nYou may sign in to review the lesson.',
+  },
+  student_pdf_issued: {
+    th: '🎉 <b>ขอแสดงความยินดีกับผู้เรียน: {studentName}</b> (ID: <code>{studentId}</code>)\nออกเอกสาร <b>{docType}</b> ในหลักสูตร «{programName}» ({classroomName}) เรียบร้อยแล้ว\nระดับผลการเรียน: <b>{grade}</b> — คะแนนรวม: <b>{overallPct}</b>\nวันที่ออกเอกสาร: {issuedDate}',
+    en: '🎉 <b>Congratulations, {studentName}</b> (ID: <code>{studentId}</code>)\nYour <b>{docType}</b> for program "{programName}" ({classroomName}) has been issued.\nGrade: <b>{grade}</b> — Overall Score: <b>{overallPct}</b>\nIssue Date: {issuedDate}.',
+  },
+};
+
 export function getDefaultTelegramTemplates(): Record<TelegramTemplateKey, TelegramTemplateConfig> {
   const out = {} as Record<TelegramTemplateKey, TelegramTemplateConfig>;
   TELEGRAM_TEMPLATE_META.forEach((m) => {
-    out[m.key] = { enabled: m.defaultEnabled, text: m.defaultText };
+    const tr = DEFAULT_STUDENT_TG_TRANSLATIONS[m.key];
+    out[m.key] = {
+      enabled: m.defaultEnabled,
+      text: m.defaultText,
+      ...(tr ? { textTh: tr.th, textEn: tr.en } : {}),
+    };
   });
   return out;
 }
 
 export function resolveTelegramTemplate(
   config: TelegramConfig,
-  key: TelegramTemplateKey
+  key: TelegramTemplateKey,
+  lang: 'ar' | 'th' | 'en' = 'ar'
 ): TelegramTemplateConfig {
   const meta = TELEGRAM_TEMPLATE_META.find((m) => m.key === key);
+  const trDef = DEFAULT_STUDENT_TG_TRANSLATIONS[key];
   const custom = config.templates?.[key];
-  if (key === 'student_welcome' && (!custom || !custom.text?.trim()) && config.welcomeMessage?.trim()) {
-    return {
-      enabled: custom?.enabled !== false,
-      text: config.welcomeMessage,
-    };
-  }
+  const baseText =
+    key === 'student_welcome' && (!custom || !custom.text?.trim()) && config.welcomeMessage?.trim()
+      ? config.welcomeMessage
+      : custom?.text !== undefined && custom.text !== ''
+      ? custom.text
+      : meta?.defaultText || '';
+  const textTh =
+    custom?.textTh !== undefined && custom.textTh.trim() !== ''
+      ? custom.textTh
+      : trDef?.th || baseText;
+  const textEn =
+    custom?.textEn !== undefined && custom.textEn.trim() !== ''
+      ? custom.textEn
+      : trDef?.en || baseText;
+
   return {
     enabled: custom?.enabled !== undefined ? Boolean(custom.enabled) : meta?.defaultEnabled !== false,
-    text: custom?.text !== undefined && custom.text !== '' ? custom.text : meta?.defaultText || '',
+    text: lang === 'th' ? textTh : lang === 'en' ? textEn : baseText,
+    textTh,
+    textEn,
   };
 }
 
@@ -1624,9 +1697,30 @@ export function normalizeTelegramTemplates(raw?: any, legacyWelcome?: string): T
       out[k] = {
         enabled: custom.enabled !== undefined ? Boolean(custom.enabled) : defItem.enabled,
         text: custom.text !== undefined ? String(custom.text) : defItem.text,
+        ...(defItem.textTh !== undefined || custom.textTh !== undefined
+          ? {
+              textTh:
+                custom.textTh !== undefined && String(custom.textTh).trim() !== ''
+                  ? String(custom.textTh)
+                  : defItem.textTh || '',
+            }
+          : {}),
+        ...(defItem.textEn !== undefined || custom.textEn !== undefined
+          ? {
+              textEn:
+                custom.textEn !== undefined && String(custom.textEn).trim() !== ''
+                  ? String(custom.textEn)
+                  : defItem.textEn || '',
+            }
+          : {}),
       };
     } else if (k === 'student_welcome' && legacyWelcome && legacyWelcome.trim()) {
-      out[k] = { enabled: true, text: legacyWelcome };
+      out[k] = {
+        enabled: true,
+        text: legacyWelcome,
+        textTh: defItem.textTh,
+        textEn: defItem.textEn,
+      };
     } else {
       out[k] = { ...defItem };
     }

@@ -26,12 +26,14 @@ import {
   ExternalLink,
   MessageSquareText,
   RotateCcw,
+  Languages,
 } from 'lucide-react';
 import {
   TelegramConfig,
   TelegramStudentLink,
   TelegramTemplateKey,
   TELEGRAM_TEMPLATE_META,
+  DEFAULT_STUDENT_TG_TRANSLATIONS,
   getDefaultTelegramTemplates,
   normalizeTelegramTemplates,
   resolveTelegramTemplate,
@@ -50,8 +52,9 @@ import {
   getTodayLocalISO,
   normalizeCourseScheduleData,
 } from '../utils/courseSchedule';
-import { normalizeDigits } from '../utils/googleSheets';
+import { normalizeDigits, translateTextWithPlaceholders } from '../utils/googleSheets';
 import { savePortalBotUsername } from '../utils/portalSheets';
+import { SupportedLang } from '../utils/translations';
 
 interface TelegramAdminManagerProps {
   webhookUrl: string;
@@ -117,6 +120,8 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
 
   // Full 18-template automation editor state
   const [templateAudienceTab, setTemplateAudienceTab] = useState<'all' | 'student' | 'admin'>('all');
+  const [templateLangTabs, setTemplateLangTabs] = useState<Partial<Record<TelegramTemplateKey, SupportedLang>>>({});
+  const [translatingTemplateKey, setTranslatingTemplateKey] = useState<TelegramTemplateKey | null>(null);
   const [testingTemplateKey, setTestingTemplateKey] = useState<TelegramTemplateKey | null>(null);
 
   const resolvedTemplates = useMemo(
@@ -126,7 +131,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
 
   const handleUpdateTemplate = (
     key: TelegramTemplateKey,
-    patch: { enabled?: boolean; text?: string }
+    patch: { enabled?: boolean; text?: string; textTh?: string; textEn?: string }
   ) => {
     setTgConfig((prev) => {
       const currentMap = normalizeTelegramTemplates(prev.templates, prev.welcomeMessage);
@@ -147,6 +152,34 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
     handleUpdateTemplate(key, defaults[key]);
   };
 
+  const handleAutoTranslateTemplate = async (key: TelegramTemplateKey) => {
+    const curTpl = resolvedTemplates[key];
+    const sourceAr = (curTpl?.text || '').trim();
+    if (!sourceAr) return;
+    setTranslatingTemplateKey(key);
+    setStatusBanner(null);
+    try {
+      const res = await translateTextWithPlaceholders(webhookUrl, sourceAr, ['th', 'en'], 'ar');
+      if (res.success && res.translations) {
+        handleUpdateTemplate(key, {
+          ...(res.translations.th ? { textTh: res.translations.th } : {}),
+          ...(res.translations.en ? { textEn: res.translations.en } : {}),
+        });
+        setStatusBanner({
+          type: 'success',
+          text: 'تمت ترجمة القالب إلى التايلاندية والإنجليزية مع الحفاظ على المتغيرات! تذكر حفظ القوالب.',
+        });
+      } else {
+        setStatusBanner({
+          type: 'error',
+          text: res.error || 'تعذر ترجمة القالب تلقائياً.',
+        });
+      }
+    } finally {
+      setTranslatingTemplateKey(null);
+    }
+  };
+
   const handleTestTemplateToAdmin = async (key: TelegramTemplateKey) => {
     if (!tgConfig.botToken.trim() || !(tgConfig.adminChatId || '').trim()) {
       setStatusBanner({
@@ -158,7 +191,8 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
     setTestingTemplateKey(key);
     setStatusBanner(null);
     try {
-      const resolvedTpl = resolveTelegramTemplate(tgConfig, key);
+      const activeLang = templateLangTabs[key] || 'ar';
+      const resolvedTpl = resolveTelegramTemplate(tgConfig, key, activeLang);
       const sampleVars: Record<string, string | number> = {
         studentName: 'سليمان التجريبي',
         studentId: '4829174',
@@ -1473,8 +1507,22 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
             const curTpl = resolvedTemplates[meta.key] || {
               enabled: meta.defaultEnabled,
               text: meta.defaultText,
+              textTh: DEFAULT_STUDENT_TG_TRANSLATIONS[meta.key]?.th || '',
+              textEn: DEFAULT_STUDENT_TG_TRANSLATIONS[meta.key]?.en || '',
             };
             const isTesting = testingTemplateKey === meta.key;
+            const isTranslating = translatingTemplateKey === meta.key;
+            const isStudentTpl = meta.audience === 'student';
+            const activeTplLang: SupportedLang = isStudentTpl ? (templateLangTabs[meta.key] || 'ar') : 'ar';
+            const activeFieldKey =
+              activeTplLang === 'th' ? 'textTh' : activeTplLang === 'en' ? 'textEn' : 'text';
+            const activeTextValue =
+              activeTplLang === 'th'
+                ? curTpl.textTh || ''
+                : activeTplLang === 'en'
+                ? curTpl.textEn || ''
+                : curTpl.text || '';
+
             return (
               <div
                 key={meta.key}
@@ -1489,12 +1537,12 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
-                          meta.audience === 'student'
+                          isStudentTpl
                             ? 'bg-sky-50 text-sky-800 border-sky-200'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
-                        {meta.audience === 'student' ? 'للطالب' : 'للإدارة'}
+                        {isStudentTpl ? 'للطالب' : 'للإدارة'}
                       </span>
                       <span className="text-xs sm:text-sm font-extrabold text-slate-900">
                         {meta.labelAr}
@@ -1518,6 +1566,50 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                   </label>
                 </div>
 
+                {isStudentTpl && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-1.5 rounded-xl border border-slate-200">
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'ar', label: '🇸🇦 العربية' },
+                          { id: 'th', label: '🇹🇭 ไทย' },
+                          { id: 'en', label: '🇬🇧 English' },
+                        ] as { id: SupportedLang; label: string }[]
+                      ).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            setTemplateLangTabs((prev) => ({ ...prev, [meta.key]: t.id }))
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition-colors cursor-pointer ${
+                            activeTplLang === t.id
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isTranslating}
+                      onClick={() => handleAutoTranslateTemplate(meta.key)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="ترجمة النص العربي تلقائياً للتايلاندية والإنجليزية مع الحفاظ على المتغيرات"
+                    >
+                      {isTranslating ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Languages className="w-3 h-3" />
+                      )}
+                      <span>ترجمة تلقائية للتايلاندية والإنجليزية</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Clickable Placeholder Variable Chips */}
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-[10px] font-bold text-slate-500 ml-1">إدراج متغير:</span>
@@ -1527,7 +1619,9 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                       type="button"
                       onClick={() =>
                         handleUpdateTemplate(meta.key, {
-                          text: curTpl.text ? `${curTpl.text} ${v.token}` : v.token,
+                          [activeFieldKey]: activeTextValue
+                            ? `${activeTextValue} ${v.token}`
+                            : v.token,
                         })
                       }
                       className="px-2 py-0.5 rounded-md bg-white hover:bg-indigo-50 text-indigo-800 border border-indigo-200/80 text-[10px] font-bold cursor-pointer"
@@ -1540,9 +1634,17 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
 
                 <textarea
                   rows={3}
-                  value={curTpl.text}
+                  dir={activeTplLang === 'ar' ? 'rtl' : 'ltr'}
+                  value={activeTextValue}
                   onChange={(e) =>
-                    handleUpdateTemplate(meta.key, { text: e.target.value })
+                    handleUpdateTemplate(meta.key, { [activeFieldKey]: e.target.value })
+                  }
+                  placeholder={
+                    activeTplLang === 'th'
+                      ? 'ข้อความภาษาไทย...'
+                      : activeTplLang === 'en'
+                      ? 'English template text...'
+                      : 'نص القالب بالعربية...'
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed font-sans"
                 />
@@ -1568,7 +1670,10 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                     ) : (
                       <Send className="w-3 h-3" />
                     )}
-                    <span>إرسال تجربة للمشرف</span>
+                    <span>
+                      إرسال تجربة للمشرف
+                      {isStudentTpl ? ` (${activeTplLang.toUpperCase()})` : ''}
+                    </span>
                   </button>
                 </div>
               </div>

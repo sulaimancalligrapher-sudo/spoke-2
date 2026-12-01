@@ -8,7 +8,9 @@ import {
   MatchingHistoryItem,
   MatchingLessonSubject,
   PdfCertificateConfig,
+  PdfCertificateExportMode,
   PdfFontFamily,
+  PdfLanguageMode,
   PdfReleaseControlMode,
   PdfReportSectionsConfig,
   PdfReportSettings,
@@ -62,6 +64,9 @@ import {
   Layers,
   Copy,
   AlertTriangle,
+  Languages,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   SupportedLang,
@@ -82,16 +87,20 @@ import {
   fetchStudentMatchingHistory,
   fetchStudentSubmissionsFromSheet,
   fetchStudentWritingHistory,
+  normalizeStudentLang,
+  translateTextWithPlaceholders,
   updateIDRegistrantInSheet,
 } from '../utils/googleSheets';
 import { getAlternativeAudioUrls, getDirectImageUrl } from '../utils/mediaUrl';
 import {
   CourseScheduleData,
   DEFAULT_PDF_REPORT_SETTINGS,
+  REPORT_UI_DICTIONARY,
   buildBatchCertificatesHtml,
   buildBatchReportsAndCertificatesHtml,
   buildBatchReportsHtml,
   buildCertificateHtml,
+  buildCertificatePdfItemsForStudent,
   buildFullReportHtml,
   buildStudentFullReportSummary,
   createEmptyCourseSchedule,
@@ -105,6 +114,8 @@ import {
   resolveCertificateConfigForStudent,
   resolveCourseClassroom,
   resolveCourseProgram,
+  resolveReportUiLabel,
+  resolveStudentEffectiveLang,
   savePdfSettingsToSheets,
   sendPdfDocumentEmailToStudent,
   sendStudentPdfTelegramNotice,
@@ -1313,6 +1324,7 @@ export interface PdfSettingsAdminPanelProps {
   videoLessons?: VideoLesson[];
   homeLogoUrl?: string;
   platformTitle?: string;
+  translations?: TranslationItem[];
 }
 
 type PdfAdminSubTab = 'access' | 'report' | 'certificate' | 'batch_email';
@@ -1363,6 +1375,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   videoLessons = [],
   homeLogoUrl,
   platformTitle,
+  translations = [],
 }) => {
   const [draft, setDraft] = useState<PdfReportSettings>(() =>
     normalizePdfReportSettings(settings || DEFAULT_PDF_REPORT_SETTINGS)
@@ -1374,6 +1387,25 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
     type: 'success' | 'warn' | 'error';
     text: string;
   } | null>(null);
+
+  // Translation & Multi-language Admin Controls
+  const [reportDesignLang, setReportDesignLang] = useState<SupportedLang>('ar');
+  const [customPageLangTabs, setCustomPageLangTabs] = useState<Record<string, SupportedLang>>({});
+  const [showUiDictEditor, setShowUiDictEditor] = useState<boolean>(false);
+  const [uiDictSearch, setUiDictSearch] = useState<string>('');
+  const [translatingAdminKey, setTranslatingAdminKey] = useState<string | null>(null);
+  const [certDesignerTab, setCertDesignerTab] = useState<SupportedLang | 'bilingual'>('ar');
+  const [emailTplLangTab, setEmailTplLangTab] = useState<SupportedLang>('ar');
+
+  const [exportLangMode, setExportLangMode] = useState<PdfLanguageMode>(
+    () => draft.emailConfig?.defaultExportLangMode || 'auto'
+  );
+  const [certExportMode, setCertExportMode] = useState<PdfCertificateExportMode>(
+    () => draft.emailConfig?.defaultCertExportMode || 'single'
+  );
+  const [certDualSecondLang, setCertDualSecondLang] = useState<'th' | 'en'>(
+    () => draft.emailConfig?.defaultCertDualLang || 'th'
+  );
 
   const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
   const [submissionEmailMap, setSubmissionEmailMap] = useState<Record<string, string>>({});
@@ -1482,7 +1514,17 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
 
   useEffect(() => {
     if (settings) {
-      setDraft(normalizePdfReportSettings(settings));
+      const norm = normalizePdfReportSettings(settings);
+      setDraft(norm);
+      if (norm.emailConfig?.defaultExportLangMode) {
+        setExportLangMode(norm.emailConfig.defaultExportLangMode);
+      }
+      if (norm.emailConfig?.defaultCertExportMode) {
+        setCertExportMode(norm.emailConfig.defaultCertExportMode);
+      }
+      if (norm.emailConfig?.defaultCertDualLang) {
+        setCertDualSecondLang(norm.emailConfig.defaultCertDualLang);
+      }
     }
   }, [settings]);
 
@@ -1545,6 +1587,119 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       onUpdateSettings(next);
       return next;
     });
+  };
+
+  const handleSetExportLangMode = (mode: PdfLanguageMode) => {
+    setExportLangMode(mode);
+    updateDraft((p) => ({
+      ...p,
+      emailConfig: {
+        ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+        defaultExportLangMode: mode,
+      },
+    }));
+  };
+
+  const handleSetCertExportMode = (mode: PdfCertificateExportMode) => {
+    setCertExportMode(mode);
+    updateDraft((p) => ({
+      ...p,
+      emailConfig: {
+        ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+        defaultCertExportMode: mode,
+      },
+    }));
+  };
+
+  const handleSetCertDualSecondLang = (lang: 'th' | 'en') => {
+    setCertDualSecondLang(lang);
+    updateDraft((p) => ({
+      ...p,
+      emailConfig: {
+        ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+        defaultCertDualLang: lang,
+      },
+    }));
+  };
+
+  const resolveEmailTemplateForLang = (
+    emailCfg: NonNullable<PdfReportSettings['emailConfig']>,
+    docMode: 'certificate' | 'report' | 'both',
+    lang: SupportedLang
+  ): { subject: string; body: string } => {
+    const defCfg = DEFAULT_PDF_REPORT_SETTINGS.emailConfig!;
+    if (docMode === 'both') {
+      if (lang === 'th') {
+        return {
+          subject: (emailCfg.bothSubjectTh || '').trim() || defCfg.bothSubjectTh || emailCfg.bothSubject || defCfg.bothSubject!,
+          body: (emailCfg.bothBodyTh || '').trim() || defCfg.bothBodyTh || emailCfg.bothBody || defCfg.bothBody!,
+        };
+      }
+      if (lang === 'en') {
+        return {
+          subject: (emailCfg.bothSubjectEn || '').trim() || defCfg.bothSubjectEn || emailCfg.bothSubject || defCfg.bothSubject!,
+          body: (emailCfg.bothBodyEn || '').trim() || defCfg.bothBodyEn || emailCfg.bothBody || defCfg.bothBody!,
+        };
+      }
+      return {
+        subject: emailCfg.bothSubject || defCfg.bothSubject!,
+        body: emailCfg.bothBody || defCfg.bothBody!,
+      };
+    }
+    if (docMode === 'report') {
+      if (lang === 'th') {
+        return {
+          subject: (emailCfg.reportSubjectTh || '').trim() || defCfg.reportSubjectTh || emailCfg.reportSubject,
+          body: (emailCfg.reportBodyTh || '').trim() || defCfg.reportBodyTh || emailCfg.reportBody,
+        };
+      }
+      if (lang === 'en') {
+        return {
+          subject: (emailCfg.reportSubjectEn || '').trim() || defCfg.reportSubjectEn || emailCfg.reportSubject,
+          body: (emailCfg.reportBodyEn || '').trim() || defCfg.reportBodyEn || emailCfg.reportBody,
+        };
+      }
+      return {
+        subject: emailCfg.reportSubject,
+        body: emailCfg.reportBody,
+      };
+    }
+    // certificate
+    if (lang === 'th') {
+      return {
+        subject: (emailCfg.certSubjectTh || '').trim() || defCfg.certSubjectTh || emailCfg.certSubject,
+        body: (emailCfg.certBodyTh || '').trim() || defCfg.certBodyTh || emailCfg.certBody,
+      };
+    }
+    if (lang === 'en') {
+      return {
+        subject: (emailCfg.certSubjectEn || '').trim() || defCfg.certSubjectEn || emailCfg.certSubject,
+        body: (emailCfg.certBodyEn || '').trim() || defCfg.certBodyEn || emailCfg.certBody,
+      };
+    }
+    return {
+      subject: emailCfg.certSubject,
+      body: emailCfg.certBody,
+    };
+  };
+
+  const resolveLocalizedDocTypeLabel = (
+    docMode: 'certificate' | 'report' | 'both',
+    lang: SupportedLang
+  ): string => {
+    if (lang === 'th') {
+      if (docMode === 'both') return 'รายงานผลการประเมินฉบับสมบูรณ์และประกาศนียบัตร';
+      if (docMode === 'report') return 'รายงานผลการประเมินฉบับสมบูรณ์';
+      return 'ประกาศนียบัตรจบหลักสูตร';
+    }
+    if (lang === 'en') {
+      if (docMode === 'both') return 'Comprehensive Performance Report & Completion Certificate';
+      if (docMode === 'report') return 'Comprehensive Performance Report';
+      return 'Program Completion Certificate';
+    }
+    if (docMode === 'both') return 'تقرير الأداء الشامل وشهادة الإتمام';
+    if (docMode === 'report') return 'تقرير الأداء الشامل';
+    return 'شهادة إتمام البرنامج';
   };
 
   // Resolve currently inspected certificate configuration inside مصمم الشهادات
@@ -1789,7 +1944,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
     });
   };
 
-  const loadStudentSummaryForAdmin = async (targetReg: StudentRegistrant | null) => {
+  const loadStudentSummaryForAdmin = async (
+    targetReg: StudentRegistrant | null,
+    langOverride?: SupportedLang
+  ) => {
+    const effectiveLang =
+      langOverride || resolveStudentEffectiveLang(targetReg?.preferredLang, exportLangMode);
     let studentObj: {
       id: string;
       name: string;
@@ -1797,6 +1957,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       classroomId?: string;
       photoUrl?: string;
       handwrittenNameUrl?: string;
+      preferredLang?: SupportedLang;
     } = {
       id: '1001',
       name: 'أحمد بن سالم النموذجي',
@@ -1804,6 +1965,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       classroomId: activeScopeMeta.classroomIdForScope,
       photoUrl: activeCert.samplePhotoUrl || '',
       handwrittenNameUrl: activeCert.sampleHandwrittenNameUrl || '',
+      preferredLang: effectiveLang,
     };
     let stuPron: PracticeHistoryItem[] = [
       {
@@ -1858,6 +2020,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         classroomId: targetReg.classroomId,
         photoUrl: targetReg.photoUrl,
         handwrittenNameUrl: targetReg.handwrittenNameUrl,
+        preferredLang: effectiveLang,
       };
       if (webhookUrl) {
         const [sh, mh, dh, wh, ch, vp, att] = await Promise.all([
@@ -1901,6 +2064,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       catchHistory: stuCatch,
       videoLessons,
       videoProgressMap: stuVideo,
+      lang: effectiveLang,
+      pdfSettings: draft,
+      translations,
     });
   };
 
@@ -1911,7 +2077,20 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         selectedStudentId !== '__sample__'
           ? registrants.find((r) => r.id === selectedStudentId) || null
           : null;
-      const summary = await loadStudentSummaryForAdmin(targetReg);
+      const previewLang: SupportedLang =
+        subTab === 'report' && exportLangMode === 'auto' && !targetReg
+          ? reportDesignLang
+          : subTab === 'certificate' && exportLangMode === 'auto' && !targetReg
+          ? certDesignerTab === 'bilingual'
+            ? 'ar'
+            : certDesignerTab
+          : resolveStudentEffectiveLang(targetReg?.preferredLang, exportLangMode);
+      const effectiveCertMode: PdfCertificateExportMode =
+        subTab === 'certificate' && certDesignerTab === 'bilingual'
+          ? 'bilingual_one_page'
+          : certExportMode;
+
+      const summary = await loadStudentSummaryForAdmin(targetReg, previewLang);
 
       if (kind === 'report') {
         setPreviewDoc({
@@ -1922,6 +2101,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             pdfSettings: draft,
             platformTitle,
             homeLogoUrl,
+            lang: previewLang,
+            certExportMode: effectiveCertMode,
+            bilingualLang: certDualSecondLang,
           }),
         });
       } else {
@@ -1942,6 +2124,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             platformTitle,
             homeLogoUrl,
             certConfigOverride: subTab === 'certificate' ? activeCert : undefined,
+            lang: previewLang,
+            certExportMode: effectiveCertMode,
+            dualSecondLang: certDualSecondLang,
           }),
         });
       }
@@ -1966,50 +2151,66 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         selectedStudentId !== '__sample__'
           ? registrants.find((r) => r.id === selectedStudentId) || null
           : null;
-      const summary = await loadStudentSummaryForAdmin(targetReg);
+      const effLang = resolveStudentEffectiveLang(targetReg?.preferredLang, exportLangMode);
+      const summary = await loadStudentSummaryForAdmin(targetReg, effLang);
       const emailCfg =
         draft.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!;
-      const docHtml =
+
+      const pdfAttachments =
         kind === 'report'
-          ? buildFullReportHtml({
-              summary,
-              pdfSettings: draft,
-              platformTitle,
-              homeLogoUrl,
-            })
-          : buildCertificateHtml({
+          ? [
+              {
+                pdfHtml: buildFullReportHtml({
+                  summary,
+                  pdfSettings: draft,
+                  platformTitle,
+                  homeLogoUrl,
+                  lang: effLang,
+                  certExportMode,
+                  bilingualLang: certDualSecondLang,
+                }),
+                fileName: `${resolveReportUiLabel(draft, 'report_title_prefix', effLang)}_${summary.studentName}_${summary.studentId}`,
+              },
+            ]
+          : buildCertificatePdfItemsForStudent({
               summary,
               pdfSettings: draft,
               platformTitle,
               homeLogoUrl,
               certConfigOverride: subTab === 'certificate' ? activeCert : undefined,
-            });
-      const rawSubject =
-        kind === 'report' ? emailCfg.reportSubject : emailCfg.certSubject;
-      const rawBody =
-        kind === 'report' ? emailCfg.reportBody : emailCfg.certBody;
-      const subject = interpolateCertificatePlaceholders(rawSubject, summary);
-      const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
-      const fileName =
-        kind === 'report'
-          ? `تقرير_${summary.studentName}_${summary.studentId}`
-          : `شهادة_${summary.studentName}_${summary.studentId}`;
-      const docTypeLabel =
-        kind === 'report' ? 'تقرير الأداء الشامل' : 'شهادة إتمام البرنامج';
+              lang: effLang,
+              certExportMode,
+              dualSecondLang: certDualSecondLang,
+            }).map((item) => ({
+              pdfHtml: item.pdfHtml,
+              fileName: item.fileName,
+            }));
+
+      const tpl = resolveEmailTemplateForLang(emailCfg, kind, effLang);
+      const subject = interpolateCertificatePlaceholders(tpl.subject, summary);
+      const bodyText = interpolateCertificatePlaceholders(tpl.body, summary);
+      const docTypeLabel = resolveLocalizedDocTypeLabel(kind, effLang);
+      const rawTgTpl =
+        effLang === 'th'
+          ? emailCfg.telegramMessageTemplateTh ||
+            DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplateTh!
+          : effLang === 'en'
+          ? emailCfg.telegramMessageTemplateEn ||
+            DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplateEn!
+          : emailCfg.telegramMessageTemplate ||
+            DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!;
       const tgText = emailCfg.sendTelegramNotification
-        ? interpolateCertificatePlaceholders(
-            emailCfg.telegramMessageTemplate ||
-              DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
-            summary
-          ).replace(/\{\{نوع_المستند\}\}/g, docTypeLabel)
+        ? interpolateCertificatePlaceholders(rawTgTpl, summary).replace(
+            /\{\{نوع_المستند\}\}/g,
+            docTypeLabel
+          )
         : '';
 
       const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
         toEmail: cleanEmail,
         subject,
         bodyText,
-        pdfHtml: docHtml,
-        fileName,
+        pdfAttachments,
         attachPdf: emailCfg.attachPdf !== false,
         academyName: platformTitle || 'المنصة التعليمية',
         sendTelegram: Boolean(emailCfg.sendTelegramNotification && targetReg),
@@ -2028,12 +2229,13 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         attachPdfInTelegram: Boolean(emailCfg.attachPdfInTelegram),
         studentId: summary.studentId,
         studentName: summary.studentName,
+        docLang: effLang,
       });
 
       setStatusMsg({
         type: res.success ? 'success' : res.needsScriptUpdate ? 'warn' : 'error',
         text: res.success
-          ? `تم إرسال ${kind === 'report' ? 'تقرير التقييم الشامل' : 'شهادة إتمام البرنامج'} إلى (${cleanEmail}) ${res.pdfAttached ? 'مع مرفق PDF' : ''}! ${
+          ? `تم إرسال ${kind === 'report' ? 'تقرير التقييم الشامل' : 'شهادة إتمام البرنامج'} (${effLang.toUpperCase()}) إلى (${cleanEmail}) ${res.pdfAttached ? `مع ${res.pdfAttachedCount || 1} مرفق PDF` : ''}! ${
               typeof res.remainingQuota === 'number'
                 ? `(المتبقي من حصة الإرسال اليومية: ${res.remainingQuota})`
                 : ''
@@ -2046,10 +2248,28 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   };
 
   const appendCertToken = (token: string) => {
-    updateActiveCert((prevCert) => ({
-      ...prevCert,
-      bodyText: prevCert.bodyText ? `${prevCert.bodyText} ${token}` : token,
-    }));
+    updateActiveCert((prevCert) => {
+      if (certDesignerTab === 'bilingual') {
+        return {
+          ...prevCert,
+          bilingualSecondBodyText: prevCert.bilingualSecondBodyText
+            ? `${prevCert.bilingualSecondBodyText} ${token}`
+            : token,
+        };
+      }
+      if (certDesignerTab === 'th') {
+        const cur = prevCert.bodyTextTh || '';
+        return { ...prevCert, bodyTextTh: cur ? `${cur} ${token}` : token };
+      }
+      if (certDesignerTab === 'en') {
+        const cur = prevCert.bodyTextEn || '';
+        return { ...prevCert, bodyTextEn: cur ? `${cur} ${token}` : token };
+      }
+      return {
+        ...prevCert,
+        bodyText: prevCert.bodyText ? `${prevCert.bodyText} ${token}` : token,
+      };
+    });
   };
 
   return (
@@ -2101,7 +2321,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           </div>
         </div>
 
-        {/* Live Student Picker + Instant PDF Preview + Quick Email */}
+        {/* Live Student Picker + Admin Export Language/Cert Mode + Preview + Quick Email */}
         <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
@@ -2114,11 +2334,14 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 min-w-[200px] flex-1 sm:flex-initial"
               >
                 <option value="__sample__">طالب تجريبي (بيانات نموذجية للمعاينة)</option>
-                {registrants.map((reg) => (
-                  <option key={reg.id} value={reg.id}>
-                    {reg.name} (#{reg.id})
-                  </option>
-                ))}
+                {registrants.map((reg) => {
+                  const sLang = normalizeStudentLang(reg.preferredLang);
+                  return (
+                    <option key={reg.id} value={reg.id}>
+                      {reg.name} (#{reg.id}) [{sLang === 'th' ? 'ไทย' : sLang === 'en' ? 'EN' : 'عربي'}]
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -2141,6 +2364,75 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 {isPreviewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
                 <span>معاينة الشهادة (PDF)</span>
               </button>
+            </div>
+          </div>
+
+          {/* Admin-Exclusive Language & 3-Mode Certificate Export Controls Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-extrabold text-purple-900 flex items-center gap-1">
+                <Languages className="w-3.5 h-3.5 text-purple-600" />
+                <span>لغة التصدير والإرسال:</span>
+              </span>
+              {(
+                [
+                  { id: 'auto', label: 'تلقائي (لغة الطالب)' },
+                  { id: 'ar', label: '🇸🇦 العربية' },
+                  { id: 'th', label: '🇹🇭 ไทย' },
+                  { id: 'en', label: '🇬🇧 English' },
+                ] as { id: PdfLanguageMode; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleSetExportLangMode(m.id)}
+                  className={`px-2.5 py-1 rounded-lg font-extrabold border cursor-pointer transition-colors ${
+                    exportLangMode === m.id
+                      ? 'bg-purple-700 text-white border-purple-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-purple-50'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-extrabold text-amber-900 flex items-center gap-1">
+                <Award className="w-3.5 h-3.5 text-amber-600" />
+                <span>نمط الشهادة (للإدارة):</span>
+              </span>
+              {(
+                [
+                  { id: 'single', label: 'لغة واحدة' },
+                  { id: 'dual_separate', label: 'شهادتان (عربية أصل + لغة ثانية)' },
+                  { id: 'bilingual_one_page', label: 'صفحة واحدة بلغتين' },
+                ] as { id: PdfCertificateExportMode; label: string }[]
+              ).map((cm) => (
+                <button
+                  key={cm.id}
+                  type="button"
+                  onClick={() => handleSetCertExportMode(cm.id)}
+                  className={`px-2.5 py-1 rounded-lg font-extrabold border cursor-pointer transition-colors ${
+                    certExportMode === cm.id
+                      ? 'bg-amber-500 text-slate-950 border-amber-500'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+                  }`}
+                >
+                  {cm.label}
+                </button>
+              ))}
+              {certExportMode === 'dual_separate' && (
+                <select
+                  value={certDualSecondLang}
+                  onChange={(e) => handleSetCertDualSecondLang(e.target.value as 'th' | 'en')}
+                  title="اللغة الثانية الافتراضية للشهادة المرافقة للعربية"
+                  className="px-2 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-bold text-slate-800"
+                >
+                  <option value="th">الثانية: 🇹🇭 التايلاندية</option>
+                  <option value="en">الثانية: 🇬🇧 الإنجليزية</option>
+                </select>
+              )}
             </div>
           </div>
 
@@ -2570,41 +2862,153 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       {subTab === 'report' && (
         <div className="space-y-4">
           <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-            <h3 className="text-sm font-extrabold text-slate-900">
-              النصوص والهوية البصرية للتقرير الشامل (A4)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                النصوص والهوية البصرية للتقرير الشامل (A4)
+              </h3>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'ar', label: '🇸🇦 العربية' },
+                    { id: 'th', label: '🇹🇭 التايلاندية' },
+                    { id: 'en', label: '🇬🇧 الإنجليزية' },
+                  ] as { id: SupportedLang; label: string }[]
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setReportDesignLang(t.id)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border cursor-pointer transition-colors ${
+                      reportDesignLang === t.id
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={translatingAdminKey === 'report_headers' || !webhookUrl}
+                  onClick={async () => {
+                    setTranslatingAdminKey('report_headers');
+                    try {
+                      const [h1, h2, f1] = await Promise.all([
+                        translateTextWithPlaceholders(webhookUrl, draft.headerTitle, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, draft.headerSubtitle, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, draft.footerNote, ['th', 'en'], 'ar'),
+                      ]);
+                      updateDraft((p) => ({
+                        ...p,
+                        ...(h1.translations?.th ? { headerTitleTh: h1.translations.th } : {}),
+                        ...(h1.translations?.en ? { headerTitleEn: h1.translations.en } : {}),
+                        ...(h2.translations?.th ? { headerSubtitleTh: h2.translations.th } : {}),
+                        ...(h2.translations?.en ? { headerSubtitleEn: h2.translations.en } : {}),
+                        ...(f1.translations?.th ? { footerNoteTh: f1.translations.th } : {}),
+                        ...(f1.translations?.en ? { footerNoteEn: f1.translations.en } : {}),
+                      }));
+                      setStatusMsg({
+                        type: 'success',
+                        text: 'تمت ترجمة عنوان التقرير والوصف والتذييل للتايلاندية والإنجليزية بنجاح!',
+                      });
+                    } finally {
+                      setTranslatingAdminKey(null);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  {translatingAdminKey === 'report_headers' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="w-3.5 h-3.5" />
+                  )}
+                  <span>ترجمة تلقائية</span>
+                </button>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">العنوان الرئيسي للتقرير</label>
+                <label className="text-xs font-bold text-slate-700">
+                  العنوان الرئيسي للتقرير ({reportDesignLang.toUpperCase()})
+                </label>
                 <input
                   type="text"
-                  value={draft.headerTitle}
-                  onChange={(e) =>
-                    updateDraft((p) => ({ ...p, headerTitle: e.target.value }))
+                  dir={reportDesignLang === 'ar' ? 'rtl' : 'ltr'}
+                  value={
+                    reportDesignLang === 'th'
+                      ? draft.headerTitleTh || ''
+                      : reportDesignLang === 'en'
+                      ? draft.headerTitleEn || ''
+                      : draft.headerTitle
                   }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateDraft((p) =>
+                      reportDesignLang === 'th'
+                        ? { ...p, headerTitleTh: val }
+                        : reportDesignLang === 'en'
+                        ? { ...p, headerTitleEn: val }
+                        : { ...p, headerTitle: val }
+                    );
+                  }}
+                  placeholder={draft.headerTitle}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">العنوان الفرعي / الوصف</label>
+                <label className="text-xs font-bold text-slate-700">
+                  العنوان الفرعي / الوصف ({reportDesignLang.toUpperCase()})
+                </label>
                 <input
                   type="text"
-                  value={draft.headerSubtitle}
-                  onChange={(e) =>
-                    updateDraft((p) => ({ ...p, headerSubtitle: e.target.value }))
+                  dir={reportDesignLang === 'ar' ? 'rtl' : 'ltr'}
+                  value={
+                    reportDesignLang === 'th'
+                      ? draft.headerSubtitleTh || ''
+                      : reportDesignLang === 'en'
+                      ? draft.headerSubtitleEn || ''
+                      : draft.headerSubtitle
                   }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateDraft((p) =>
+                      reportDesignLang === 'th'
+                        ? { ...p, headerSubtitleTh: val }
+                        : reportDesignLang === 'en'
+                        ? { ...p, headerSubtitleEn: val }
+                        : { ...p, headerSubtitle: val }
+                    );
+                  }}
+                  placeholder={draft.headerSubtitle}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">تذييل الصفحة (Footer)</label>
+                <label className="text-xs font-bold text-slate-700">
+                  تذييل الصفحة (Footer — {reportDesignLang.toUpperCase()})
+                </label>
                 <input
                   type="text"
-                  value={draft.footerNote}
-                  onChange={(e) =>
-                    updateDraft((p) => ({ ...p, footerNote: e.target.value }))
+                  dir={reportDesignLang === 'ar' ? 'rtl' : 'ltr'}
+                  value={
+                    reportDesignLang === 'th'
+                      ? draft.footerNoteTh || ''
+                      : reportDesignLang === 'en'
+                      ? draft.footerNoteEn || ''
+                      : draft.footerNote
                   }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateDraft((p) =>
+                      reportDesignLang === 'th'
+                        ? { ...p, footerNoteTh: val }
+                        : reportDesignLang === 'en'
+                        ? { ...p, footerNoteEn: val }
+                        : { ...p, footerNote: val }
+                    );
+                  }}
+                  placeholder={draft.footerNote}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
                 />
               </div>
@@ -2626,6 +3030,179 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   <option value="slate">رمادي رسمي داكن</option>
                 </select>
               </div>
+            </div>
+
+            {/* Dedicated Translation Tab for Fixed Report UI Dictionary Strings */}
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowUiDictEditor((v) => !v)}
+                className="w-full p-3.5 flex items-center justify-between gap-2 text-right hover:bg-indigo-50/80 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Languages className="w-4 h-4 text-indigo-700 shrink-0" />
+                  <div>
+                    <div className="text-xs font-extrabold text-indigo-950">
+                      تبويب الترجمة الخاصة (عناوين الجداول والنصوص الثابتة داخل تقرير PDF)
+                    </div>
+                    <div className="text-[11px] text-indigo-800/80">
+                      مترجمة تلقائياً للتايلاندية والإنجليزية ({Object.keys(REPORT_UI_DICTIONARY).length} عبارة) — يمكنك تعديل أي مصطلح يدوياً من هنا.
+                    </div>
+                  </div>
+                </div>
+                {showUiDictEditor ? (
+                  <ChevronUp className="w-4 h-4 text-indigo-700 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-indigo-700 shrink-0" />
+                )}
+              </button>
+
+              {showUiDictEditor && (
+                <div className="p-3.5 pt-2 border-t border-indigo-200/80 bg-white space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={uiDictSearch}
+                      onChange={(e) => setUiDictSearch(e.target.value)}
+                      placeholder="بحث في العبارات الثابتة..."
+                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={translatingAdminKey === 'ui_dict' || !webhookUrl}
+                        onClick={async () => {
+                          const entries = Object.entries(REPORT_UI_DICTIONARY);
+                          setTranslatingAdminKey('ui_dict');
+                          try {
+                            const updated: Record<string, { ar?: string; th?: string; en?: string }> = {
+                              ...(draft.reportUiTranslations || {}),
+                            };
+                            for (let i = 0; i < entries.length; i += 6) {
+                              const slice = entries.slice(i, i + 6);
+                              await Promise.all(
+                                slice.map(async ([k, def]) => {
+                                  const srcAr = (updated[k]?.ar || '').trim() || def.ar;
+                                  const res = await translateTextWithPlaceholders(webhookUrl, srcAr, ['th', 'en'], 'ar');
+                                  if (res.success && res.translations) {
+                                    updated[k] = {
+                                      ...(updated[k] || {}),
+                                      ar: srcAr,
+                                      th: res.translations.th || updated[k]?.th || def.th,
+                                      en: res.translations.en || updated[k]?.en || def.en,
+                                    };
+                                  }
+                                })
+                              );
+                            }
+                            updateDraft((p) => ({ ...p, reportUiTranslations: updated }));
+                            setStatusMsg({
+                              type: 'success',
+                              text: 'تم تحديث جميع ترجمات عبارات التقرير عبر الترجمة الآلية بنجاح!',
+                            });
+                          } finally {
+                            setTranslatingAdminKey(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {translatingAdminKey === 'ui_dict' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Languages className="w-3.5 h-3.5" />
+                        )}
+                        <span>إعادة ترجمة القاموس تلقائياً</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateDraft((p) => ({ ...p, reportUiTranslations: {} }))}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>استعادة القاموس الافتراضي</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                    {Object.entries(REPORT_UI_DICTIONARY)
+                      .filter(([k, def]) => {
+                        const q = uiDictSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          k.toLowerCase().includes(q) ||
+                          def.ar.toLowerCase().includes(q) ||
+                          def.th.toLowerCase().includes(q) ||
+                          def.en.toLowerCase().includes(q) ||
+                          def.label.toLowerCase().includes(q)
+                        );
+                      })
+                      .map(([k, def]) => {
+                        const ov = draft.reportUiTranslations?.[k] || {};
+                        return (
+                          <div key={k} className="p-2.5 grid grid-cols-1 md:grid-cols-3 gap-2 items-center text-xs">
+                            <div>
+                              <div className="text-[10px] text-slate-400 font-mono">{def.label}</div>
+                              <input
+                                type="text"
+                                value={ov.ar ?? def.ar}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  updateDraft((p) => ({
+                                    ...p,
+                                    reportUiTranslations: {
+                                      ...(p.reportUiTranslations || {}),
+                                      [k]: { ...(p.reportUiTranslations?.[k] || {}), ar: v },
+                                    },
+                                  }));
+                                }}
+                                className="w-full px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] font-bold bg-slate-50"
+                              />
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-400">🇹🇭 ภาษาไทย</div>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={ov.th ?? def.th}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  updateDraft((p) => ({
+                                    ...p,
+                                    reportUiTranslations: {
+                                      ...(p.reportUiTranslations || {}),
+                                      [k]: { ...(p.reportUiTranslations?.[k] || {}), th: v },
+                                    },
+                                  }));
+                                }}
+                                className="w-full px-2.5 py-1 rounded-lg border border-indigo-200 text-[11px] bg-white"
+                              />
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-400">🇬🇧 English</div>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={ov.en ?? def.en}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  updateDraft((p) => ({
+                                    ...p,
+                                    reportUiTranslations: {
+                                      ...(p.reportUiTranslations || {}),
+                                      [k]: { ...(p.reportUiTranslations?.[k] || {}), en: v },
+                                    },
+                                  }));
+                                }}
+                                className="w-full px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -3012,51 +3589,157 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         </div>
                       ) : (
                         <>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                              <label className="text-[11px] font-bold text-slate-700">عنوان الصفحة</label>
-                              <input
-                                type="text"
-                                value={pg.title}
-                                onChange={(e) =>
-                                  handleUpdateCustomReportPage(pg.id, { title: e.target.value })
-                                }
-                                placeholder="مثال: مقدمة تقرير الأداء..."
-                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[11px] font-bold text-slate-700">تخطيط الصورة في الصفحة</label>
-                              <select
-                                value={pg.imageLayout || 'top'}
-                                onChange={(e) =>
-                                  handleUpdateCustomReportPage(pg.id, {
-                                    imageLayout: e.target.value as PdfCustomReportPage['imageLayout'],
-                                  })
-                                }
-                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                              >
-                                <option value="top">صورة أعلى الصفحة + نص أسفلها</option>
-                                <option value="background">الصورة كخلفية كاملة والنص فوقها</option>
-                                <option value="full">صورة بملء الصفحة (تصميم غلاف/خاتمة جاهز)</option>
-                              </select>
-                            </div>
-                          </div>
+                          {(() => {
+                            const pgLang: SupportedLang = customPageLangTabs[pg.id] || 'ar';
+                            const isTransPg = translatingAdminKey === `cpage_${pg.id}`;
+                            return (
+                              <>
+                                <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200">
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[10px] font-bold text-slate-500 ml-1">لغة الصفحة:</span>
+                                    {(
+                                      [
+                                        { id: 'ar', label: '🇸🇦 عربي' },
+                                        { id: 'th', label: '🇹🇭 ไทย' },
+                                        { id: 'en', label: '🇬🇧 EN' },
+                                      ] as { id: SupportedLang; label: string }[]
+                                    ).map((lTab) => (
+                                      <button
+                                        key={lTab.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setCustomPageLangTabs((prev) => ({
+                                            ...prev,
+                                            [pg.id]: lTab.id,
+                                          }))
+                                        }
+                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold cursor-pointer ${
+                                          pgLang === lTab.id
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {lTab.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={isTransPg || !webhookUrl}
+                                    onClick={async () => {
+                                      setTranslatingAdminKey(`cpage_${pg.id}`);
+                                      try {
+                                        const [tRes, bRes] = await Promise.all([
+                                          pg.title?.trim()
+                                            ? translateTextWithPlaceholders(webhookUrl, pg.title, ['th', 'en'], 'ar')
+                                            : Promise.resolve({ success: true, translations: {} as Record<string, string> }),
+                                          pg.bodyText?.trim()
+                                            ? translateTextWithPlaceholders(webhookUrl, pg.bodyText, ['th', 'en'], 'ar')
+                                            : Promise.resolve({ success: true, translations: {} as Record<string, string> }),
+                                        ]);
+                                        handleUpdateCustomReportPage(pg.id, {
+                                          ...(tRes.translations?.th ? { titleTh: tRes.translations.th } : {}),
+                                          ...(tRes.translations?.en ? { titleEn: tRes.translations.en } : {}),
+                                          ...(bRes.translations?.th ? { bodyTextTh: bRes.translations.th } : {}),
+                                          ...(bRes.translations?.en ? { bodyTextEn: bRes.translations.en } : {}),
+                                        });
+                                        setStatusMsg({
+                                          type: 'success',
+                                          text: 'تمت ترجمة عنوان ومحتوى الصفحة المخصصة مع الحفاظ على المتغيرات!',
+                                        });
+                                      } finally {
+                                        setTranslatingAdminKey(null);
+                                      }
+                                    }}
+                                    className="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isTransPg ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Languages className="w-3 h-3" />
+                                    )}
+                                    <span>ترجمة تلقائية</span>
+                                  </button>
+                                </div>
 
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-bold text-slate-700">
-                              محتوى النص في الصفحة (يمكن تركه فارغاً إذا كانت صورة غلاف جاهزة)
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={pg.bodyText}
-                              onChange={(e) =>
-                                handleUpdateCustomReportPage(pg.id, { bodyText: e.target.value })
-                              }
-                              placeholder="اكتب المقدمة أو الكلمة الختامية هنا..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed"
-                            />
-                          </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div className="space-y-1">
+                                    <label className="text-[11px] font-bold text-slate-700">
+                                      عنوان الصفحة ({pgLang.toUpperCase()})
+                                    </label>
+                                    <input
+                                      type="text"
+                                      dir={pgLang === 'ar' ? 'rtl' : 'ltr'}
+                                      value={
+                                        pgLang === 'th'
+                                          ? pg.titleTh || ''
+                                          : pgLang === 'en'
+                                          ? pg.titleEn || ''
+                                          : pg.title
+                                      }
+                                      onChange={(e) =>
+                                        handleUpdateCustomReportPage(
+                                          pg.id,
+                                          pgLang === 'th'
+                                            ? { titleTh: e.target.value }
+                                            : pgLang === 'en'
+                                            ? { titleEn: e.target.value }
+                                            : { title: e.target.value }
+                                        )
+                                      }
+                                      placeholder={pg.title || 'مثال: مقدمة تقرير الأداء...'}
+                                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                                    />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <label className="text-[11px] font-bold text-slate-700">تخطيط الصورة في الصفحة</label>
+                                    <select
+                                      value={pg.imageLayout || 'top'}
+                                      onChange={(e) =>
+                                        handleUpdateCustomReportPage(pg.id, {
+                                          imageLayout: e.target.value as PdfCustomReportPage['imageLayout'],
+                                        })
+                                      }
+                                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                                    >
+                                      <option value="top">صورة أعلى الصفحة + نص أسفلها</option>
+                                      <option value="background">الصورة كخلفية كاملة والنص فوقها</option>
+                                      <option value="full">صورة بملء الصفحة (تصميم غلاف/خاتمة جاهز)</option>
+                                    </select>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                  <label className="text-[11px] font-bold text-slate-700">
+                                    محتوى النص في الصفحة ({pgLang.toUpperCase()} — يمكن تركه فارغاً إذا كانت صورة غلاف جاهزة)
+                                  </label>
+                                  <textarea
+                                    rows={3}
+                                    dir={pgLang === 'ar' ? 'rtl' : 'ltr'}
+                                    value={
+                                      pgLang === 'th'
+                                        ? pg.bodyTextTh || ''
+                                        : pgLang === 'en'
+                                        ? pg.bodyTextEn || ''
+                                        : pg.bodyText
+                                    }
+                                    onChange={(e) =>
+                                      handleUpdateCustomReportPage(
+                                        pg.id,
+                                        pgLang === 'th'
+                                          ? { bodyTextTh: e.target.value }
+                                          : pgLang === 'en'
+                                          ? { bodyTextEn: e.target.value }
+                                          : { bodyText: e.target.value }
+                                      )
+                                    }
+                                    placeholder={pg.bodyText || 'اكتب المقدمة أو الكلمة الختامية هنا...'}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed"
+                                  />
+                                </div>
+                              </>
+                            );
+                          })()}
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div className="space-y-1">
@@ -3467,6 +4150,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               photoUrl: selectedReg.photoUrl || '',
               handwrittenNameUrl: selectedReg.handwrittenNameUrl || '',
               email: selectedReg.email || '',
+              preferredLang: normalizeStudentLang(selectedReg.preferredLang),
             });
             setStatusMsg({
               type: res.success ? 'success' : res.needsScriptUpdate ? 'warn' : 'error',
@@ -3504,14 +4188,36 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           activeScopeMeta.classroomIdForScope || selectedReg?.classroomId
         ).activeClassroom;
 
+        const previewDisplayLang: SupportedLang =
+          certDesignerTab === 'bilingual' ? 'ar' : certDesignerTab;
+        const previewProgName =
+          previewDisplayLang === 'th'
+            ? scopedProgObj?.nameTh || scopedProgObj?.name || 'Program'
+            : previewDisplayLang === 'en'
+            ? scopedProgObj?.nameEn || scopedProgObj?.name || 'Program'
+            : scopedProgObj?.name || 'البرنامج التدريبي';
+        const previewClsName =
+          previewDisplayLang === 'th'
+            ? scopedClsObj?.nameTh || scopedClsObj?.name || 'Classroom'
+            : previewDisplayLang === 'en'
+            ? scopedClsObj?.nameEn || scopedClsObj?.name || 'Classroom'
+            : scopedClsObj?.name || 'الفصل الأساسي';
+
         const miniSummary = {
           studentId: selectedReg?.id || '1001',
           studentName: selectedReg?.name || 'أحمد بن سالم النموذجي',
-          programName: scopedProgObj?.name || 'البرنامج التدريبي',
-          classroomName: scopedClsObj?.name || 'الفصل الأساسي',
+          programName: previewProgName,
+          classroomName: previewClsName,
           overallPct: 94,
-          gradeLabelAr: 'ممتاز',
-          issuedDateFormatted: new Date().toLocaleDateString('ar-SA'),
+          gradeLabelAr:
+            previewDisplayLang === 'th'
+              ? 'ดีเยี่ยม'
+              : previewDisplayLang === 'en'
+              ? 'Excellent'
+              : 'ممتاز',
+          issuedDateFormatted: new Date().toLocaleDateString(
+            previewDisplayLang === 'th' ? 'th-TH' : previewDisplayLang === 'en' ? 'en-US' : 'ar-SA'
+          ),
           attendanceList: Array(12).fill({}),
           completedScheduledLessons: 24,
         };
@@ -3540,6 +4246,55 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   ))}
               </React.Fragment>
             ));
+
+        const activeCertSubjectForTab =
+          certDesignerTab === 'th'
+            ? activeCert.subjectTextTh ?? DEFAULT_PDF_REPORT_SETTINGS.certificate.subjectTextTh ?? activeCert.subjectText
+            : certDesignerTab === 'en'
+            ? activeCert.subjectTextEn ?? DEFAULT_PDF_REPORT_SETTINGS.certificate.subjectTextEn ?? activeCert.subjectText
+            : activeCert.subjectText;
+        const activeCertBodyForTab =
+          certDesignerTab === 'th'
+            ? activeCert.bodyTextTh ?? DEFAULT_PDF_REPORT_SETTINGS.certificate.bodyTextTh ?? activeCert.bodyText
+            : certDesignerTab === 'en'
+            ? activeCert.bodyTextEn ?? DEFAULT_PDF_REPORT_SETTINGS.certificate.bodyTextEn ?? activeCert.bodyText
+            : activeCert.bodyText;
+        const activeCertSubjectSizeForTab =
+          certDesignerTab === 'th'
+            ? activeCert.subjectFontSizeTh ?? activeCert.subjectFontSize
+            : certDesignerTab === 'en'
+            ? activeCert.subjectFontSizeEn ?? activeCert.subjectFontSize
+            : activeCert.subjectFontSize;
+        const activeCertSubjectAlignForTab: PdfTextAlign =
+          certDesignerTab === 'th'
+            ? activeCert.subjectAlignTh ?? 'center'
+            : certDesignerTab === 'en'
+            ? activeCert.subjectAlignEn ?? 'center'
+            : activeCert.subjectAlign;
+        const activeCertBodySizeForTab =
+          certDesignerTab === 'th'
+            ? activeCert.bodyFontSizeTh ?? activeCert.bodyFontSize
+            : certDesignerTab === 'en'
+            ? activeCert.bodyFontSizeEn ?? activeCert.bodyFontSize
+            : activeCert.bodyFontSize;
+        const activeCertBodyAlignForTab: PdfTextAlign =
+          certDesignerTab === 'th'
+            ? activeCert.bodyAlignTh ?? 'center'
+            : certDesignerTab === 'en'
+            ? activeCert.bodyAlignEn ?? 'center'
+            : activeCert.bodyAlign;
+
+        const bilingualSecondLangCur: 'th' | 'en' = activeCert.bilingualSecondLang || 'th';
+        const bilingualSecondSubjectPreview =
+          (activeCert.bilingualSecondSubjectText || '').trim() ||
+          (bilingualSecondLangCur === 'en'
+            ? activeCert.subjectTextEn || DEFAULT_PDF_REPORT_SETTINGS.certificate.subjectTextEn || ''
+            : activeCert.subjectTextTh || DEFAULT_PDF_REPORT_SETTINGS.certificate.subjectTextTh || '');
+        const bilingualSecondBodyPreview =
+          (activeCert.bilingualSecondBodyText || '').trim() ||
+          (bilingualSecondLangCur === 'en'
+            ? activeCert.bodyTextEn || DEFAULT_PDF_REPORT_SETTINGS.certificate.bodyTextEn || ''
+            : activeCert.bodyTextTh || DEFAULT_PDF_REPORT_SETTINGS.certificate.bodyTextTh || '');
 
         const flowSignatures = activeCert.signatures.filter((s) => !s.freePosition);
         const freeSignatures = activeCert.signatures.filter((s) => Boolean(s.freePosition));
@@ -3770,253 +4525,477 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Subject Title Controls + Vertical Shift */}
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-slate-800">عنوان الشهادة</span>
-                <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
-                  <span className="text-[11px] font-bold text-slate-600">موضع العنوان (عمودي):</span>
+            {/* Certificate Designer Language & Bilingual Mode Tabs */}
+            <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-extrabold text-indigo-950 flex items-center gap-1 ml-1">
+                  <Languages className="w-4 h-4 text-indigo-600" />
+                  <span>لغة تصميم الشهادة:</span>
+                </span>
+                {(
+                  [
+                    { id: 'ar', label: '🇸🇦 العربية (الأصل)' },
+                    { id: 'th', label: '🇹🇭 التايلاندية' },
+                    { id: 'en', label: '🇬🇧 الإنجليزية' },
+                    { id: 'bilingual', label: '🌐 ثنائية اللغة (صفحة واحدة)' },
+                  ] as { id: SupportedLang | 'bilingual'; label: string }[]
+                ).map((ct) => (
                   <button
+                    key={ct.id}
                     type="button"
-                    onClick={() =>
-                      updateActiveCert((c) => ({
-                        ...c,
-                        subjectOffsetY: (c.subjectOffsetY || 0) - 6,
-                      }))
-                    }
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <ArrowUp className="w-3 h-3" />
-                    <span>أعلى</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveCert((c) => ({
-                        ...c,
-                        subjectOffsetY: (c.subjectOffsetY || 0) + 6,
-                      }))
-                    }
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <ArrowDown className="w-3 h-3" />
-                    <span>أسفل</span>
-                  </button>
-                  <input
-                    type="number"
-                    value={activeCert.subjectOffsetY || 0}
-                    onChange={(e) =>
-                      updateActiveCert((c) => ({
-                        ...c,
-                        subjectOffsetY: Number(e.target.value) || 0,
-                      }))
-                    }
-                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
-                    title="إزاحة العنوان بالبكسل (px)"
-                  />
-                  {(activeCert.subjectOffsetY || 0) !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateActiveCert((c) => ({ ...c, subjectOffsetY: 0 }))
-                      }
-                      className="text-[10px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
-                    >
-                      تصفير
-                    </button>
-                  )}
-                </div>
-              </div>
-              <input
-                type="text"
-                value={activeCert.subjectText}
-                onChange={(e) =>
-                  updateActiveCert((c) => ({ ...c, subjectText: e.target.value }))
-                }
-                className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
-              />
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <select
-                  value={activeCert.subjectFontFamily}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({
-                      ...c,
-                      subjectFontFamily: e.target.value as PdfFontFamily,
-                    }))
-                  }
-                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
-                >
-                  <option value="Amiri">خط Amiri (نسخ كلاسيكي)</option>
-                  <option value="Aref Ruqaa">خط Aref Ruqaa (رقعة)</option>
-                  <option value="Cairo">خط Cairo (حديث)</option>
-                </select>
-                <input
-                  type="number"
-                  value={activeCert.subjectFontSize}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({
-                      ...c,
-                      subjectFontSize: Number(e.target.value) || 32,
-                    }))
-                  }
-                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
-                  title="حجم الخط"
-                />
-                <select
-                  value={activeCert.subjectAlign}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({
-                      ...c,
-                      subjectAlign: e.target.value as PdfTextAlign,
-                    }))
-                  }
-                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
-                >
-                  <option value="center">توسيط</option>
-                  <option value="right">محاذاة لليمين</option>
-                  <option value="left">محاذاة لليسار</option>
-                </select>
-                <input
-                  type="color"
-                  value={activeCert.subjectColor}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({ ...c, subjectColor: e.target.value }))
-                  }
-                  className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
-                />
-              </div>
-            </div>
-
-            {/* Body Text Controls + Vertical Shift + Placeholders + Handwritten Name Image Size */}
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-slate-800">نص الشهادة التلقائي</span>
-                <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
-                  <span className="text-[11px] font-bold text-slate-600">موضع النص (عمودي):</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveCert((c) => ({
-                        ...c,
-                        bodyOffsetY: (c.bodyOffsetY || 0) - 6,
-                      }))
-                    }
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <ArrowUp className="w-3 h-3" />
-                    <span>أعلى</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveCert((c) => ({
-                        ...c,
-                        bodyOffsetY: (c.bodyOffsetY || 0) + 6,
-                      }))
-                    }
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <ArrowDown className="w-3 h-3" />
-                    <span>أسفل</span>
-                  </button>
-                  <input
-                    type="number"
-                    value={activeCert.bodyOffsetY || 0}
-                    onChange={(e) =>
-                      updateActiveCert((c) => ({
-                        ...c,
-                        bodyOffsetY: Number(e.target.value) || 0,
-                      }))
-                    }
-                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
-                    title="إزاحة النص بالبكسل (px)"
-                  />
-                  {(activeCert.bodyOffsetY || 0) !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateActiveCert((c) => ({ ...c, bodyOffsetY: 0 }))
-                      }
-                      className="text-[10px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
-                    >
-                      تصفير
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {CERT_PLACEHOLDERS.map((tok) => (
-                  <button
-                    key={tok.token}
-                    type="button"
-                    onClick={() => appendCertToken(tok.token)}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                      tok.token === '{{صورة_الاسم}}'
-                        ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border-emerald-300'
-                        : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
+                    onClick={() => setCertDesignerTab(ct.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                      certDesignerTab === ct.id
+                        ? ct.id === 'bilingual'
+                          ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs'
+                          : 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
                     }`}
                   >
-                    + {tok.label}
+                    {ct.label}
                   </button>
                 ))}
               </div>
-              <textarea
-                rows={4}
-                value={activeCert.bodyText}
-                onChange={(e) =>
-                  updateActiveCert((c) => ({ ...c, bodyText: e.target.value }))
-                }
-                className="w-full p-3 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
-              />
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <select
-                  value={activeCert.bodyFontFamily}
-                  onChange={(e) =>
+
+              <button
+                type="button"
+                disabled={translatingAdminKey === 'cert_texts' || !webhookUrl}
+                onClick={async () => {
+                  setTranslatingAdminKey('cert_texts');
+                  try {
+                    const [sRes, bRes] = await Promise.all([
+                      translateTextWithPlaceholders(webhookUrl, activeCert.subjectText, ['th', 'en'], 'ar'),
+                      translateTextWithPlaceholders(webhookUrl, activeCert.bodyText, ['th', 'en'], 'ar'),
+                    ]);
                     updateActiveCert((c) => ({
                       ...c,
-                      bodyFontFamily: e.target.value as PdfFontFamily,
-                    }))
+                      ...(sRes.translations?.th ? { subjectTextTh: sRes.translations.th } : {}),
+                      ...(sRes.translations?.en ? { subjectTextEn: sRes.translations.en } : {}),
+                      ...(bRes.translations?.th ? { bodyTextTh: bRes.translations.th } : {}),
+                      ...(bRes.translations?.en ? { bodyTextEn: bRes.translations.en } : {}),
+                    }));
+                    setStatusMsg({
+                      type: 'success',
+                      text: 'تمت ترجمة عنوان ونص الشهادة إلى التايلاندية والإنجليزية مع الحفاظ على المتغيرات {{...}}!',
+                    });
+                  } finally {
+                    setTranslatingAdminKey(null);
                   }
-                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
-                >
-                  <option value="Cairo">خط Cairo</option>
-                  <option value="Amiri">خط Amiri</option>
-                  <option value="Aref Ruqaa">خط Aref Ruqaa</option>
-                </select>
-                <input
-                  type="number"
-                  value={activeCert.bodyFontSize}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({
-                      ...c,
-                      bodyFontSize: Number(e.target.value) || 18,
-                    }))
-                  }
-                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
-                />
-                <select
-                  value={activeCert.bodyAlign}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({
-                      ...c,
-                      bodyAlign: e.target.value as PdfTextAlign,
-                    }))
-                  }
-                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
-                >
-                  <option value="center">توسيط</option>
-                  <option value="right">محاذاة لليمين</option>
-                  <option value="left">محاذاة لليسار</option>
-                </select>
-                <input
-                  type="color"
-                  value={activeCert.bodyColor}
-                  onChange={(e) =>
-                    updateActiveCert((c) => ({ ...c, bodyColor: e.target.value }))
-                  }
-                  className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
-                />
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {translatingAdminKey === 'cert_texts' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Languages className="w-3.5 h-3.5" />
+                )}
+                <span>ترجمة تلقائية للتايلاندية والإنجليزية</span>
+              </button>
+            </div>
+
+            {certDesignerTab === 'bilingual' ? (
+              <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-300 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs sm:text-sm font-extrabold text-amber-950">
+                      إعدادات الشهادة ثنائية اللغة في صفحة واحدة (العربية + اللغة الثانية أسفلها)
+                    </div>
+                    <p className="text-[11px] text-amber-900/80 mt-0.5">
+                      النصف العلوي يعرض النص العربي الأصلي، والنصف السفلي يعرض نص اللغة الثانية على نفس الخلفية والأختام.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-amber-950">اللغة الثانية:</span>
+                    <select
+                      value={bilingualSecondLangCur}
+                      onChange={(e) =>
+                        updateActiveCert((c) => ({
+                          ...c,
+                          bilingualSecondLang: e.target.value as 'th' | 'en',
+                        }))
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-extrabold"
+                    >
+                      <option value="th">🇹🇭 التايلاندية (ภาษาไทย)</option>
+                      <option value="en">🇬🇧 الإنجليزية (English)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      عنوان اللغة الثانية (يترك فارغاً لاستخدام عنوان {bilingualSecondLangCur.toUpperCase()} تلقائياً)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={activeCert.bilingualSecondSubjectText || ''}
+                      onChange={(e) =>
+                        updateActiveCert((c) => ({
+                          ...c,
+                          bilingualSecondSubjectText: e.target.value,
+                        }))
+                      }
+                      placeholder={bilingualSecondSubjectPreview}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">حجم خط النص الثاني (px)</label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={28}
+                        value={activeCert.bilingualSecondFontSize ?? 14}
+                        onChange={(e) =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            bilingualSecondFontSize: Number(e.target.value) || 14,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">الإزاحة العمودية (px)</label>
+                      <input
+                        type="number"
+                        value={activeCert.bilingualSecondOffsetY ?? 0}
+                        onChange={(e) =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            bilingualSecondOffsetY: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {CERT_PLACEHOLDERS.map((tok) => (
+                      <button
+                        key={tok.token}
+                        type="button"
+                        onClick={() => appendCertToken(tok.token)}
+                        className="px-2 py-0.5 rounded-lg border bg-white hover:bg-amber-100 text-amber-950 border-amber-300 text-[10px] font-bold cursor-pointer"
+                      >
+                        + {tok.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="text-xs font-bold text-slate-700 block">
+                    نص اللغة الثانية (يترك فارغاً لاستخدام نص {bilingualSecondLangCur.toUpperCase()} تلقائياً)
+                  </label>
+                  <textarea
+                    rows={3}
+                    dir="ltr"
+                    value={activeCert.bilingualSecondBodyText || ''}
+                    onChange={(e) =>
+                      updateActiveCert((c) => ({
+                        ...c,
+                        bilingualSecondBodyText: e.target.value,
+                      }))
+                    }
+                    placeholder={bilingualSecondBodyPreview}
+                    className="w-full p-3 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
+                  />
+                </div>
               </div>
+            ) : (
+              <>
+                {/* Subject Title Controls + Vertical Shift */}
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-800">
+                      عنوان الشهادة ({certDesignerTab === 'th' ? 'التايلاندية' : certDesignerTab === 'en' ? 'الإنجليزية' : 'العربية'})
+                    </span>
+                    <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
+                      <span className="text-[11px] font-bold text-slate-600">موضع العنوان (عمودي):</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            subjectOffsetY: (c.subjectOffsetY || 0) - 6,
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                        <span>أعلى</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            subjectOffsetY: (c.subjectOffsetY || 0) + 6,
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                        <span>أسفل</span>
+                      </button>
+                      <input
+                        type="number"
+                        value={activeCert.subjectOffsetY || 0}
+                        onChange={(e) =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            subjectOffsetY: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="w-14 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
+                        title="إزاحة العنوان بالبكسل (px)"
+                      />
+                      {(activeCert.subjectOffsetY || 0) !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateActiveCert((c) => ({ ...c, subjectOffsetY: 0 }))
+                          }
+                          className="text-[10px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
+                        >
+                          تصفير
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    dir={certDesignerTab === 'ar' ? 'rtl' : 'ltr'}
+                    value={activeCertSubjectForTab}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      updateActiveCert((c) =>
+                        certDesignerTab === 'th'
+                          ? { ...c, subjectTextTh: v }
+                          : certDesignerTab === 'en'
+                          ? { ...c, subjectTextEn: v }
+                          : { ...c, subjectText: v }
+                      );
+                    }}
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                  />
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <select
+                      value={activeCert.subjectFontFamily}
+                      onChange={(e) =>
+                        updateActiveCert((c) => ({
+                          ...c,
+                          subjectFontFamily: e.target.value as PdfFontFamily,
+                        }))
+                      }
+                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                    >
+                      <option value="Amiri">خط Amiri (نسخ كلاسيكي)</option>
+                      <option value="Aref Ruqaa">خط Aref Ruqaa (رقعة)</option>
+                      <option value="Cairo">خط Cairo (حديث)</option>
+                    </select>
+                    <input
+                      type="number"
+                      value={activeCertSubjectSizeForTab}
+                      onChange={(e) => {
+                        const sz = Number(e.target.value) || 32;
+                        updateActiveCert((c) =>
+                          certDesignerTab === 'th'
+                            ? { ...c, subjectFontSizeTh: sz }
+                            : certDesignerTab === 'en'
+                            ? { ...c, subjectFontSizeEn: sz }
+                            : { ...c, subjectFontSize: sz }
+                        );
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
+                      title="حجم الخط"
+                    />
+                    <select
+                      value={activeCertSubjectAlignForTab}
+                      onChange={(e) => {
+                        const al = e.target.value as PdfTextAlign;
+                        updateActiveCert((c) =>
+                          certDesignerTab === 'th'
+                            ? { ...c, subjectAlignTh: al }
+                            : certDesignerTab === 'en'
+                            ? { ...c, subjectAlignEn: al }
+                            : { ...c, subjectAlign: al }
+                        );
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                    >
+                      <option value="center">توسيط</option>
+                      <option value="right">محاذاة لليمين</option>
+                      <option value="left">محاذاة لليسار</option>
+                    </select>
+                    <input
+                      type="color"
+                      value={activeCert.subjectColor}
+                      onChange={(e) =>
+                        updateActiveCert((c) => ({ ...c, subjectColor: e.target.value }))
+                      }
+                      className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Body Text Controls + Vertical Shift + Placeholders + Handwritten Name Image Size */}
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-800">
+                      نص الشهادة التلقائي ({certDesignerTab === 'th' ? 'التايلاندية' : certDesignerTab === 'en' ? 'الإنجليزية' : 'العربية'})
+                    </span>
+                    <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
+                      <span className="text-[11px] font-bold text-slate-600">موضع النص (عمودي):</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            bodyOffsetY: (c.bodyOffsetY || 0) - 6,
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                        <span>أعلى</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            bodyOffsetY: (c.bodyOffsetY || 0) + 6,
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                        <span>أسفل</span>
+                      </button>
+                      <input
+                        type="number"
+                        value={activeCert.bodyOffsetY || 0}
+                        onChange={(e) =>
+                          updateActiveCert((c) => ({
+                            ...c,
+                            bodyOffsetY: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="w-14 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] font-mono text-center"
+                        title="إزاحة النص بالبكسل (px)"
+                      />
+                      {(activeCert.bodyOffsetY || 0) !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateActiveCert((c) => ({ ...c, bodyOffsetY: 0 }))
+                          }
+                          className="text-[10px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
+                        >
+                          تصفير
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CERT_PLACEHOLDERS.map((tok) => (
+                      <button
+                        key={tok.token}
+                        type="button"
+                        onClick={() => appendCertToken(tok.token)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          tok.token === '{{صورة_الاسم}}'
+                            ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border-emerald-300'
+                            : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
+                        }`}
+                      >
+                        + {tok.label}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    rows={4}
+                    dir={certDesignerTab === 'ar' ? 'rtl' : 'ltr'}
+                    value={activeCertBodyForTab}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      updateActiveCert((c) =>
+                        certDesignerTab === 'th'
+                          ? { ...c, bodyTextTh: v }
+                          : certDesignerTab === 'en'
+                          ? { ...c, bodyTextEn: v }
+                          : { ...c, bodyText: v }
+                      );
+                    }}
+                    className="w-full p-3 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
+                  />
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <select
+                      value={activeCert.bodyFontFamily}
+                      onChange={(e) =>
+                        updateActiveCert((c) => ({
+                          ...c,
+                          bodyFontFamily: e.target.value as PdfFontFamily,
+                        }))
+                      }
+                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                    >
+                      <option value="Cairo">خط Cairo</option>
+                      <option value="Amiri">خط Amiri</option>
+                      <option value="Aref Ruqaa">خط Aref Ruqaa</option>
+                    </select>
+                    <input
+                      type="number"
+                      value={activeCertBodySizeForTab}
+                      onChange={(e) => {
+                        const sz = Number(e.target.value) || 18;
+                        updateActiveCert((c) =>
+                          certDesignerTab === 'th'
+                            ? { ...c, bodyFontSizeTh: sz }
+                            : certDesignerTab === 'en'
+                            ? { ...c, bodyFontSizeEn: sz }
+                            : { ...c, bodyFontSize: sz }
+                        );
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-mono"
+                    />
+                    <select
+                      value={activeCertBodyAlignForTab}
+                      onChange={(e) => {
+                        const al = e.target.value as PdfTextAlign;
+                        updateActiveCert((c) =>
+                          certDesignerTab === 'th'
+                            ? { ...c, bodyAlignTh: al }
+                            : certDesignerTab === 'en'
+                            ? { ...c, bodyAlignEn: al }
+                            : { ...c, bodyAlign: al }
+                        );
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
+                    >
+                      <option value="center">توسيط</option>
+                      <option value="right">محاذاة لليمين</option>
+                      <option value="left">محاذاة لليسار</option>
+                    </select>
+                    <input
+                      type="color"
+                      value={activeCert.bodyColor}
+                      onChange={(e) =>
+                        updateActiveCert((c) => ({ ...c, bodyColor: e.target.value }))
+                      }
+                      className="w-full h-9 rounded-xl border border-slate-300 bg-white cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
 
               {/* Handwritten Name Image Size Controls */}
               <div className="p-3 rounded-xl bg-white border border-emerald-200 space-y-2.5">
@@ -4624,30 +5603,57 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       <div className="absolute inset-2 border-4 border-double border-amber-700 outline outline-1 outline-emerald-800 pointer-events-none" />
                     )}
 
-                    <div className="relative z-10 h-full flex flex-col justify-between gap-1 pointer-events-none">
+                    <div
+                      dir={previewDisplayLang === 'ar' ? 'rtl' : 'ltr'}
+                      className="relative z-10 h-full flex flex-col justify-between gap-1 pointer-events-none"
+                    >
                       <div
                         style={{
-                          fontFamily: activeCert.subjectFontFamily,
-                          fontSize: `${Math.max(10, Math.round(activeCert.subjectFontSize * 0.5))}px`,
-                          textAlign: activeCert.subjectAlign,
+                          fontFamily:
+                            previewDisplayLang === 'th'
+                              ? `'Noto Sans Thai', ${activeCert.subjectFontFamily}`
+                              : activeCert.subjectFontFamily,
+                          fontSize: `${Math.max(10, Math.round(activeCertSubjectSizeForTab * 0.5))}px`,
+                          textAlign: activeCertSubjectAlignForTab,
                           color: activeCert.subjectColor,
                           transform: `translateY(${Math.round((activeCert.subjectOffsetY || 0) * 0.5)}px)`,
                         }}
                         className="font-bold leading-tight shrink-0"
                       >
-                        {renderMiniLineSegments(activeCert.subjectText)}
+                        {renderMiniLineSegments(activeCertSubjectForTab)}
                       </div>
                       <div
                         style={{
-                          fontFamily: activeCert.bodyFontFamily,
-                          fontSize: `${Math.max(7, Math.round(activeCert.bodyFontSize * 0.52))}px`,
-                          textAlign: activeCert.bodyAlign,
+                          fontFamily:
+                            previewDisplayLang === 'th'
+                              ? `'Noto Sans Thai', ${activeCert.bodyFontFamily}`
+                              : activeCert.bodyFontFamily,
+                          fontSize: `${Math.max(7, Math.round(activeCertBodySizeForTab * 0.52))}px`,
+                          textAlign: activeCertBodyAlignForTab,
                           color: activeCert.bodyColor,
                           transform: `translateY(${Math.round((activeCert.bodyOffsetY || 0) * 0.5)}px)`,
                         }}
                         className="whitespace-pre-line font-semibold leading-relaxed my-auto"
                       >
-                        {renderMiniLineSegments(activeCert.bodyText)}
+                        {renderMiniLineSegments(activeCertBodyForTab)}
+                        {certDesignerTab === 'bilingual' && (
+                          <div
+                            dir="ltr"
+                            style={{
+                              fontFamily: `'Noto Sans Thai', 'Cairo', sans-serif`,
+                              fontSize: `${Math.max(6, Math.round((activeCert.bilingualSecondFontSize ?? 14) * 0.5))}px`,
+                              transform: `translateY(${Math.round((activeCert.bilingualSecondOffsetY ?? 0) * 0.5)}px)`,
+                            }}
+                            className="mt-1.5 pt-1 border-t border-amber-400/50 text-center text-slate-700"
+                          >
+                            <div className="font-extrabold text-amber-900">
+                              {renderMiniLineSegments(bilingualSecondSubjectPreview)}
+                            </div>
+                            <div className="whitespace-pre-line">
+                              {renderMiniLineSegments(bilingualSecondBodyPreview)}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* Bottom Row: Flow Signatures & Flow Stamps */}
@@ -5257,7 +6263,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         const botTplMeta = telegramConfig?.templates?.student_pdf_issued;
 
         const buildStudentDispatchPayload = async (stu: StudentRegistrant) => {
-          const summary = await loadStudentSummaryForAdmin(stu);
+          const effLang = resolveStudentEffectiveLang(stu.preferredLang, exportLangMode);
+          const summary = await loadStudentSummaryForAdmin(stu, effLang);
           const sanitizePart = (s: string) =>
             String(s || '')
               .trim()
@@ -5272,63 +6279,68 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     pdfSettings: draft,
                     platformTitle,
                     homeLogoUrl,
+                    lang: effLang,
+                    certExportMode,
+                    bilingualLang: certDualSecondLang,
                   }),
-                  fileName: sanitizePart(`تقرير_${summary.studentName}_${summary.studentId}`),
+                  fileName: sanitizePart(
+                    `${resolveReportUiLabel(draft, 'report_title_prefix', effLang)}_${summary.studentName}_${summary.studentId}_${effLang.toUpperCase()}`
+                  ),
                 }
               : null;
 
-          const certAttachment =
+          const certAttachments =
             batchEmailDocMode === 'certificate' || batchEmailDocMode === 'both'
-              ? {
-                  pdfHtml: buildCertificateHtml({
-                    summary,
-                    pdfSettings: draft,
-                    platformTitle,
-                    homeLogoUrl,
-                  }),
-                  fileName: sanitizePart(`شهادة_${summary.studentName}_${summary.studentId}`),
-                }
-              : null;
+              ? buildCertificatePdfItemsForStudent({
+                  summary,
+                  pdfSettings: draft,
+                  platformTitle,
+                  homeLogoUrl,
+                  lang: effLang,
+                  certExportMode,
+                  dualSecondLang: certDualSecondLang,
+                }).map((item) => ({
+                  pdfHtml: item.pdfHtml,
+                  fileName: sanitizePart(item.fileName),
+                }))
+              : [];
 
-          const pdfAttachments = [reportAttachment, certAttachment].filter(
-            (x): x is { pdfHtml: string; fileName: string } => Boolean(x)
-          );
+          const pdfAttachments = [
+            ...(reportAttachment ? [reportAttachment] : []),
+            ...certAttachments,
+          ];
 
-          const rawSubject =
-            batchEmailDocMode === 'both'
-              ? emailCfg.bothSubject ||
-                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
-              : batchEmailDocMode === 'report'
-              ? emailCfg.reportSubject
-              : emailCfg.certSubject;
+          const tpl = resolveEmailTemplateForLang(emailCfg, batchEmailDocMode, effLang);
+          const subject = interpolateCertificatePlaceholders(tpl.subject, summary);
+          const bodyText = interpolateCertificatePlaceholders(tpl.body, summary);
+          const localizedDocLabel = resolveLocalizedDocTypeLabel(batchEmailDocMode, effLang);
 
-          const rawBody =
-            batchEmailDocMode === 'both'
-              ? emailCfg.bothBody ||
-                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
-              : batchEmailDocMode === 'report'
-              ? emailCfg.reportBody
-              : emailCfg.certBody;
-
-          const subject = interpolateCertificatePlaceholders(rawSubject, summary);
-          const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
           const tgVars = {
             studentName: summary.studentName,
             studentId: summary.studentId,
-            docType: docModeLabelAr,
+            docType: localizedDocLabel,
             programName: summary.programName,
             classroomName: summary.classroomName || 'الأساسي',
             overallPct: `${summary.overallPct}%`,
             grade: summary.gradeLabelAr,
             issuedDate: summary.issuedDateFormatted,
           };
-          const tgText = interpolateCertificatePlaceholders(
-            emailCfg.telegramMessageTemplate ||
-              DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
-            summary
-          ).replace(/\{\{نوع_المستند\}\}/g, docModeLabelAr);
+          const rawCustomTg =
+            effLang === 'th'
+              ? emailCfg.telegramMessageTemplateTh ||
+                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplateTh!
+              : effLang === 'en'
+              ? emailCfg.telegramMessageTemplateEn ||
+                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplateEn!
+              : emailCfg.telegramMessageTemplate ||
+                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!;
+          const tgText = interpolateCertificatePlaceholders(rawCustomTg, summary).replace(
+            /\{\{نوع_المستند\}\}/g,
+            localizedDocLabel
+          );
 
           return {
+            effLang,
             summary,
             pdfAttachments,
             subject,
@@ -5357,6 +6369,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               photoUrl: reg.photoUrl || '',
               handwrittenNameUrl: reg.handwrittenNameUrl || '',
               email: nextEmail,
+              preferredLang: normalizeStudentLang(reg.preferredLang),
             });
             if (res.success) {
               setRegistrants((prev) =>
@@ -5397,14 +6410,27 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           setBatchBusy('pdf');
           setBatchResults([]);
           try {
-            const items: Array<{ summary: ReturnType<typeof buildStudentFullReportSummary> }> = [];
+            const items: Array<{
+              summary: ReturnType<typeof buildStudentFullReportSummary>;
+              lang: SupportedLang;
+              certExportMode: PdfCertificateExportMode;
+              bilingualLang: 'th' | 'en';
+              dualSecondLang: 'th' | 'en';
+            }> = [];
             for (let i = 0; i < visibleSelectedStudents.length; i++) {
               const stu = visibleSelectedStudents[i];
+              const effLang = resolveStudentEffectiveLang(stu.preferredLang, exportLangMode);
               setBatchProgressText(
-                `جاري تجهيز المعاينة المجمّعة (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+                `جاري تجهيز المعاينة المجمّعة (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name} (${effLang.toUpperCase()})`
               );
-              const summary = await loadStudentSummaryForAdmin(stu);
-              items.push({ summary });
+              const summary = await loadStudentSummaryForAdmin(stu, effLang);
+              items.push({
+                summary,
+                lang: effLang,
+                certExportMode,
+                bilingualLang: certDualSecondLang,
+                dualSecondLang: certDualSecondLang,
+              });
               recordDispatchStatus(stu.id, 'pdf', 'done', 'تم تضمينه في الطباعة المجمعة');
             }
             const firstCert = resolveCertificateConfigForStudent(
@@ -5437,6 +6463,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 pdfSettings: draft,
                 batchTitle: titlePrefix,
                 defaultOrientation: firstCert.orientation,
+                certExportMode,
+                dualSecondLang: certDualSecondLang,
               });
             } else if (batchEmailDocMode === 'report') {
               titlePrefix =
@@ -5463,6 +6491,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 platformTitle,
                 homeLogoUrl,
                 batchTitle: titlePrefix,
+                certExportMode,
+                dualSecondLang: certDualSecondLang,
               });
             }
 
@@ -5650,7 +6680,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               setBatchProgressText(
                 `جاري إرسال ${attachPdfTg ? 'ملف PDF وإشعار' : 'إشعار'} تيليغرام (${i + 1} / ${targets.length}): ${stu.name}`
               );
-              const { pdfAttachments, tgVars, tgText } = await buildStudentDispatchPayload(stu);
+              const { effLang, pdfAttachments, tgVars, tgText } = await buildStudentDispatchPayload(stu);
               const tgRes = await sendStudentPdfTelegramNotice(webhookUrl, {
                 studentId: stu.id,
                 studentName: stu.name,
@@ -5659,11 +6689,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 tgVars,
                 attachPdfInTelegram: attachPdfTg,
                 pdfAttachments: attachPdfTg ? pdfAttachments : [],
+                docLang: effLang,
               });
               const detailText = tgRes.success
                 ? tgRes.telegramPdfCount && tgRes.telegramPdfCount > 0
-                  ? `تم إرسال ${tgRes.telegramPdfCount} ملف PDF عبر تيليغرام ✓`
-                  : 'تم إرسال إشعار تيليغرام ✓'
+                  ? `تم إرسال ${tgRes.telegramPdfCount} ملف PDF عبر تيليغرام (${effLang.toUpperCase()}) ✓`
+                  : `تم إرسال إشعار تيليغرام (${effLang.toUpperCase()}) ✓`
                 : tgRes.error || 'تعذر الإرسال على تيليغرام';
               recordDispatchStatus(stu.id, 'telegram', tgRes.success ? 'done' : 'error', detailText);
               results.push({
@@ -5750,7 +6781,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               setBatchProgressText(
                 `جاري تجهيز وإرسال بريد (${i + 1} / ${targets.length}): ${stu.name}`
               );
-              const { pdfAttachments, subject, bodyText, tgVars, tgText } =
+              const { effLang, pdfAttachments, subject, bodyText, tgVars, tgText } =
                 await buildStudentDispatchPayload(stu);
 
               const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
@@ -5767,6 +6798,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 attachPdfInTelegram: attachPdfTg,
                 studentId: stu.id,
                 studentName: stu.name,
+                docLang: effLang,
               });
 
               if (typeof res.remainingQuota === 'number') {
@@ -5775,10 +6807,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               const attCount = res.pdfAttachedCount ?? (res.pdfAttached ? 1 : 0);
               const detailText = res.success
                 ? attCount > 1
-                  ? 'تم الإرسال مع مرفقين PDF (التقرير + الشهادة)'
+                  ? `تم الإرسال مع ${attCount} مرفقات PDF (${effLang.toUpperCase()})`
                   : attCount === 1
-                  ? `تم الإرسال مع ملف PDF (${batchEmailDocMode === 'report' ? 'التقرير' : 'الشهادة'})`
-                  : 'تم إرسال الرسالة'
+                  ? `تم الإرسال مع ملف PDF (${batchEmailDocMode === 'report' ? 'التقرير' : 'الشهادة'} · ${effLang.toUpperCase()})`
+                  : `تم إرسال الرسالة (${effLang.toUpperCase()})`
                 : res.error || 'فشل الإرسال';
 
               recordDispatchStatus(stu.id, 'email', res.success ? 'done' : 'error', detailText);
@@ -6095,6 +7127,21 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                                 فصل: {stuCls.name}
                               </span>
                             )}
+                            {(() => {
+                              const sLang = normalizeStudentLang(stu.preferredLang);
+                              const targetLang = resolveStudentEffectiveLang(stu.preferredLang, exportLangMode);
+                              return (
+                                <span
+                                  title={`اللغة المحفوظة: ${sLang.toUpperCase()} · لغة التصدير الفعلية: ${targetLang.toUpperCase()}`}
+                                  className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-900 border border-purple-200 text-[9px] font-extrabold shrink-0"
+                                >
+                                  {sLang === 'th' ? '🇹🇭 ไทย' : sLang === 'en' ? '🇬🇧 EN' : '🇸🇦 عربي'}
+                                  {exportLangMode !== 'auto' && targetLang !== sLang
+                                    ? ` ← ${targetLang.toUpperCase()}`
+                                    : ''}
+                                </span>
+                              );
+                            })()}
                             <span
                               className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${
                                 tgLinked
@@ -6244,129 +7291,288 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     عند اختيار «كلاهما»، يُرسل التقرير والشهادة معاً كملفين PDF مرفقين في <strong>رسالة واحدة</strong> (بأسماء تحتوي على اسم الطالب ورقمه).
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={emailCfg.attachPdf !== false}
-                    onChange={(e) =>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={emailCfg.attachPdf !== false}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          emailConfig: {
+                            ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                            attachPdf: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="w-4 h-4 accent-sky-600"
+                    />
+                    <span>إرفاق ملفات PDF مع الإيميل</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Language Tabs & AI Auto-Translate for Email Templates */}
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-extrabold text-slate-700 ml-1">تحرير قوالب الإيميل بلغة:</span>
+                  {(
+                    [
+                      { id: 'ar', label: '🇸🇦 العربية' },
+                      { id: 'th', label: '🇹🇭 التايلاندية' },
+                      { id: 'en', label: '🇬🇧 الإنجليزية' },
+                    ] as { id: SupportedLang; label: string }[]
+                  ).map((lt) => (
+                    <button
+                      key={lt.id}
+                      type="button"
+                      onClick={() => setEmailTplLangTab(lt.id)}
+                      className={`px-3 py-1 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                        emailTplLangTab === lt.id
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-sky-50'
+                      }`}
+                    >
+                      {lt.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={translatingAdminKey === 'email_templates' || !webhookUrl}
+                  onClick={async () => {
+                    setTranslatingAdminKey('email_templates');
+                    try {
+                      const defCfg = DEFAULT_PDF_REPORT_SETTINGS.emailConfig!;
+                      const [rSub, rBody, cSub, cBody, bSub, bBody, tgC] = await Promise.all([
+                        translateTextWithPlaceholders(webhookUrl, emailCfg.reportSubject, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, emailCfg.reportBody, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, emailCfg.certSubject, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, emailCfg.certBody, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, emailCfg.bothSubject || defCfg.bothSubject!, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(webhookUrl, emailCfg.bothBody || defCfg.bothBody!, ['th', 'en'], 'ar'),
+                        translateTextWithPlaceholders(
+                          webhookUrl,
+                          emailCfg.telegramMessageTemplate || defCfg.telegramMessageTemplate!,
+                          ['th', 'en'],
+                          'ar'
+                        ),
+                      ]);
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
-                          ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          attachPdf: e.target.checked,
+                          ...(p.emailConfig || defCfg),
+                          ...(rSub.translations?.th ? { reportSubjectTh: rSub.translations.th } : {}),
+                          ...(rSub.translations?.en ? { reportSubjectEn: rSub.translations.en } : {}),
+                          ...(rBody.translations?.th ? { reportBodyTh: rBody.translations.th } : {}),
+                          ...(rBody.translations?.en ? { reportBodyEn: rBody.translations.en } : {}),
+                          ...(cSub.translations?.th ? { certSubjectTh: cSub.translations.th } : {}),
+                          ...(cSub.translations?.en ? { certSubjectEn: cSub.translations.en } : {}),
+                          ...(cBody.translations?.th ? { certBodyTh: cBody.translations.th } : {}),
+                          ...(cBody.translations?.en ? { certBodyEn: cBody.translations.en } : {}),
+                          ...(bSub.translations?.th ? { bothSubjectTh: bSub.translations.th } : {}),
+                          ...(bSub.translations?.en ? { bothSubjectEn: bSub.translations.en } : {}),
+                          ...(bBody.translations?.th ? { bothBodyTh: bBody.translations.th } : {}),
+                          ...(bBody.translations?.en ? { bothBodyEn: bBody.translations.en } : {}),
+                          ...(tgC.translations?.th ? { telegramMessageTemplateTh: tgC.translations.th } : {}),
+                          ...(tgC.translations?.en ? { telegramMessageTemplateEn: tgC.translations.en } : {}),
                         },
-                      }))
+                      }));
+                      setStatusMsg({
+                        type: 'success',
+                        text: 'تمت ترجمة جميع قوالب الإيميل وإشعار تيليغرام للتايلاندية والإنجليزية مع الحفاظ على المتغيرات!',
+                      });
+                    } finally {
+                      setTranslatingAdminKey(null);
                     }
-                    className="w-4 h-4 accent-sky-600"
-                  />
-                  <span>إرفاق ملفات PDF مع الإيميل</span>
-                </label>
+                  }}
+                  className="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  {translatingAdminKey === 'email_templates' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="w-3.5 h-3.5" />
+                  )}
+                  <span>ترجمة تلقائية للتايلاندية والإنجليزية</span>
+                </button>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="text-xs font-extrabold text-slate-800">1) قالب التقرير الشامل فقط</div>
+                  <div className="text-xs font-extrabold text-slate-800">
+                    1) قالب التقرير الشامل فقط ({emailTplLangTab.toUpperCase()})
+                  </div>
                   <input
                     type="text"
-                    value={emailCfg.reportSubject}
-                    onChange={(e) =>
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
+                    value={
+                      emailTplLangTab === 'th'
+                        ? emailCfg.reportSubjectTh || ''
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.reportSubjectEn || ''
+                        : emailCfg.reportSubject
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          reportSubject: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { reportSubjectTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { reportSubjectEn: v }
+                            : { reportSubject: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     placeholder="عنوان رسالة التقرير"
                     className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
                   />
                   <textarea
                     rows={3}
-                    value={emailCfg.reportBody}
-                    onChange={(e) =>
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
+                    value={
+                      emailTplLangTab === 'th'
+                        ? emailCfg.reportBodyTh || ''
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.reportBodyEn || ''
+                        : emailCfg.reportBody
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          reportBody: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { reportBodyTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { reportBodyEn: v }
+                            : { reportBody: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className="w-full p-2.5 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
                   />
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="text-xs font-extrabold text-slate-800">2) قالب الشهادة فقط</div>
+                  <div className="text-xs font-extrabold text-slate-800">
+                    2) قالب الشهادة فقط ({emailTplLangTab.toUpperCase()})
+                  </div>
                   <input
                     type="text"
-                    value={emailCfg.certSubject}
-                    onChange={(e) =>
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
+                    value={
+                      emailTplLangTab === 'th'
+                        ? emailCfg.certSubjectTh || ''
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.certSubjectEn || ''
+                        : emailCfg.certSubject
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          certSubject: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { certSubjectTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { certSubjectEn: v }
+                            : { certSubject: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     placeholder="عنوان رسالة الشهادة"
                     className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold"
                   />
                   <textarea
                     rows={3}
-                    value={emailCfg.certBody}
-                    onChange={(e) =>
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
+                    value={
+                      emailTplLangTab === 'th'
+                        ? emailCfg.certBodyTh || ''
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.certBodyEn || ''
+                        : emailCfg.certBody
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          certBody: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { certBodyTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { certBodyEn: v }
+                            : { certBody: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className="w-full p-2.5 rounded-xl bg-white border border-slate-300 text-xs leading-relaxed"
                   />
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
                   <div className="text-xs font-extrabold text-sky-950">
-                    3) قالب كلاهما معاً (ملفان في إيميل واحد)
+                    3) قالب كلاهما معاً ({emailTplLangTab.toUpperCase()})
                   </div>
                   <input
                     type="text"
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
                     value={
-                      emailCfg.bothSubject ??
-                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
+                      emailTplLangTab === 'th'
+                        ? emailCfg.bothSubjectTh || ''
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.bothSubjectEn || ''
+                        : emailCfg.bothSubject ??
+                          DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
                     }
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          bothSubject: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { bothSubjectTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { bothSubjectEn: v }
+                            : { bothSubject: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     placeholder="عنوان رسالة التقرير + الشهادة"
                     className="w-full px-3 py-2 rounded-xl bg-white border border-sky-300 text-xs font-bold"
                   />
                   <textarea
                     rows={3}
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
                     value={
-                      emailCfg.bothBody ??
-                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
+                      emailTplLangTab === 'th'
+                        ? emailCfg.bothBodyTh || ''
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.bothBodyEn || ''
+                        : emailCfg.bothBody ??
+                          DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
                     }
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          bothBody: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { bothBodyTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { bothBodyEn: v }
+                            : { bothBody: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className="w-full p-2.5 rounded-xl bg-white border border-sky-300 text-xs leading-relaxed"
                   />
                 </div>
@@ -6468,7 +7674,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 {emailCfg.useTelegramBotTemplate !== false ? (
                   <div className="p-2.5 rounded-xl bg-white/80 border border-indigo-200 text-[11px] text-indigo-950 space-y-1">
                     <div className="font-extrabold flex items-center justify-between gap-2">
-                      <span>القالب المرتبط في قسم «بوت تيليغرام والإشعارات»: قالب #19 (إصدار الشهادة / التقييم)</span>
+                      <span>القالب المرتبط في قسم «بوت تيليغرام والإشعارات»: قالب #19 (عربي + تايلاندي + إنجليزي)</span>
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           botTplMeta?.enabled === false
@@ -6479,28 +7685,47 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         {botTplMeta?.enabled === false ? 'معطّل في إعدادات البوت' : 'مفعّل ✓'}
                       </span>
                     </div>
-                    {botTplMeta?.text && (
-                      <div className="text-[10px] text-slate-600 whitespace-pre-line bg-slate-50 p-2 rounded-lg border border-slate-200">
-                        {botTplMeta.text}
+                    {(botTplMeta?.text || botTplMeta?.textTh || botTplMeta?.textEn) && (
+                      <div
+                        dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
+                        className="text-[10px] text-slate-600 whitespace-pre-line bg-slate-50 p-2 rounded-lg border border-slate-200"
+                      >
+                        {emailTplLangTab === 'th'
+                          ? botTplMeta?.textTh || botTplMeta?.text
+                          : emailTplLangTab === 'en'
+                          ? botTplMeta?.textEn || botTplMeta?.text
+                          : botTplMeta?.text}
                       </div>
                     )}
                   </div>
                 ) : (
                   <textarea
                     rows={2}
+                    dir={emailTplLangTab === 'ar' ? 'rtl' : 'ltr'}
                     value={
-                      emailCfg.telegramMessageTemplate ??
-                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!
+                      emailTplLangTab === 'th'
+                        ? emailCfg.telegramMessageTemplateTh ??
+                          DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplateTh!
+                        : emailTplLangTab === 'en'
+                        ? emailCfg.telegramMessageTemplateEn ??
+                          DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplateEn!
+                        : emailCfg.telegramMessageTemplate ??
+                          DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!
                     }
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const v = e.target.value;
                       updateDraft((p) => ({
                         ...p,
                         emailConfig: {
                           ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
-                          telegramMessageTemplate: e.target.value,
+                          ...(emailTplLangTab === 'th'
+                            ? { telegramMessageTemplateTh: v }
+                            : emailTplLangTab === 'en'
+                            ? { telegramMessageTemplateEn: v }
+                            : { telegramMessageTemplate: v }),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className="w-full p-2.5 rounded-xl bg-white border border-indigo-200 text-xs leading-relaxed"
                     placeholder="نص إشعار تيليغرام المخصص..."
                   />
@@ -6514,7 +7739,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </code>
               </div>
 
-              {/* Unified Document Mode + ZIP Individual PDF Export + Print Preview + Send Email Buttons */}
+              {/* Unified Document Mode + Language Mode + 3-Mode Certificate Switcher + Action Bar */}
               <div className="p-4 rounded-2xl bg-sky-50/80 border border-sky-200 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-extrabold text-sky-950">المستند المراد إصداره / إرساله:</span>
@@ -6538,6 +7763,70 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       {opt.label}
                     </button>
                   ))}
+                </div>
+
+                {/* Admin-Only Language Mode & 3-Mode Certificate Selector inside Batch Export */}
+                <div className="p-3 rounded-xl bg-white/90 border border-sky-200/80 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-extrabold text-purple-950 ml-1">لغة التصدير والإرسال الجماعي:</span>
+                    {(
+                      [
+                        { id: 'auto', label: 'تلقائي حسب لغة كل طالب (العمود P)' },
+                        { id: 'ar', label: '🇸🇦 موحد: العربية' },
+                        { id: 'th', label: '🇹🇭 موحد: التايلاندية' },
+                        { id: 'en', label: '🇬🇧 موحد: الإنجليزية' },
+                      ] as { id: PdfLanguageMode; label: string }[]
+                    ).map((lm) => (
+                      <button
+                        key={lm.id}
+                        type="button"
+                        onClick={() => handleSetExportLangMode(lm.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
+                          exportLangMode === lm.id
+                            ? 'bg-purple-700 text-white border-purple-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-purple-50'
+                        }`}
+                      >
+                        {lm.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {(batchEmailDocMode === 'certificate' || batchEmailDocMode === 'both') && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
+                      <span className="font-extrabold text-amber-950 ml-1">وضع تصدير الشهادة (حصري للإدارة):</span>
+                      {(
+                        [
+                          { id: 'single', label: '1) شهادة واحدة بلغة واحدة' },
+                          { id: 'dual_separate', label: '2) شهادتان منفصلتان (عربية أصل + لغة أخرى)' },
+                          { id: 'bilingual_one_page', label: '3) شهادة واحدة داخلها لغتان (العربية + لغة أخرى)' },
+                        ] as { id: PdfCertificateExportMode; label: string }[]
+                      ).map((cm) => (
+                        <button
+                          key={cm.id}
+                          type="button"
+                          onClick={() => handleSetCertExportMode(cm.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
+                            certExportMode === cm.id
+                              ? 'bg-amber-500 text-slate-950 border-amber-500'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50'
+                          }`}
+                        >
+                          {cm.label}
+                        </button>
+                      ))}
+                      {certExportMode === 'dual_separate' && (
+                        <select
+                          value={certDualSecondLang}
+                          onChange={(e) => handleSetCertDualSecondLang(e.target.value as 'th' | 'en')}
+                          className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-300 text-[11px] font-bold text-amber-950"
+                        >
+                          <option value="th">اللغة الثانية الافتراضية: 🇹🇭 تايلاندية</option>
+                          <option value="en">اللغة الثانية الافتراضية: 🇬🇧 إنجليزية</option>
+                        </select>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">

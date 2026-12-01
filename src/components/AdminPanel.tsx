@@ -3161,6 +3161,7 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             videoLessons={videoLessons}
             homeLogoUrl={homeLogoUrl}
             platformTitle={platformTitle}
+            translations={translations}
           />
         )}
 

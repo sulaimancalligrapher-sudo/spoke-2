@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbypVZdQH8JGWDRakZl3pjkGHfFzzsrNIAYhdA7_pdLHNbeodsDBF7IZqIhqaEMjBg5mkw/exec';
+  'https://script.google.com/macros/s/AKfycbwZNd9NOd6H-zfpEvWs6L__0aQhvAzPTF-Q1AtQrS5X2ppImFXWjcv8fG_FCB_WsSSKwA/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -643,6 +643,13 @@ function getAppOriginBaseUrl(): string {
   return '';
 }
 
+export function normalizeStudentLang(val?: any): 'ar' | 'th' | 'en' {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'th' || s === 'thai' || s.includes('تايلاند') || s.includes('ไทย')) return 'th';
+  if (s === 'en' || s === 'english' || s.includes('انجليز') || s.includes('إنجليز')) return 'en';
+  return 'ar';
+}
+
 function normalizeRegistrantRow(r: any): StudentRegistrant {
   const maxDevNum = Number(r?.maxDevices);
   return {
@@ -662,12 +669,13 @@ function normalizeRegistrantRow(r: any): StudentRegistrant {
     photoUrl: r?.photoUrl ? String(r.photoUrl).trim() : undefined,
     handwrittenNameUrl: r?.handwrittenNameUrl ? String(r.handwrittenNameUrl).trim() : undefined,
     email: r?.email ? String(r.email).trim() : undefined,
+    preferredLang: normalizeStudentLang(r?.preferredLang || r?.lang),
   };
 }
 
 /**
- * Initialize or ensure sheet "ID registrants" exists with 15 columns
- * (ID, Name, Status, MaxDevices, DevicesJSON, RequireLocation, DirectLoginUrl, QRImage, ProgramId, TelegramDirectUrl, TelegramQRImage, ClassroomId, PhotoUrl, HandwrittenNameUrl, Email)
+ * Initialize or ensure sheet "ID registrants" exists with 16 columns
+ * (ID, Name, Status, MaxDevices, DevicesJSON, RequireLocation, DirectLoginUrl, QRImage, ProgramId, TelegramDirectUrl, TelegramQRImage, ClassroomId, PhotoUrl, HandwrittenNameUrl, Email, PreferredLang)
  */
 export async function ensureIDRegistrantsSheet(
   webhookUrl: string
@@ -684,7 +692,7 @@ export async function ensureIDRegistrantsSheet(
   return {
     success: res.success,
     supportsDeviceSecurity: Boolean(res.data?.registrantHandled),
-    message: res.message || (res.success ? 'تم تجهيز وتحديث الأعمدة الـ 15 لورقة ID registrants بنجاح' : (res.error || 'خطأ في الاتصال')),
+    message: res.message || (res.success ? 'تم تجهيز وتحديث الأعمدة الـ 16 لورقة ID registrants بنجاح' : (res.error || 'خطأ في الاتصال')),
   };
 }
 
@@ -766,6 +774,7 @@ export async function addIDRegistrantToSheet(
     photoUrl?: string;
     handwrittenNameUrl?: string;
     email?: string;
+    preferredLang?: 'ar' | 'th' | 'en';
   }
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   const cleanId = normalizeDigits(payload.id);
@@ -789,6 +798,7 @@ export async function addIDRegistrantToSheet(
     photoUrl: payload.photoUrl ? String(payload.photoUrl).trim() : '',
     handwrittenNameUrl: payload.handwrittenNameUrl ? String(payload.handwrittenNameUrl).trim() : '',
     email: payload.email ? String(payload.email).trim() : '',
+    preferredLang: normalizeStudentLang(payload.preferredLang),
     appBaseUrl: getAppOriginBaseUrl(),
   });
 
@@ -803,7 +813,7 @@ export async function addIDRegistrantToSheet(
 }
 
 /**
- * Update an existing registrant (ID, Name, Status, MaxDevices, RequireLocation, ProgramId, ClassroomId, PhotoUrl, HandwrittenNameUrl, Email) in sheet "ID registrants"
+ * Update an existing registrant (ID, Name, Status, MaxDevices, RequireLocation, ProgramId, ClassroomId, PhotoUrl, HandwrittenNameUrl, Email, PreferredLang) in sheet "ID registrants"
  */
 export async function updateIDRegistrantInSheet(
   webhookUrl: string,
@@ -819,6 +829,7 @@ export async function updateIDRegistrantInSheet(
     photoUrl?: string;
     handwrittenNameUrl?: string;
     email?: string;
+    preferredLang?: 'ar' | 'th' | 'en';
   }
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
@@ -838,6 +849,8 @@ export async function updateIDRegistrantInSheet(
     handwrittenNameUrl:
       payload.handwrittenNameUrl !== undefined ? String(payload.handwrittenNameUrl || '').trim() : undefined,
     email: payload.email !== undefined ? String(payload.email || '').trim() : undefined,
+    preferredLang:
+      payload.preferredLang !== undefined ? normalizeStudentLang(payload.preferredLang) : undefined,
     appBaseUrl: getAppOriginBaseUrl(),
   });
   if (!res.success) {
@@ -847,10 +860,77 @@ export async function updateIDRegistrantInSheet(
     return {
       success: false,
       needsScriptUpdate: true,
-      message: 'يرجى تحديث نشر Google Apps Script (New Version) لتفعيل تعديل حالة الحساب والأجهزة وإجبار الموقع والبرنامج والفصل.',
+      message: 'يرجى تحديث نشر Google Apps Script (New Version) لتفعيل تعديل حالة الحساب والأجهزة وإجبار الموقع والبرنامج والفصل واللغة.',
     };
   }
   return { success: true, message: res.message || 'تم تحديث بيانات المشترك بنجاح' };
+}
+
+/**
+ * Lightweight sync of student preferred language (Col P) when student switches site language
+ */
+export async function updateIDRegistrantLangInSheet(
+  webhookUrl: string,
+  studentId: string,
+  preferredLang: 'ar' | 'th' | 'en'
+): Promise<boolean> {
+  const cleanId = normalizeDigits(studentId);
+  if (!cleanId || !webhookUrl || !webhookUrl.trim().startsWith('http')) return false;
+  try {
+    const res = await callGoogleSheetsPost(webhookUrl, {
+      action: 'update_registrant_lang',
+      id: cleanId,
+      preferredLang: normalizeStudentLang(preferredLang),
+    });
+    return Boolean(res.success);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Translate text to Thai & English via Google Apps Script while preserving {{tokens}}, {tokens}, and HTML tags
+ */
+export async function translateTextWithPlaceholders(
+  webhookUrl: string,
+  sourceText: string,
+  targetLangs: ('th' | 'en')[] = ['th', 'en'],
+  sourceLang: 'ar' | 'th' | 'en' = 'ar'
+): Promise<{ success: boolean; translations: Record<string, string>; error?: string }> {
+  const raw = String(sourceText || '').trim();
+  if (!raw) return { success: true, translations: { th: '', en: '' } };
+  if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
+    return { success: false, translations: {}, error: 'رابط Google Sheets غير مضبوط.' };
+  }
+  const tokens: string[] = [];
+  const masked = raw.replace(/(\{\{[^}]+\}\}|\{[a-zA-Z0-9_]+\}|<\/?[a-zA-Z0-9]+[^>]*>)/g, (m) => {
+    const idx = tokens.length;
+    tokens.push(m);
+    return ` [[TK${idx}]] `;
+  });
+  try {
+    const res = await callGoogleSheetsPost(webhookUrl, {
+      action: 'translate_marking_text',
+      text: masked,
+      sourceLang,
+      targetLangs,
+    });
+    if (res.success && res.data?.translations) {
+      const out: Record<string, string> = {};
+      for (const lg of targetLangs) {
+        let translated = String(res.data.translations[lg] || masked);
+        translated = translated.replace(/\[\[\s*TK\s*(\d+)\s*\]\]/gi, (_, nStr) => {
+          const idx = Number(nStr);
+          return tokens[idx] !== undefined ? tokens[idx] : _;
+        });
+        out[lg] = translated.replace(/\s+\n/g, '\n').trim();
+      }
+      return { success: true, translations: out };
+    }
+    return { success: false, translations: {}, error: res.error || 'تعذر تنفيذ الترجمة الآلية.' };
+  } catch (err: any) {
+    return { success: false, translations: {}, error: err?.message || 'تعذر الاتصال بالخادم.' };
+  }
 }
 
 /**
@@ -4006,7 +4086,7 @@ function getLessonsSheet(ss) {
   return sheet;
 }
 
-// دالة مساعدة لضمان ترويسة الأعمدة الـ 15 لورقة المشتركين "ID registrants"
+// دالة مساعدة لضمان ترويسة الأعمدة الـ 16 لورقة المشتركين "ID registrants"
 function ensureIDRegistrantsHeadersGS(sheet) {
   var expected = [
     "ID",
@@ -4023,30 +4103,41 @@ function ensureIDRegistrantsHeadersGS(sheet) {
     "الفصل",
     "رابط الصورة الشخصية",
     "رابط صورة الاسم بالخط",
-    "البريد الإلكتروني"
+    "البريد الإلكتروني",
+    "اللغة المفضلة"
   ];
   if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, 15).setValues([expected])
+    sheet.getRange(1, 1, 1, 16).setValues([expected])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
     return;
   }
   var existingCols = Math.max(2, sheet.getLastColumn());
   if (existingCols < 9) {
-    sheet.getRange(1, 1, 1, 15).setValues([expected])
+    sheet.getRange(1, 1, 1, 16).setValues([expected])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 11) {
-    sheet.getRange(1, 10, 1, 6).setValues([[expected[9], expected[10], expected[11], expected[12], expected[13], expected[14]]])
+    sheet.getRange(1, 10, 1, 7).setValues([[expected[9], expected[10], expected[11], expected[12], expected[13], expected[14], expected[15]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 12) {
-    sheet.getRange(1, 12, 1, 4).setValues([[expected[11], expected[12], expected[13], expected[14]]])
+    sheet.getRange(1, 12, 1, 5).setValues([[expected[11], expected[12], expected[13], expected[14], expected[15]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 14) {
-    sheet.getRange(1, 13, 1, 3).setValues([[expected[12], expected[13], expected[14]]])
+    sheet.getRange(1, 13, 1, 4).setValues([[expected[12], expected[13], expected[14], expected[15]]])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   } else if (existingCols < 15) {
-    sheet.getRange(1, 15).setValue(expected[14])
+    sheet.getRange(1, 15, 1, 2).setValues([[expected[14], expected[15]]])
+      .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
+  } else if (existingCols < 16) {
+    sheet.getRange(1, 16).setValue(expected[15])
       .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   }
+}
+
+function normPreferredLangGS(val) {
+  var s = String(val || "").trim().toLowerCase();
+  if (s === "th" || s === "thai" || s.indexOf("تايلاند") !== -1) return "th";
+  if (s === "en" || s === "english" || s.indexOf("انجليز") !== -1 || s.indexOf("إنجليز") !== -1) return "en";
+  return "ar";
 }
 
 function saveAppBaseUrlGS(baseUrl) {
@@ -4190,7 +4281,7 @@ function readAllRegistrantsGS(sheet) {
   var lastR = sheet.getLastRow();
   var list = [];
   if (lastR <= 1) return list;
-  var colCount = Math.max(15, sheet.getLastColumn());
+  var colCount = Math.max(16, sheet.getLastColumn());
   var vals = sheet.getRange(2, 1, lastR - 1, colCount).getValues();
   var baseUrl = getAppBaseUrlGS();
   var botUserFromCfg = "";
@@ -4215,6 +4306,7 @@ function readAllRegistrantsGS(sheet) {
       var photoUrl = String(vals[i][12] || "").trim();
       var hwNameUrl = String(vals[i][13] || "").trim();
       var stuEmail = String(vals[i][14] || "").trim();
+      var stuLang = normPreferredLangGS(vals[i][15]);
       list.push({
         rowNumber: i + 2,
         id: rId,
@@ -4231,7 +4323,8 @@ function readAllRegistrantsGS(sheet) {
         telegramQrImageUrl: tgQrUrl,
         photoUrl: photoUrl,
         handwrittenNameUrl: hwNameUrl,
-        email: stuEmail
+        email: stuEmail,
+        preferredLang: stuLang
       });
     }
   }
@@ -4244,7 +4337,7 @@ function getIDRegistrantsSheet(ss) {
   if (!sheet) {
     sheet = ss.insertSheet("ID registrants");
     ensureIDRegistrantsHeadersGS(sheet);
-    sheet.appendRow(["1001", "أحمد علي", "مفعّل", 1, "[]", "مسموح", "", "", "", "", "", "", "", "", ""]);
+    sheet.appendRow(["1001", "أحمد علي", "مفعّل", 1, "[]", "مسموح", "", "", "", "", "", "", "", "", "", "ar"]);
   } else {
     ensureIDRegistrantsHeadersGS(sheet);
   }
@@ -4721,21 +4814,97 @@ function writeTelegramConfigGS(ss, cfg) {
   sheet.getRange(2, 1, rows.length, 2).setValues(rows);
 }
 
-function renderTelegramTemplateGS(ss, tgCfg, key, vars, extraEnabledFlag) {
+var DEFAULT_TG_TEMPLATES_TH_GS = {
+  student_welcome: "ยินดีต้อนรับคุณ {studentName}! เชื่อมต่อบัญชีของคุณเรียบร้อยแล้ว เพื่อรับการแจ้งเตือนบทเรียนและผลการตรวจจากครู\\nรหัสผู้เรียน: <code>{studentId}</code>",
+  student_id_not_found: "ไม่พบรหัสผู้เรียน ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี",
+  student_disabled: "ขออภัยคุณ {studentName} บัญชีนี้ถูกปิดใช้งานชั่วคราว กรุณาติดต่อฝ่ายบริหาร",
+  student_stage_transfer: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคุณได้รับการอนุมัติและย้ายเข้าสู่หลักสูตร: <b>{programName}</b> เรียบร้อยแล้ว\\nสามารถเข้าสู่หน้าส่วนตัวเพื่อเริ่มฝึกฝนได้ทันที",
+  student_program_approved: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคำขอเข้าร่วมหลักสูตรของคุณได้รับการอนุมัติแล้ว: <b>{programName}</b> (ID: <code>{studentId}</code>)\\nเข้าสู่ระบบเพื่อเริ่มเรียนได้ทันที",
+  student_video_correction: "<b>ตรวจการบ้านบทเรียน: {lessonTitle} เรียบร้อยแล้ว</b>\\nคะแนนภาพ: {imageScore}\\nหมายเหตุจากครู: {imageNotes}\\nคะแนนเสียง: {audioScore}\\nคำแนะนำเสียง: {audioNotes}",
+  student_class_reminder: "⏰ <b>แจ้งเตือนเวลาเรียน</b>\\nสวัสดีคุณ {studentName} คาบเรียน <b>{sessionTitle}</b> ({programName}) จะเริ่มเวลา <b>{scheduledTime}</b> วันที่ {date}\\nกรุณาเข้าสู่ระบบเพื่อยืนยันการเข้าเรียน",
+  student_attendance_early: "🌟 <b>ยอดเยี่ยมคุณ {studentName}! เข้าเรียนก่อนเวลา</b>\\nบันทึกการเข้าเรียน <b>{sessionTitle}</b> เวลา <code>{time}</code> (ก่อนเวลา {minutesDelta} นาที)",
+  student_attendance_ontime: "✅ <b>บันทึกการเข้าเรียนตรงเวลา</b>\\nผู้เรียน: {studentName}\\nคาบเรียน: <b>{sessionTitle}</b>\\nเวลาที่บันทึก: <code>{time}</code>",
+  student_attendance_late: "⚠️ <b>แจ้งเตือน: บันทึกการเข้าเรียนสาย</b>\\nผู้เรียน: {studentName}\\nคาบเรียน: <b>{sessionTitle}</b> (เวลาปกติ {scheduledTime})\\nเวลาเข้าเรียน: <code>{time}</code> (สาย {minutesDelta} นาที)",
+  student_attendance_absent: "❌ <b>แจ้งเตือนการขาดเรียนวันนี้</b>\\nสวัสดีคุณ {studentName} ไม่พบการบันทึกเข้าเรียนในคาบ <b>{sessionTitle}</b> ({programName}) วันที่ {date} เวลา {scheduledTime}\\nคุณสามารถเข้าสู่ระบบเพื่อทบทวนบทเรียนได้",
+  student_pdf_issued: "🎉 <b>ขอแสดงความยินดีกับผู้เรียน: {studentName}</b> (ID: <code>{studentId}</code>)\\nออกเอกสาร <b>{docType}</b> ในหลักสูตร «{programName}» ({classroomName}) เรียบร้อยแล้ว\\nระดับผลการเรียน: <b>{grade}</b> — คะแนนรวม: <b>{overallPct}</b>\\nวันที่ออกเอกสาร: {issuedDate}"
+};
+
+var DEFAULT_TG_TEMPLATES_EN_GS = {
+  student_welcome: "Welcome, {studentName}! Your account has been linked successfully to receive lesson alerts and teacher feedback.\\nStudent ID: <code>{studentId}</code>",
+  student_id_not_found: "Student ID ({studentId}) was not found. Please send a valid Student ID to link your account.",
+  student_disabled: "Sorry {studentName}, this account is currently disabled. Please contact the administration.",
+  student_stage_transfer: "<b>Congratulations, {studentName}!</b>\\nYou have been approved and transferred to: <b>{programName}</b>.\\nYou can now sign in to your page and start training.",
+  student_program_approved: "<b>Congratulations, {studentName}!</b>\\nYour enrollment request has been approved for: <b>{programName}</b> (ID: <code>{studentId}</code>).\\nYou can now access your program.",
+  student_video_correction: "<b>Your homework has been graded: {lessonTitle}</b>\\nImage score: {imageScore}\\nTeacher notes: {imageNotes}\\nAudio score: {audioScore}\\nAudio feedback: {audioNotes}",
+  student_class_reminder: "⏰ <b>Class Reminder</b>\\nHello {studentName}, session <b>{sessionTitle}</b> ({programName}) starts at <b>{scheduledTime}</b> on {date}.\\nPlease sign in and confirm attendance.",
+  student_attendance_early: "🌟 <b>Great job, {studentName}! Early Attendance</b>\\nRecorded attendance for <b>{sessionTitle}</b> at <code>{time}</code> ({minutesDelta} min early).",
+  student_attendance_ontime: "✅ <b>On-Time Attendance Recorded</b>\\nStudent: {studentName}\\nSession: <b>{sessionTitle}</b>\\nCheck-in time: <code>{time}</code>",
+  student_attendance_late: "⚠️ <b>Notice: Late Attendance Recorded</b>\\nStudent: {studentName}\\nSession: <b>{sessionTitle}</b> (Scheduled {scheduledTime})\\nCheck-in: <code>{time}</code> ({minutesDelta} min late).",
+  student_attendance_absent: "❌ <b>Absence Notice</b>\\nHello {studentName}, no attendance was recorded for <b>{sessionTitle}</b> ({programName}) on {date} at {scheduledTime}.\\nYou may sign in to review the lesson.",
+  student_pdf_issued: "🎉 <b>Congratulations, {studentName}</b> (ID: <code>{studentId}</code>)\\nYour <b>{docType}</b> for program \\"{programName}\\" ({classroomName}) has been issued.\\nGrade: <b>{grade}</b> — Overall Score: <b>{overallPct}</b>\\nIssue Date: {issuedDate}."
+};
+
+function getStudentPreferredLangGS(ss, studentId, studentName) {
+  try {
+    var regSheet = ss.getSheetByName("ID registrants");
+    if (!regSheet || regSheet.getLastRow() <= 1) return "ar";
+    var colCount = regSheet.getLastColumn();
+    if (colCount < 16) return "ar";
+    var vals = regSheet.getRange(2, 1, regSheet.getLastRow() - 1, Math.max(16, colCount)).getValues();
+    var normSid = normRegDigitsGS(studentId || "");
+    var cleanName = String(studentName || "").trim();
+    for (var i = 0; i < vals.length; i++) {
+      var rId = normRegDigitsGS(vals[i][0]);
+      var rName = String(vals[i][1] || "").trim();
+      if ((normSid && rId === normSid) || (!normSid && cleanName && rName === cleanName)) {
+        return normPreferredLangGS(vals[i][15]);
+      }
+    }
+  } catch (e) {}
+  return "ar";
+}
+
+function renderTelegramTemplateGS(ss, tgCfg, key, vars, extraEnabledFlag, langOverride) {
   if (extraEnabledFlag === false) return { enabled: false, text: "" };
   var templatesMap = (tgCfg && tgCfg.templates && typeof tgCfg.templates === "object") ? tgCfg.templates : {};
   var customEntry = templatesMap[key];
   if (customEntry && customEntry.enabled === false) {
     return { enabled: false, text: "" };
   }
-  var rawText = "";
-  if (customEntry && customEntry.text !== undefined && String(customEntry.text).trim() !== "") {
-    rawText = String(customEntry.text);
-  } else if (key === "student_welcome" && tgCfg && tgCfg.welcomeMessage) {
-    rawText = String(tgCfg.welcomeMessage);
-  } else {
-    rawText = String(DEFAULT_TG_TEMPLATES_GS[key] || "");
+  var isStudentTpl = String(key || "").indexOf("student_") === 0;
+  var resolvedLang = "ar";
+  if (isStudentTpl) {
+    if (langOverride && (langOverride === "ar" || langOverride === "th" || langOverride === "en")) {
+      resolvedLang = langOverride;
+    } else if (vars && (vars.studentId || vars.studentName)) {
+      resolvedLang = getStudentPreferredLangGS(ss, vars.studentId || "", vars.studentName || "");
+    }
   }
+
+  var baseArText = "";
+  if (customEntry && customEntry.text !== undefined && String(customEntry.text).trim() !== "") {
+    baseArText = String(customEntry.text);
+  } else if (key === "student_welcome" && tgCfg && tgCfg.welcomeMessage) {
+    baseArText = String(tgCfg.welcomeMessage);
+  } else {
+    baseArText = String(DEFAULT_TG_TEMPLATES_GS[key] || "");
+  }
+
+  var rawText = baseArText;
+  if (isStudentTpl && resolvedLang === "th") {
+    if (customEntry && customEntry.textTh !== undefined && String(customEntry.textTh).trim() !== "") {
+      rawText = String(customEntry.textTh);
+    } else if (DEFAULT_TG_TEMPLATES_TH_GS[key]) {
+      rawText = String(DEFAULT_TG_TEMPLATES_TH_GS[key]);
+    }
+  } else if (isStudentTpl && resolvedLang === "en") {
+    if (customEntry && customEntry.textEn !== undefined && String(customEntry.textEn).trim() !== "") {
+      rawText = String(customEntry.textEn);
+    } else if (DEFAULT_TG_TEMPLATES_EN_GS[key]) {
+      rawText = String(DEFAULT_TG_TEMPLATES_EN_GS[key]);
+    }
+  }
+
   if (!rawText) return { enabled: false, text: "" };
   var out = rawText;
   if (vars && typeof vars === "object") {
@@ -4750,7 +4919,7 @@ function renderTelegramTemplateGS(ss, tgCfg, key, vars, extraEnabledFlag) {
   if (tgCfg && tgCfg.customFooter && String(tgCfg.customFooter).trim()) {
     out = out + "\\n\\n" + String(tgCfg.customFooter).trim();
   }
-  return { enabled: true, text: out };
+  return { enabled: true, text: out, lang: resolvedLang };
 }
 
 function findStudentTelegramChatIdGS(ss, studentId, studentName) {
@@ -9400,6 +9569,7 @@ function doPost(e) {
         var corrChatId = findStudentTelegramChatIdGS(ss, sId, sName);
         if (corrChatId) {
           var corrMsgObj = renderTelegramTemplateGS(ss, tgCfgCorr, "student_video_correction", {
+            studentId: sId,
             studentName: sName || "طالبنا الكريم",
             lessonTitle: lTitle,
             imageScore: data.imageScore || "—",
@@ -10181,12 +10351,13 @@ function doPost(e) {
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;")
           .replace(/\\n/g, "<br/>");
+        var emailDirPdf = (data.docLang === "th" || data.docLang === "en") ? "ltr" : "rtl";
         var optsPdf = {
           to: toAddrPdf,
           name: portalTitlePdf,
           subject: subjPdf,
           body: bodyTextPdf || subjPdf,
-          htmlBody: bodyHtmlPdf || ('<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;padding:20px;background:#f8fafc;color:#0f172a;"><div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:20px;"><p style="margin:0;line-height:1.8;font-size:14px;">' + safeTextHtml + '</p></div></div>')
+          htmlBody: bodyHtmlPdf || ('<div dir="' + emailDirPdf + '" style="font-family:Tahoma,Arial,sans-serif;padding:20px;background:#f8fafc;color:#0f172a;"><div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:20px;"><p style="margin:0;line-height:1.8;font-size:14px;">' + safeTextHtml + '</p></div></div>')
         };
         var pdfAttachedCount = 0;
         var pdfConvErr = "";
@@ -10240,7 +10411,7 @@ function doPost(e) {
             var tgCfgMail = readTelegramConfigGS(ss);
             var tgMsgForEmail = String(data.telegramText || "").trim();
             if (data.useBotTemplate || !tgMsgForEmail) {
-              var renderedEmailTg = renderTelegramTemplateGS(ss, tgCfgMail, "student_pdf_issued", data.tgVars || {});
+              var renderedEmailTg = renderTelegramTemplateGS(ss, tgCfgMail, "student_pdf_issued", data.tgVars || {}, true, data.docLang || "");
               if (renderedEmailTg && renderedEmailTg.text) {
                 tgMsgForEmail = renderedEmailTg.text;
               }
@@ -10313,7 +10484,7 @@ function doPost(e) {
       }
       var tgMsgText = String(data.telegramText || "").trim();
       if (data.useBotTemplate || !tgMsgText) {
-        var tplObjDirect = renderTelegramTemplateGS(ss, tgCfgDirect, "student_pdf_issued", data.tgVars || {});
+        var tplObjDirect = renderTelegramTemplateGS(ss, tgCfgDirect, "student_pdf_issued", data.tgVars || {}, true, data.docLang || "");
         if (tplObjDirect && tplObjDirect.enabled === false && !tgMsgText) {
           return ContentService.createTextOutput(JSON.stringify({
             success: false,
@@ -10527,6 +10698,10 @@ function doPost(e) {
           .replace(/"/g, "&quot;");
       };
 
+      var subjectMapC = (data.subjectMap && typeof data.subjectMap === "object") ? data.subjectMap : {};
+      var bodyMapC = (data.bodyMap && typeof data.bodyMap === "object") ? data.bodyMap : {};
+      var useRecipientLangC = Boolean(data.useRecipientLang);
+
       var sentCountC = 0;
       var failedListC = [];
       for (var riC = 0; riC < recipientsRaw.length; riC++) {
@@ -10534,16 +10709,29 @@ function doPost(e) {
         var rEmailC = typeof rItemC === "string" ? rItemC.trim() : String((rItemC && rItemC.email) || "").trim();
         var rNameC = typeof rItemC === "object" && rItemC && rItemC.name ? String(rItemC.name).trim() : "";
         var rIdC = typeof rItemC === "object" && rItemC && rItemC.registrationId ? String(rItemC.registrationId).trim() : "";
+        var rLangC = (typeof rItemC === "object" && rItemC && rItemC.preferredLang) ? normPreferredLangGS(rItemC.preferredLang) : (rIdC ? getStudentPreferredLangGS(ss, rIdC, rNameC) : "ar");
         if (!rEmailC || rEmailC.indexOf("@") === -1) continue;
 
-        var personalizedBody = bodyCustom
-          .split("{name}").join(rNameC || "مشتركنا الكريم")
+        var rawSubjHere = subjectCustom;
+        var rawBodyHere = bodyCustom;
+        var activeDirC = "rtl";
+        if (useRecipientLangC && rLangC !== "ar") {
+          if (subjectMapC[rLangC] && String(subjectMapC[rLangC]).trim()) rawSubjHere = String(subjectMapC[rLangC]).trim();
+          if (bodyMapC[rLangC] && String(bodyMapC[rLangC]).trim()) rawBodyHere = String(bodyMapC[rLangC]).trim();
+          activeDirC = "ltr";
+        } else if (data.forceLang === "th" || data.forceLang === "en") {
+          activeDirC = "ltr";
+        }
+        var fallbackStudentLabel = activeDirC === "ltr" ? (rLangC === "th" ? "ผู้เรียน" : "Student") : "مشتركنا الكريم";
+
+        var personalizedBody = rawBodyHere
+          .split("{name}").join(rNameC || fallbackStudentLabel)
           .split("{id}").join(rIdC || "");
-        var personalizedSubject = subjectCustom
-          .split("{name}").join(rNameC || "مشتركنا الكريم")
+        var personalizedSubject = rawSubjHere
+          .split("{name}").join(rNameC || fallbackStudentLabel)
           .split("{id}").join(rIdC || "");
 
-        var htmlMsgC = '<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#f8fafc;padding:20px;color:#0f172a;">'
+        var htmlMsgC = '<div dir="' + activeDirC + '" style="font-family:Tahoma,Arial,sans-serif;background:#f8fafc;padding:20px;color:#0f172a;">'
           + '<div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">'
           + '<div style="background:#0f172a;color:#ffffff;padding:18px 22px;"><h2 style="margin:0;font-size:17px;">' + escHtmlC(senderNameCustom) + '</h2></div>'
           + '<div style="padding:22px;font-size:14px;line-height:1.8;white-space:pre-line;">' + escHtmlC(personalizedBody) + '</div>'
@@ -10707,11 +10895,12 @@ function doPost(e) {
       var activeBaseUrlSub = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
       var nowSub = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Bangkok", "yyyy/MM/dd HH:mm");
 
-      // 1. إضافة المشترك فوراً في ورقة ID registrants بالمسميات المقروءة للبرنامج والفصل
+      // 1. إضافة المشترك فوراً في ورقة ID registrants بالمسميات المقروءة للبرنامج والفصل واللغة المفضلة
       var tgCfgSub = readTelegramConfigGS(ss);
       var cleanBotUser = String(tgCfgSub.botUsername || data.botUsername || "").replace(/^@/, "").trim();
       var regEmail = String(data.email || "").trim();
-      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramName || stage1ProgramId, "", "", stage1ClassroomName, "", "", regEmail]);
+      var regLang = normPreferredLangGS(data.preferredLang || data.lang || "ar");
+      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramName || stage1ProgramId, "", "", stage1ClassroomName, "", "", regEmail, regLang]);
       var createdRegRowNum = regSheetSub.getLastRow();
       var syncSubRes = syncRegistrantLinkAndQrCellsGS(regSheetSub, createdRegRowNum, newRegId, regStudentName, activeBaseUrlSub, cleanBotUser);
       var createdDirectUrl = String(syncSubRes.directLoginUrl || "").trim();
@@ -10810,20 +10999,6 @@ function doPost(e) {
       if (data.sendStudentWelcomeEmail !== false && regEmail && regEmail.indexOf("@") !== -1) {
         try {
           var loginHrefMail = createdDirectUrl || activeBaseUrlSub;
-          var stuMailBody = "مرحباً بك يا " + regStudentName + " في " + portalTitleMail + "!\\n\\n"
-            + "تم تسجيلك بنجاح في المرحلة التمهيدية (" + stage1ProgramName + ").\\n\\n"
-            + "بيانات دخولك الخاصة:\\n"
-            + "• الاسم المسجل: " + regStudentName + "\\n"
-            + "• رقم التسجيل (ID): " + newRegId + "\\n";
-          if (tgDeepLink) {
-            stuMailBody += "\\nالخطوة المهمة التالية — ربط تيليغرام:\\n"
-              + "افتح هذا الرابط واضغط (بدء / Start) لتفعيل الإشعارات ومتابعة المعلم:\\n"
-              + tgDeepLink + "\\n";
-          }
-          if (loginHrefMail) {
-            stuMailBody += "\\nرابط الدخول المباشر إلى صفحتك الخاصة:\\n" + loginHrefMail + "\\n";
-          }
-
           var escHtmlMail = function(txt) {
             return String(txt || "")
               .replace(/&/g, "&amp;")
@@ -10831,46 +11006,100 @@ function doPost(e) {
               .replace(/>/g, "&gt;")
               .replace(/"/g, "&quot;");
           };
-          var stuHtmlBody = '<div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; background:#f8fafc; padding:24px; color:#0f172a;">'
+          var mailL10n = regLang === "th" ? {
+            dir: "ltr",
+            subHeader: "ยืนยันการลงทะเบียนและข้อมูลเข้าสู่ระบบ",
+            greeting: "สวัสดีคุณ ",
+            intro: "การลงทะเบียนของคุณในระดับเตรียมความพร้อม (<strong>" + escHtmlMail(stage1ProgramName) + "</strong>) เสร็จสมบูรณ์แล้ว โปรดเก็บข้อมูลด้านล่างไว้สำหรับการเข้าสู่ระบบ:",
+            idTitle: "รหัสประจำตัวผู้เรียนของคุณ (Student ID)",
+            nameLbl: "ชื่อที่ลงทะเบียน: ",
+            tgTitle: "1 · เชื่อมต่อบอท Telegram เพื่อรับการแจ้งเตือนและผลตรวจ",
+            tgDesc: "เปิดลิงก์หรือสแกน QR Code แล้วกด Start ในบอท:",
+            tgBtn: "เปิดบอท Telegram ทันที",
+            loginTitle: "2 · เข้าสู่หน้าส่วนตัวของคุณโดยตรง",
+            loginDesc: "เริ่มต้นบทเรียนและแบบฝึกหัดผ่านลิงก์หรือสแกน QR Code:",
+            loginBtn: "เข้าสู่แพลตฟอร์มทันที",
+            footer: "ข้อความอัตโนมัติจาก " + escHtmlMail(portalTitleMail) + " — กรุณาเก็บรักษาไว้",
+            subj: portalTitleMail + " — ยืนยันการลงทะเบียนและรหัสผู้เรียน (" + newRegId + ")",
+            txtHi: "ยินดีต้อนรับคุณ " + regStudentName + " สู่ " + portalTitleMail + "!\\n\\nลงทะเบียนสำเร็จในระดับเตรียมความพร้อม (" + stage1ProgramName + ")\\nรหัสผู้เรียน (ID): " + newRegId
+          } : regLang === "en" ? {
+            dir: "ltr",
+            subHeader: "Registration Confirmation & Quick Access",
+            greeting: "Hello ",
+            intro: "Your registration in the introductory stage (<strong>" + escHtmlMail(stage1ProgramName) + "</strong>) is confirmed. Keep your login details below:",
+            idTitle: "Your Student ID",
+            nameLbl: "Registered Name: ",
+            tgTitle: "1 · Link Telegram Bot for Alerts & Teacher Feedback",
+            tgDesc: "Open the link or scan the QR code, then tap Start in the bot:",
+            tgBtn: "Open Telegram Bot Now",
+            loginTitle: "2 · Direct Login to Your Student Page",
+            loginDesc: "Access your lessons and exercises via link or QR code:",
+            loginBtn: "Enter Platform Now",
+            footer: "Automated message from " + escHtmlMail(portalTitleMail) + " — Please keep for your records.",
+            subj: portalTitleMail + " — Registration Confirmed & Student ID (" + newRegId + ")",
+            txtHi: "Welcome " + regStudentName + " to " + portalTitleMail + "!\\n\\nYour registration is confirmed (" + stage1ProgramName + ").\\nStudent ID: " + newRegId
+          } : {
+            dir: "rtl",
+            subHeader: "تأكيد التسجيل وبيانات الدخول السريع",
+            greeting: "مرحباً بك يا ",
+            intro: "تم اعتماد تسجيلك في المرحلة التمهيدية (<strong>" + escHtmlMail(stage1ProgramName) + "</strong>). احتفظ ببياناتك أدناه للدخول في أي وقت:",
+            idTitle: "رقم التسجيل الخاص بك (Student ID)",
+            nameLbl: "الاسم المسجل: ",
+            tgTitle: "١ · ربط تيليغرام لمتابعة المعلم والإشعارات",
+            tgDesc: "افتح الرابط أو امسح رمز QR ثم اضغط (بدء / Start) داخل البوت:",
+            tgBtn: "فتح بوت تيليغرام الآن",
+            loginTitle: "٢ · الدخول المباشر إلى صفحتك الخاصة",
+            loginDesc: "ابدأ الإرشادات والنماذج التمهيدية عبر الرابط أو بمسح رمز QR:",
+            loginBtn: "الدخول المباشر للمنصة",
+            footer: "هذه رسالة آلية من " + escHtmlMail(portalTitleMail) + " — نرجو الاحتفاظ بها.",
+            subj: portalTitleMail + " — تأكيد التسجيل ورقم المشترك (" + newRegId + ")",
+            txtHi: "مرحباً بك يا " + regStudentName + " في " + portalTitleMail + "!\\n\\nتم تسجيلك بنجاح في المرحلة التمهيدية (" + stage1ProgramName + ").\\n• الاسم المسجل: " + regStudentName + "\\n• رقم التسجيل (ID): " + newRegId
+          };
+
+          var stuMailBody = mailL10n.txtHi
+            + (tgDeepLink ? ("\\n\\nTelegram: " + tgDeepLink) : "")
+            + (loginHrefMail ? ("\\nLogin: " + loginHrefMail) : "");
+
+          var stuHtmlBody = '<div dir="' + mailL10n.dir + '" style="font-family: Tahoma, Arial, sans-serif; background:#f8fafc; padding:24px; color:#0f172a;">'
             + '<div style="max-width:600px; margin:0 auto; background:#ffffff; border:1px solid #e2e8f0; border-radius:16px; overflow:hidden;">'
             + '<div style="background:#064e3b; color:#ffffff; padding:20px 24px;">'
             + '<h2 style="margin:0; font-size:20px;">' + escHtmlMail(portalTitleMail) + '</h2>'
-            + '<p style="margin:6px 0 0; font-size:13px; color:#a7f3d0;">تأكيد التسجيل وبيانات الدخول السريع</p>'
+            + '<p style="margin:6px 0 0; font-size:13px; color:#a7f3d0;">' + mailL10n.subHeader + '</p>'
             + '</div>'
             + '<div style="padding:24px;">'
-            + '<p style="margin:0 0 12px; font-size:15px;">مرحباً بك يا <strong>' + escHtmlMail(regStudentName) + '</strong>،</p>'
-            + '<p style="margin:0 0 16px; font-size:13px; color:#475569; line-height:1.7;">تم اعتماد تسجيلك في المرحلة التمهيدية (<strong>' + escHtmlMail(stage1ProgramName) + '</strong>). احتفظ ببياناتك أدناه للدخول في أي وقت:</p>'
+            + '<p style="margin:0 0 12px; font-size:15px;">' + mailL10n.greeting + '<strong>' + escHtmlMail(regStudentName) + '</strong></p>'
+            + '<p style="margin:0 0 16px; font-size:13px; color:#475569; line-height:1.7;">' + mailL10n.intro + '</p>'
             + '<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:16px; margin-bottom:18px; text-align:center;">'
-            + '<div style="font-size:12px; color:#047857; font-weight:bold;">رقم التسجيل الخاص بك (Student ID)</div>'
+            + '<div style="font-size:12px; color:#047857; font-weight:bold;">' + mailL10n.idTitle + '</div>'
             + '<div style="font-size:28px; font-weight:bold; color:#064e3b; letter-spacing:2px; margin-top:4px;">' + escHtmlMail(newRegId) + '</div>'
-            + '<div style="font-size:12px; color:#065f46; margin-top:4px;">الاسم المسجل: ' + escHtmlMail(regStudentName) + '</div>'
+            + '<div style="font-size:12px; color:#065f46; margin-top:4px;">' + mailL10n.nameLbl + escHtmlMail(regStudentName) + '</div>'
             + '</div>';
 
           if (tgDeepLink) {
             stuHtmlBody += '<div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:12px; padding:16px; margin-bottom:16px; text-align:center;">'
-              + '<div style="font-size:14px; font-weight:bold; color:#0369a1; margin-bottom:6px;">١ · ربط تيليغرام لمتابعة المعلم والإشعارات</div>'
-              + '<p style="margin:0 0 12px; font-size:12px; color:#0c4a6e;">افتح الرابط أو امسح رمز QR ثم اضغط (بدء / Start) داخل البوت:</p>'
+              + '<div style="font-size:14px; font-weight:bold; color:#0369a1; margin-bottom:6px;">' + mailL10n.tgTitle + '</div>'
+              + '<p style="margin:0 0 12px; font-size:12px; color:#0c4a6e;">' + mailL10n.tgDesc + '</p>'
               + (createdTgQrUrl ? '<div style="margin-bottom:12px;"><img src="' + escHtmlMail(createdTgQrUrl) + '" alt="Telegram QR" width="160" height="160" style="border-radius:10px; border:1px solid #bae6fd; background:#ffffff; padding:6px;" /></div>' : '')
-              + '<a href="' + escHtmlMail(tgDeepLink) + '" style="display:inline-block; background:#0284c7; color:#ffffff; text-decoration:none; padding:10px 20px; border-radius:10px; font-weight:bold; font-size:13px;">فتح بوت تيليغرام الآن</a>'
+              + '<a href="' + escHtmlMail(tgDeepLink) + '" style="display:inline-block; background:#0284c7; color:#ffffff; text-decoration:none; padding:10px 20px; border-radius:10px; font-weight:bold; font-size:13px;">' + mailL10n.tgBtn + '</a>'
               + '</div>';
           }
 
           if (loginHrefMail) {
             stuHtmlBody += '<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px; margin-bottom:16px; text-align:center;">'
-              + '<div style="font-size:14px; font-weight:bold; color:#0f172a; margin-bottom:6px;">٢ · الدخول المباشر إلى صفحتك الخاصة</div>'
-              + '<p style="margin:0 0 12px; font-size:12px; color:#475569;">ابدأ الإرشادات والنماذج التمهيدية عبر الرابط أو بمسح رمز QR:</p>'
+              + '<div style="font-size:14px; font-weight:bold; color:#0f172a; margin-bottom:6px;">' + mailL10n.loginTitle + '</div>'
+              + '<p style="margin:0 0 12px; font-size:12px; color:#475569;">' + mailL10n.loginDesc + '</p>'
               + (createdQrUrl ? '<div style="margin-bottom:12px;"><img src="' + escHtmlMail(createdQrUrl) + '" alt="Login QR" width="160" height="160" style="border-radius:10px; border:1px solid #cbd5e1; background:#ffffff; padding:6px;" /></div>' : '')
-              + '<a href="' + escHtmlMail(loginHrefMail) + '" style="display:inline-block; background:#059669; color:#ffffff; text-decoration:none; padding:10px 20px; border-radius:10px; font-weight:bold; font-size:13px;">الدخول المباشر للمنصة</a>'
+              + '<a href="' + escHtmlMail(loginHrefMail) + '" style="display:inline-block; background:#059669; color:#ffffff; text-decoration:none; padding:10px 20px; border-radius:10px; font-weight:bold; font-size:13px;">' + mailL10n.loginBtn + '</a>'
               + '</div>';
           }
 
-          stuHtmlBody += '<p style="margin:12px 0 0; font-size:11px; color:#94a3b8; text-align:center;">هذه رسالة آلية من ' + escHtmlMail(portalTitleMail) + ' — نرجو الاحتفاظ بها.</p>'
+          stuHtmlBody += '<p style="margin:12px 0 0; font-size:11px; color:#94a3b8; text-align:center;">' + mailL10n.footer + '</p>'
             + '</div></div></div>';
 
           var stuMailOpts = {
             to: regEmail,
             name: portalTitleMail,
-            subject: portalTitleMail + " — تأكيد التسجيل ورقم المشترك (" + newRegId + ")",
+            subject: mailL10n.subj,
             body: stuMailBody,
             htmlBody: stuHtmlBody
           };
@@ -10908,7 +11137,8 @@ function doPost(e) {
           classroomId: stage1ClassroomId || undefined,
           telegramDirectUrl: tgDeepLink,
           telegramQrImageUrl: createdTgQrUrl,
-          email: regEmail
+          email: regEmail,
+          preferredLang: regLang
         }
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -11175,7 +11405,7 @@ function doPost(e) {
         // إذا كان المتقدم عبر المتجر طالباً جديداً (لا يملك ID مسبقاً) -> إنشاء رقم ID عشوائي غير متسلسل وتفعيله على البرنامج
         if (!foundExistingReg && matchedNameU) {
           finalAssignedRegId = generateNextRegistrantIdGS(rSheetU, ss, "random", 7);
-          rSheetU.appendRow([finalAssignedRegId, matchedNameU, "مفعّل", 1, "[]", "مسموح", "", "", uSheetProgVal, "", "", uSheetClsVal]);
+          rSheetU.appendRow([finalAssignedRegId, matchedNameU, "مفعّل", 1, "[]", "مسموح", "", "", uSheetProgVal, "", "", uSheetClsVal, "", "", "", "ar"]);
           var newRegRowNum = rSheetU.getLastRow();
           var activeBaseU = String(getAppBaseUrlGS() || "").trim();
           var tgBotApprove = String(readTelegramConfigGS(ss).botUsername || "").replace(/^@/, "").trim();
@@ -11589,7 +11819,8 @@ function doPost(e) {
           telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, r.id, r.name)),
           photoUrl: r.photoUrl || "",
           handwrittenNameUrl: r.handwrittenNameUrl || "",
-          email: r.email || ""
+          email: r.email || "",
+          preferredLang: r.preferredLang || "ar"
         };
       });
       return ContentService.createTextOutput(JSON.stringify({
@@ -11715,7 +11946,8 @@ function doPost(e) {
           telegramLinked: Boolean(findStudentTelegramChatIdGS(ss, matchedRow.id, matchedRow.name)),
           photoUrl: matchedRow.photoUrl || "",
           handwrittenNameUrl: matchedRow.handwrittenNameUrl || "",
-          email: matchedRow.email || ""
+          email: matchedRow.email || "",
+          preferredLang: matchedRow.preferredLang || "ar"
         }
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -11738,6 +11970,7 @@ function doPost(e) {
         var newPhotoUrl = String(data.photoUrl || "").trim();
         var newHwNameUrl = String(data.handwrittenNameUrl || "").trim();
         var newEmailAddr = String(data.email || "").trim();
+        var newPrefLang = normPreferredLangGS(data.preferredLang || "ar");
         var existingRows = readAllRegistrantsGS(regSheet);
         var existingRow = null;
         for (var k = 0; k < existingRows.length; k++) {
@@ -11756,13 +11989,14 @@ function doPost(e) {
           if (data.photoUrl !== undefined) regSheet.getRange(targetRowNum, 13).setValue(newPhotoUrl);
           if (data.handwrittenNameUrl !== undefined) regSheet.getRange(targetRowNum, 14).setValue(newHwNameUrl);
           if (data.email !== undefined) regSheet.getRange(targetRowNum, 15).setValue(newEmailAddr);
+          if (data.preferredLang !== undefined) regSheet.getRange(targetRowNum, 16).setValue(newPrefLang);
         } else {
-          regSheet.appendRow([newId, newName, newStatus, newMax, "[]", newReqLoc, "", "", newProgId, "", "", newClsId, newPhotoUrl, newHwNameUrl, newEmailAddr]);
+          regSheet.appendRow([newId, newName, newStatus, newMax, "[]", newReqLoc, "", "", newProgId, "", "", newClsId, newPhotoUrl, newHwNameUrl, newEmailAddr, newPrefLang]);
           targetRowNum = regSheet.getLastRow();
         }
         syncRegistrantLinkAndQrCellsGS(regSheet, targetRowNum, newId, newName, activeBaseUrl, activeBotReg);
       } else if (data.action === "init_registrants_sheet") {
-        // تعبئة الأعمدة الناقصة (إجبار الموقع + الرابط المباشر + QR + رابط وQR تيليغرام السريع) لجميع الصفوف الحالية
+        // تعبئة الأعمدة الناقصة لجميع الصفوف الحالية
         var allToUpgrade = readAllRegistrantsGS(regSheet);
         for (var ui = 0; ui < allToUpgrade.length; ui++) {
           var uRow = allToUpgrade[ui];
@@ -11770,17 +12004,21 @@ function doPost(e) {
           if (!curReqVal) {
             regSheet.getRange(uRow.rowNumber, 6).setValue("مسموح");
           }
+          var curLangVal = String(regSheet.getRange(uRow.rowNumber, 16).getValue() || "").trim();
+          if (!curLangVal) {
+            regSheet.getRange(uRow.rowNumber, 16).setValue("ar");
+          }
           syncRegistrantLinkAndQrCellsGS(regSheet, uRow.rowNumber, uRow.id, uRow.name, activeBaseUrl, activeBotReg);
         }
       }
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         registrantHandled: true,
-        message: "تم إعداد وحفظ ورقة ID registrants بالأعمدة الـ 15 بنجاح"
+        message: "تم إعداد وحفظ ورقة ID registrants بالأعمدة الـ 16 بنجاح"
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // (0-د) تعديل بيانات مشترك (ID، الاسم، الحالة، عدد الأجهزة، إجبار الموقع، البرنامج، الفصل، الصور، الإيميل، الرابط وQR)
+    // (0-د) تعديل بيانات مشترك (ID، الاسم، الحالة، عدد الأجهزة، إجبار الموقع، البرنامج، الفصل، الصور، الإيميل، اللغة المفضلة، الرابط وQR)
     if (data.action === "update_registrant") {
       if (data.appBaseUrl) saveAppBaseUrlGS(data.appBaseUrl);
       var regSheet = getIDRegistrantsSheet(ss);
@@ -11822,11 +12060,14 @@ function doPost(e) {
       var nextEmailVal = data.email !== undefined
         ? String(data.email || "").trim()
         : (targetRow.email || "");
+      var nextLangVal = data.preferredLang !== undefined
+        ? normPreferredLangGS(data.preferredLang)
+        : (targetRow.preferredLang || "ar");
       regSheet.getRange(targetRow.rowNumber, 1, 1, 4).setValues([[nextId, nextName, nextStatus, nextMax]]);
       regSheet.getRange(targetRow.rowNumber, 6).setValue(nextReqLoc);
       regSheet.getRange(targetRow.rowNumber, 9).setValue(nextProgId);
       regSheet.getRange(targetRow.rowNumber, 12).setValue(nextClsId);
-      regSheet.getRange(targetRow.rowNumber, 13, 1, 3).setValues([[nextPhotoUrl, nextHwNameUrl, nextEmailVal]]);
+      regSheet.getRange(targetRow.rowNumber, 13, 1, 4).setValues([[nextPhotoUrl, nextHwNameUrl, nextEmailVal, nextLangVal]]);
       var activeBaseUrlUpd = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
       var activeBotUpd = String(readTelegramConfigGS(ss).botUsername || data.botUsername || "").replace(/^@/, "").trim();
       syncRegistrantLinkAndQrCellsGS(regSheet, targetRow.rowNumber, nextId, nextName, activeBaseUrlUpd, activeBotUpd);
@@ -11834,6 +12075,29 @@ function doPost(e) {
         success: true,
         registrantHandled: true,
         message: "تم تحديث بيانات المشترك بنجاح"
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // (0-د2) تحديث اللغة المفضلة للطالب فقط (عند تغيير لغة الموقع)
+    if (data.action === "update_registrant_lang") {
+      var regSheetL = getIDRegistrantsSheet(ss);
+      var rowsL = readAllRegistrantsGS(regSheetL);
+      var tidL = normRegDigitsGS(data.id || data.studentId || "");
+      var nextLangOnly = normPreferredLangGS(data.preferredLang || "ar");
+      for (var kl = 0; kl < rowsL.length; kl++) {
+        if (rowsL[kl].id === tidL) {
+          regSheetL.getRange(rowsL[kl].rowNumber, 16).setValue(nextLangOnly);
+          return ContentService.createTextOutput(JSON.stringify({
+            success: true,
+            registrantHandled: true,
+            preferredLang: nextLangOnly
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: false,
+        registrantHandled: true,
+        error: "لم يتم العثور على المشترك."
       })).setMimeType(ContentService.MimeType.JSON);
     }
 

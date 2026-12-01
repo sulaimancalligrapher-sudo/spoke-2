@@ -164,6 +164,7 @@ import {
   DEFAULT_WEBHOOK_URL,
   DEFAULT_DRIVE_AUDIO_FOLDER_ID,
   STUDENT_AUDIO_DRIVE_FOLDER_ID,
+  updateIDRegistrantLangInSheet,
 } from './utils/googleSheets';
 import {
   SupportedLang,
@@ -578,6 +579,20 @@ export default function App() {
   const handleSelectLang = (lang: SupportedLang) => {
     setCurrentLang(lang);
     setStoredLanguage(lang);
+    if (currentStudent?.id) {
+      const updated = { ...currentStudent, preferredLang: lang };
+      setCurrentStudent(updated);
+      try {
+        localStorage.setItem(STORAGE_KEY_STUDENT, JSON.stringify(updated));
+      } catch {}
+      if (sheetsConfig.webhookUrl) {
+        void updateIDRegistrantLangInSheet(
+          sheetsConfig.webhookUrl,
+          currentStudent.id,
+          lang
+        );
+      }
+    }
   };
 
   const handleUpdateTranslations = async (
@@ -870,7 +885,8 @@ export default function App() {
               match.status !== currentStudent.status ||
               match.telegramLinked !== currentStudent.telegramLinked ||
               match.photoUrl !== currentStudent.photoUrl ||
-              match.handwrittenNameUrl !== currentStudent.handwrittenNameUrl)
+              match.handwrittenNameUrl !== currentStudent.handwrittenNameUrl ||
+              match.preferredLang !== currentStudent.preferredLang)
           ) {
             const updated = {
               ...currentStudent,
@@ -881,6 +897,7 @@ export default function App() {
               telegramLinked: match.telegramLinked ?? currentStudent.telegramLinked,
               photoUrl: match.photoUrl,
               handwrittenNameUrl: match.handwrittenNameUrl,
+              preferredLang: match.preferredLang || currentStudent.preferredLang,
             };
             setCurrentStudent(updated);
             try {

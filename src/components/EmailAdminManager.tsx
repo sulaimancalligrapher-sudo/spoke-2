@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   Info,
   Search,
+  Languages,
 } from 'lucide-react';
 import {
   PortalPublicData,
@@ -27,6 +28,12 @@ import {
   CourseProgram,
   PROGRAM_COLOR_META,
 } from '../utils/courseSchedule';
+import {
+  fetchIDRegistrants,
+  normalizeStudentLang,
+  translateTextWithPlaceholders,
+} from '../utils/googleSheets';
+import { SupportedLang } from '../utils/translations';
 import {
   EmailDiagnosisResult,
   diagnosePortalEmailStatus,
@@ -95,12 +102,21 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedEmails, setSelectedEmails] = useState<Record<string, boolean>>({});
   const [manualEmailsText, setManualEmailsText] = useState<string>('');
-  const [composerSubject, setComposerSubject] = useState<string>(
-    `رسالة من ${portalData.settings.academyName || 'الأكاديمية التعليمية'}`
-  );
-  const [composerBody, setComposerBody] = useState<string>(
-    'مرحباً {name}،\n\nنود إعلامكم بالتحديثات الجديدة الخاصة ببرنامجكم التدريبي (رقم التسجيل: {id}).\n\nمع أطيب التحيات،'
-  );
+  const [composerLang, setComposerLang] = useState<SupportedLang>('ar');
+  const [useRecipientLang, setUseRecipientLang] = useState<boolean>(true);
+  const [forceLang, setForceLang] = useState<SupportedLang>('ar');
+  const [subscriberLangMap, setSubscriberLangMap] = useState<Record<string, SupportedLang>>({});
+  const [subjectMap, setSubjectMap] = useState<Record<SupportedLang, string>>(() => ({
+    ar: `رسالة من ${portalData.settings.academyName || 'الأكاديمية التعليمية'}`,
+    th: `ข้อความจาก ${portalData.settings.academyName || 'สถาบันการศึกษา'}`,
+    en: `Message from ${portalData.settings.academyName || 'The Academy'}`,
+  }));
+  const [bodyMap, setBodyMap] = useState<Record<SupportedLang, string>>({
+    ar: 'مرحباً {name}،\n\nنود إعلامكم بالتحديثات الجديدة الخاصة ببرنامجكم التدريبي (رقم التسجيل: {id}).\n\nمع أطيب التحيات،',
+    th: 'สวัสดีคุณ {name},\n\nขอแจ้งให้ทราบเกี่ยวกับข้อมูลอัปเดตใหม่สำหรับหลักสูตรของคุณ (รหัสลงทะเบียน: {id})\n\nด้วยความปรารถนาดี,',
+    en: 'Hello {name},\n\nWe would like to inform you about new updates regarding your training program (ID: {id}).\n\nBest regards,',
+  });
+  const [isTranslatingEmail, setIsTranslatingEmail] = useState<boolean>(false);
   const [composerSending, setComposerSending] = useState(false);
   const [composerFeedback, setComposerFeedback] = useState<{
     success: boolean;
@@ -136,10 +152,27 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
   const handleLoadSubscribers = async () => {
     setSubsLoading(true);
     try {
-      const res = await fetchRegistrationSubmissionsFromSheets(webhookUrl);
+      const [res, registrants] = await Promise.all([
+        fetchRegistrationSubmissionsFromSheets(webhookUrl),
+        fetchIDRegistrants(webhookUrl).catch(() => []),
+      ]);
       const valid = (res.submissions || []).filter(
         (s) => s.email && s.email.trim().includes('@')
       );
+      const langDict: Record<string, SupportedLang> = {};
+      for (const reg of registrants) {
+        const l = normalizeStudentLang(reg.preferredLang);
+        if (reg.id) langDict[`id:${reg.id.trim()}`] = l;
+        if (reg.email) langDict[`em:${reg.email.trim().toLowerCase()}`] = l;
+      }
+      for (const s of valid) {
+        if (s.preferredLang) {
+          const l = normalizeStudentLang(s.preferredLang);
+          if (s.registrationId) langDict[`id:${s.registrationId.trim()}`] = langDict[`id:${s.registrationId.trim()}`] || l;
+          if (s.email) langDict[`em:${s.email.trim().toLowerCase()}`] = langDict[`em:${s.email.trim().toLowerCase()}`] || l;
+        }
+      }
+      setSubscriberLangMap(langDict);
       setSubmissions(valid);
     } finally {
       setSubsLoading(false);
@@ -229,8 +262,17 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
     });
   }, [emailSubscribers, filterProgramId, filterClassroomId, searchTerm]);
 
+  const getSubscriberLang = (sub: RegistrationSubmissionRecord): SupportedLang => {
+    const byId = sub.registrationId ? subscriberLangMap[`id:${sub.registrationId.trim()}`] : undefined;
+    const byEmail = sub.email ? subscriberLangMap[`em:${sub.email.trim().toLowerCase()}`] : undefined;
+    return byId || byEmail || normalizeStudentLang(sub.preferredLang);
+  };
+
   const selectedRecipientsList = useMemo(() => {
-    const map = new Map<string, { email: string; name?: string; registrationId?: string }>();
+    const map = new Map<
+      string,
+      { email: string; name?: string; registrationId?: string; preferredLang?: SupportedLang }
+    >();
     for (const sub of emailSubscribers) {
       const key = (sub.email || '').trim().toLowerCase();
       if (selectedEmails[key]) {
@@ -238,6 +280,7 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
           email: sub.email!.trim(),
           name: sub.studentName,
           registrationId: sub.registrationId,
+          preferredLang: getSubscriberLang(sub),
         });
       }
     }
@@ -248,11 +291,11 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
     for (const em of extraParts) {
       const key = em.toLowerCase();
       if (!map.has(key)) {
-        map.set(key, { email: em });
+        map.set(key, { email: em, preferredLang: forceLang });
       }
     }
     return Array.from(map.values());
-  }, [emailSubscribers, selectedEmails, manualEmailsText]);
+  }, [emailSubscribers, selectedEmails, manualEmailsText, subscriberLangMap, forceLang]);
 
   const toggleSelectAllFiltered = () => {
     const allSelected =
@@ -266,6 +309,47 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
     setSelectedEmails(next);
   };
 
+  const handleAutoTranslateEmail = async () => {
+    const arSub = subjectMap.ar.trim();
+    const arBody = bodyMap.ar.trim();
+    if (!arSub && !arBody) return;
+    setIsTranslatingEmail(true);
+    setComposerFeedback(null);
+    try {
+      const [subRes, bodyRes] = await Promise.all([
+        arSub
+          ? translateTextWithPlaceholders(webhookUrl, arSub, ['th', 'en'], 'ar')
+          : Promise.resolve({ success: true, translations: {} as Record<string, string>, error: undefined as string | undefined }),
+        arBody
+          ? translateTextWithPlaceholders(webhookUrl, arBody, ['th', 'en'], 'ar')
+          : Promise.resolve({ success: true, translations: {} as Record<string, string>, error: undefined as string | undefined }),
+      ]);
+      if (subRes.success && bodyRes.success) {
+        setSubjectMap((prev) => ({
+          ...prev,
+          ...(subRes.translations?.th ? { th: subRes.translations.th } : {}),
+          ...(subRes.translations?.en ? { en: subRes.translations.en } : {}),
+        }));
+        setBodyMap((prev) => ({
+          ...prev,
+          ...(bodyRes.translations?.th ? { th: bodyRes.translations.th } : {}),
+          ...(bodyRes.translations?.en ? { en: bodyRes.translations.en } : {}),
+        }));
+        setComposerFeedback({
+          success: true,
+          message: 'تمت ترجمة العنوان ونص الرسالة إلى التايلاندية والإنجليزية بنجاح! يمكنك مراجعتهما من التبويبات أعلاه.',
+        });
+      } else {
+        setComposerFeedback({
+          success: false,
+          message: subRes.error || bodyRes.error || 'تعذر الترجمة التلقائية.',
+        });
+      }
+    } finally {
+      setIsTranslatingEmail(false);
+    }
+  };
+
   const handleSendCustomEmails = async () => {
     if (selectedRecipientsList.length === 0) {
       setComposerFeedback({
@@ -274,10 +358,17 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
       });
       return;
     }
-    if (!composerSubject.trim() || !composerBody.trim()) {
+    if (!subjectMap.ar.trim() && !subjectMap[composerLang].trim()) {
       setComposerFeedback({
         success: false,
         message: 'يرجى كتابة موضوع الرسالة ومحتواها.',
+      });
+      return;
+    }
+    if (!bodyMap.ar.trim() && !bodyMap[composerLang].trim()) {
+      setComposerFeedback({
+        success: false,
+        message: 'يرجى كتابة نص الرسالة.',
       });
       return;
     }
@@ -286,8 +377,20 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
     try {
       const res = await sendCustomAdminEmails(webhookUrl, {
         recipients: selectedRecipientsList,
-        subject: composerSubject.trim(),
-        body: composerBody.trim(),
+        subject: (subjectMap[composerLang] || subjectMap.ar).trim(),
+        body: (bodyMap[composerLang] || bodyMap.ar).trim(),
+        subjectMap: {
+          ar: subjectMap.ar.trim(),
+          th: subjectMap.th.trim(),
+          en: subjectMap.en.trim(),
+        },
+        bodyMap: {
+          ar: bodyMap.ar.trim(),
+          th: bodyMap.th.trim(),
+          en: bodyMap.en.trim(),
+        },
+        useRecipientLang,
+        forceLang,
         senderName: portalData.settings.academyName || 'الأكاديمية التعليمية',
         replyToEmail: adminNotifyEmail || contactEmail,
       });
@@ -699,6 +802,9 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
                   const prog = coursePrograms.find((p) => p.id === sub.programId);
                   const cls = courseClassrooms.find((c) => c.id === sub.classroomId);
                   const pMeta = PROGRAM_COLOR_META[prog?.color || 'emerald'];
+                  const subLang = getSubscriberLang(sub);
+                  const langPill =
+                    subLang === 'th' ? '🇹🇭 ไทย' : subLang === 'en' ? '🇬🇧 EN' : '🇸🇦 عربي';
                   return (
                     <button
                       key={`${sub.registrationId}_${key}`}
@@ -722,6 +828,9 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
                           </span>
                           <span className="text-[10px] font-mono text-slate-500">
                             #{sub.registrationId}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            {langPill}
                           </span>
                           {prog && (
                             <span
@@ -763,14 +872,87 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
 
           {/* Message Editor */}
           <div className="lg:col-span-7 space-y-3">
+            {/* Dispatch Language Mode & Composer Language Tabs */}
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useRecipientLang}
+                    onChange={(e) => setUseRecipientLang(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-600"
+                  />
+                  <span>إرسال كل بريد تلقائياً بلغة الطالب المحفوظة (العمود P)</span>
+                </label>
+
+                {!useRecipientLang && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-600">لغة الإرسال الموحدة:</span>
+                    <select
+                      value={forceLang}
+                      onChange={(e) => setForceLang(e.target.value as SupportedLang)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold"
+                    >
+                      <option value="ar">🇸🇦 العربية</option>
+                      <option value="th">🇹🇭 ภาษาไทย</option>
+                      <option value="en">🇬🇧 English</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] font-bold text-slate-500 ml-1">تحرير نسخة اللغة:</span>
+                  {(
+                    [
+                      { id: 'ar', label: '🇸🇦 العربية' },
+                      { id: 'th', label: '🇹🇭 التايلاندية' },
+                      { id: 'en', label: '🇬🇧 الإنجليزية' },
+                    ] as { id: SupportedLang; label: string }[]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setComposerLang(t.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                        composerLang === t.id
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAutoTranslateEmail}
+                  disabled={isTranslatingEmail}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  {isTranslatingEmail ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="w-3.5 h-3.5" />
+                  )}
+                  <span>ترجمة تلقائية للتايلاندية والإنجليزية</span>
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-1">
               <label className="text-xs font-extrabold text-slate-700 block">
-                عنوان / موضوع الرسالة
+                عنوان / موضوع الرسالة ({composerLang === 'ar' ? 'العربية' : composerLang === 'th' ? 'التايلاندية' : 'الإنجليزية'})
               </label>
               <input
                 type="text"
-                value={composerSubject}
-                onChange={(e) => setComposerSubject(e.target.value)}
+                dir={composerLang === 'ar' ? 'rtl' : 'ltr'}
+                value={subjectMap[composerLang]}
+                onChange={(e) =>
+                  setSubjectMap((prev) => ({ ...prev, [composerLang]: e.target.value }))
+                }
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold"
                 placeholder="موضوع الرسالة..."
               />
@@ -779,20 +961,30 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-extrabold text-slate-700">
-                  نص الرسالة
+                  نص الرسالة ({composerLang === 'ar' ? 'العربية' : composerLang === 'th' ? 'التايلاندية' : 'الإنجليزية'})
                 </label>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] text-slate-500">إدراج متغير تلقائي:</span>
                   <button
                     type="button"
-                    onClick={() => setComposerBody((b) => `${b} {name}`)}
+                    onClick={() =>
+                      setBodyMap((prev) => ({
+                        ...prev,
+                        [composerLang]: `${prev[composerLang]} {name}`,
+                      }))
+                    }
                     className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-mono font-bold cursor-pointer hover:bg-indigo-100"
                   >
                     {'{name}'} اسم الطالب
                   </button>
                   <button
                     type="button"
-                    onClick={() => setComposerBody((b) => `${b} {id}`)}
+                    onClick={() =>
+                      setBodyMap((prev) => ({
+                        ...prev,
+                        [composerLang]: `${prev[composerLang]} {id}`,
+                      }))
+                    }
                     className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-mono font-bold cursor-pointer hover:bg-indigo-100"
                   >
                     {'{id}'} رقم التسجيل
@@ -800,9 +992,12 @@ export const EmailAdminManager: React.FC<EmailAdminManagerProps> = ({
                 </div>
               </div>
               <textarea
-                rows={8}
-                value={composerBody}
-                onChange={(e) => setComposerBody(e.target.value)}
+                rows={7}
+                dir={composerLang === 'ar' ? 'rtl' : 'ltr'}
+                value={bodyMap[composerLang]}
+                onChange={(e) =>
+                  setBodyMap((prev) => ({ ...prev, [composerLang]: e.target.value }))
+                }
                 className="w-full px-3.5 py-3 rounded-2xl bg-slate-50 border border-slate-300 text-xs leading-relaxed"
                 placeholder="اكتب رسالتك هنا..."
               />
