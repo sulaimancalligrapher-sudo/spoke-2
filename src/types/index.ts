@@ -481,17 +481,21 @@ export interface PdfEmailExportConfig {
   attachPdf: boolean;
   sendTelegramNotification?: boolean;
   telegramMessageTemplate?: string;
+  useTelegramBotTemplate?: boolean;
+  attachPdfInTelegram?: boolean;
 }
 
 export interface PdfCustomReportPage {
   id: string;
   position: 'before' | 'after';
   enabled: boolean;
+  pageType?: 'text_and_image' | 'image_only' | 'certificate';
   title: string;
   bodyText: string;
   imageUrl: string;
   backgroundUrl?: string;
   imageLayout?: 'top' | 'background' | 'full';
+  imageFit?: 'contain' | 'cover';
   titleColor?: string;
   textColor?: string;
   textAlign?: PdfTextAlign;
@@ -508,6 +512,9 @@ export interface PdfReportSettings {
   programReleaseOverrides: Record<string, PdfProgramReleaseOverride>;
   studentAllowOverrides: Record<string, 'allow' | 'deny'>;
   backgroundUrl: string;
+  watermarkOpacity?: number;
+  tableBackgroundUrl?: string;
+  tableBackgroundOpacity?: number;
   logoUrl: string;
   headerTitle: string;
   headerSubtitle: string;

@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbwdnki9CM1GXMJOfldNiXX8tH6LPNGfPbJCjl00KBORElYyQfjRa86gY-0l-zXrad8xdA/exec';
+  'https://script.google.com/macros/s/AKfycbypVZdQH8JGWDRakZl3pjkGHfFzzsrNIAYhdA7_pdLHNbeodsDBF7IZqIhqaEMjBg5mkw/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -4020,7 +4020,7 @@ function ensureIDRegistrantsHeadersGS(sheet) {
     "البرنامج التدريبي",
     "رابط الدخول السريع لتيليغرام",
     "QR الدخول السريع لتيليغرام",
-    "ID الفصل",
+    "الفصل",
     "رابط الصورة الشخصية",
     "رابط صورة الاسم بالخط",
     "البريد الإلكتروني"
@@ -4648,6 +4648,7 @@ var DEFAULT_TG_TEMPLATES_GS = {
   student_attendance_ontime: "✅ <b>تم تسجيل حضورك في الموعد</b>\\nالطالب: {studentName}\\nالحصة: <b>{sessionTitle}</b>\\nوقت التسجيل: <code>{time}</code>",
   student_attendance_late: "⚠️ <b>تنبيه: تم تسجيل حضورك متأخراً</b>\\nالطالب: {studentName}\\nالحصة: <b>{sessionTitle}</b> (موعدها {scheduledTime})\\nوقت دخولك: <code>{time}</code> (تأخير {minutesDelta} دقيقة).",
   student_attendance_absent: "❌ <b>إشعار غياب عن حصة اليوم</b>\\nمرحباً يا {studentName}، لم يُسجَّل حضورك في حصة <b>{sessionTitle}</b> ({programName}) بتاريخ {date} الساعة {scheduledTime}.\\nيمكنك الدخول للمنصة لتأكيد حضورك أو مراجعة الدرس.",
+  student_pdf_issued: "🎉 <b>مبارك للطالب/ة: {studentName}</b> (ID: <code>{studentId}</code>)\\nتم إصدار <b>{docType}</b> في برنامج «{programName}» ({classroomName}).\\nالتقدير: <b>{grade}</b> — النسبة العامة: <b>{overallPct}</b>.\\nتاريخ الإصدار: {issuedDate}.",
   admin_new_registration: "<b>طلب تسجيل طالب جديد (المرحلة 1)</b>\\nالاسم: <b>{studentName}</b>\\nرقم التسجيل (ID): <code>{studentId}</code>\\nالقسم المبدئي: {programName}\\nالهاتف: {phone}\\nالبريد: {email}\\nتيليغرام: {telegramUsername}\\n{answersSummary}",
   admin_program_request: "<b>طلب التحاق ببرنامج تدريبي</b>\\nالمشترك: <b>{studentName}</b>\\nرقم المشترك (ID): <code>{studentId}</code>\\nالبرنامج المطلوب: <b>{programName}</b>\\nملاحظة: {notes}",
   admin_store_order: "<b>طلب جديد في المتجر ({orderId})</b>\\nالعميل: <b>{customerName}</b>\\nالجوال: <code>{phone}</code>\\nالمدينة: {city}\\nالدفع: {paymentMethod}\\n<b>المنتجات:</b>\\n{itemsSummary}\\nالإجمالي النهائي: <b>{total} {currency}</b>",
@@ -4798,6 +4799,43 @@ function sendTelegramBotMessageGS(ss, chatId, text, photoUrl, tokenOverride) {
   } catch (tgErr) {
     Logger.log("Telegram send error: " + tgErr);
     return { ok: false, error: String(tgErr) };
+  }
+}
+
+function sendTelegramBotDocumentGS(ss, chatId, pdfBlob, captionText, tokenOverride) {
+  var cfg = readTelegramConfigGS(ss);
+  var token = String(tokenOverride || cfg.botToken || "").trim();
+  if (!token) return { ok: false, error: "لم يتم ضبط رمز البوت (Bot Token)." };
+  if (!chatId) return { ok: false, error: "لم يتم تحديد Chat ID." };
+  if (!pdfBlob) return { ok: false, error: "ملف PDF غير متاح." };
+  try {
+    var apiUrl = "https://api.telegram.org/bot" + token + "/sendDocument";
+    var cleanCaption = String(captionText || "").slice(0, 1000);
+    var formPayload = {
+      chat_id: String(chatId),
+      document: pdfBlob
+    };
+    if (cleanCaption) {
+      formPayload.caption = cleanCaption;
+      formPayload.parse_mode = "HTML";
+    }
+    var resp = UrlFetchApp.fetch(apiUrl, {
+      method: "post",
+      payload: formPayload,
+      muteHttpExceptions: true
+    });
+    var code = resp.getResponseCode();
+    var respText = resp.getContentText();
+    var parsedResp = null;
+    try { parsedResp = JSON.parse(respText); } catch (pErr) {}
+    if (code >= 200 && code < 300 && (!parsedResp || parsedResp.ok !== false)) {
+      return { ok: true };
+    }
+    var tgErrDesc = (parsedResp && parsedResp.description) ? String(parsedResp.description) : ("HTTP " + code);
+    return { ok: false, error: tgErrDesc };
+  } catch (tgDocErr) {
+    Logger.log("Telegram sendDocument error: " + tgDocErr);
+    return { ok: false, error: String(tgDocErr) };
   }
 }
 
@@ -10196,18 +10234,42 @@ function doPost(e) {
         var tgSentOk = false;
         var tgLinked = false;
         var tgNoticeErr = "";
-        if (data.sendTelegram && data.telegramText) {
+        var tgPdfDocsSent = 0;
+        if (data.sendTelegram) {
           try {
-            var tgChat = findStudentTelegramChatIdGS(ss, data.studentId || "", data.studentName || "");
-            if (tgChat) {
-              tgLinked = true;
-              var tgSendRes = sendTelegramBotMessageGS(ss, tgChat, String(data.telegramText));
-              tgSentOk = Boolean(tgSendRes && tgSendRes.ok);
-              if (!tgSentOk && tgSendRes && tgSendRes.error) {
-                tgNoticeErr = String(tgSendRes.error);
+            var tgCfgMail = readTelegramConfigGS(ss);
+            var tgMsgForEmail = String(data.telegramText || "").trim();
+            if (data.useBotTemplate || !tgMsgForEmail) {
+              var renderedEmailTg = renderTelegramTemplateGS(ss, tgCfgMail, "student_pdf_issued", data.tgVars || {});
+              if (renderedEmailTg && renderedEmailTg.text) {
+                tgMsgForEmail = renderedEmailTg.text;
               }
-            } else {
-              tgNoticeErr = "حساب الطالب غير مربوط ببوت تيليغرام";
+            }
+            if (tgMsgForEmail) {
+              var tgChat = findStudentTelegramChatIdGS(ss, data.studentId || "", data.studentName || "");
+              if (tgChat) {
+                tgLinked = true;
+                if (data.attachPdfInTelegram && attList.length > 0) {
+                  for (var tdi = 0; tdi < attList.length; tdi++) {
+                    var docResMail = sendTelegramBotDocumentGS(ss, tgChat, attList[tdi], tdi === 0 ? tgMsgForEmail : "");
+                    if (docResMail && docResMail.ok) {
+                      tgPdfDocsSent++;
+                      tgSentOk = true;
+                    } else if (docResMail && docResMail.error) {
+                      tgNoticeErr = String(docResMail.error);
+                    }
+                  }
+                }
+                if (!tgSentOk) {
+                  var tgSendRes = sendTelegramBotMessageGS(ss, tgChat, tgMsgForEmail);
+                  tgSentOk = Boolean(tgSendRes && tgSendRes.ok);
+                  if (!tgSentOk && tgSendRes && tgSendRes.error) {
+                    tgNoticeErr = String(tgSendRes.error);
+                  }
+                }
+              } else {
+                tgNoticeErr = "حساب الطالب غير مربوط ببوت تيليغرام";
+              }
             }
           } catch (tgEx) {
             tgNoticeErr = String(tgEx && tgEx.message ? tgEx.message : tgEx);
@@ -10224,6 +10286,7 @@ function doPost(e) {
           pdfConvertError: pdfConvErr,
           telegramSent: tgSentOk,
           telegramLinked: tgLinked,
+          telegramPdfCount: tgPdfDocsSent,
           telegramError: tgNoticeErr,
           remainingQuota: remQuotaPdf
         })).setMimeType(ContentService.MimeType.JSON);
@@ -10236,11 +10299,32 @@ function doPost(e) {
       }
     }
 
-    // (E-0-C) إرسال إشعار تيليغرام للطالب عند إصدار الشهادة أو التقرير (يمكن استدعاؤه منفرداً بعد التصدير)
+    // (E-0-C) إرسال إشعار تيليغرام للطالب عند إصدار الشهادة أو التقرير (يدعم قالب البوت + إرسال ملفات PDF مباشرة)
     if (data.action === "send_student_pdf_telegram") {
       var tgStuId = String(data.studentId || "").trim();
       var tgStuName = String(data.studentName || "").trim();
+      var tgCfgDirect = readTelegramConfigGS(ss);
+      if (!tgCfgDirect.botToken) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          telegramHandled: true,
+          error: "لم يتم ضبط Bot Token في تبويب بوت تيليغرام والإشعارات."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
       var tgMsgText = String(data.telegramText || "").trim();
+      if (data.useBotTemplate || !tgMsgText) {
+        var tplObjDirect = renderTelegramTemplateGS(ss, tgCfgDirect, "student_pdf_issued", data.tgVars || {});
+        if (tplObjDirect && tplObjDirect.enabled === false && !tgMsgText) {
+          return ContentService.createTextOutput(JSON.stringify({
+            success: false,
+            telegramHandled: true,
+            error: "قالب إشعار إصدار الشهادة/التقييم معطّل في إعدادات بوت تيليغرام."
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+        if (tplObjDirect && tplObjDirect.text) {
+          tgMsgText = tplObjDirect.text;
+        }
+      }
       if (!tgMsgText) {
         return ContentService.createTextOutput(JSON.stringify({
           success: false,
@@ -10257,12 +10341,79 @@ function doPost(e) {
           error: "حساب الطالب غير مربوط ببوت تيليغرام"
         })).setMimeType(ContentService.MimeType.JSON);
       }
-      var tgDirectRes = sendTelegramBotMessageGS(ss, targetChat, tgMsgText);
+      var tgAttachmentsSent = 0;
+      var tgDirectOk = false;
+      var tgDirectErr = "";
+      var tgRawPdfList = Array.isArray(data.pdfAttachments) ? data.pdfAttachments : [];
+      if (data.attachPdfInTelegram && tgRawPdfList.length > 0) {
+        for (var tpi = 0; tpi < tgRawPdfList.length; tpi++) {
+          var tpItem = tgRawPdfList[tpi];
+          if (tpItem && tpItem.pdfHtml) {
+            try {
+              var tpCleanName = String(tpItem.fileName || ("document_" + (tpi + 1)))
+                .replace(/[\\\\/?%*:|"<>]/g, "_")
+                .replace(new RegExp("\\\\.pdf$", "i"), "")
+                .trim() || ("document_" + (tpi + 1));
+              var tpHtmlBlob = Utilities.newBlob(String(tpItem.pdfHtml), "text/html", tpCleanName + ".html");
+              var tpPdfBlob = tpHtmlBlob.getAs("application/pdf");
+              tpPdfBlob.setName(tpCleanName + ".pdf");
+              var tpSendRes = sendTelegramBotDocumentGS(ss, targetChat, tpPdfBlob, tpi === 0 ? tgMsgText : "");
+              if (tpSendRes && tpSendRes.ok) {
+                tgAttachmentsSent++;
+                tgDirectOk = true;
+              } else if (tpSendRes && tpSendRes.error) {
+                tgDirectErr = String(tpSendRes.error);
+              }
+            } catch (tpErr) {
+              tgDirectErr = String(tpErr && tpErr.message ? tpErr.message : tpErr);
+            }
+          }
+        }
+      }
+      if (!tgDirectOk) {
+        var tgDirectRes = sendTelegramBotMessageGS(ss, targetChat, tgMsgText);
+        tgDirectOk = Boolean(tgDirectRes && tgDirectRes.ok);
+        if (!tgDirectOk && tgDirectRes && tgDirectRes.error) {
+          tgDirectErr = String(tgDirectRes.error);
+        }
+      }
       return ContentService.createTextOutput(JSON.stringify({
-        success: Boolean(tgDirectRes && tgDirectRes.ok),
+        success: tgDirectOk,
         telegramHandled: true,
         telegramLinked: true,
-        error: tgDirectRes && tgDirectRes.error ? String(tgDirectRes.error) : ""
+        telegramPdfCount: tgAttachmentsSent,
+        error: tgDirectOk ? "" : tgDirectErr
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // (E-0-D) تحويل ملفات HTML لملفات PDF حقيقية مستقلة لكل طالب لتجميعها في ملف مضغوط ZIP
+    if (data.action === "export_student_pdf_files") {
+      var rawFilesExp = Array.isArray(data.files) ? data.files : [];
+      var outFilesExp = [];
+      var expErr = "";
+      for (var efi = 0; efi < rawFilesExp.length; efi++) {
+        var efItem = rawFilesExp[efi];
+        if (!efItem || !efItem.pdfHtml) continue;
+        try {
+          var efCleanName = String(efItem.fileName || ("document_" + (efi + 1)))
+            .replace(/[\\\\/?%*:|"<>]/g, "_")
+            .replace(new RegExp("\\\\.pdf$", "i"), "")
+            .trim() || ("document_" + (efi + 1));
+          var efHtmlBlob = Utilities.newBlob(String(efItem.pdfHtml), "text/html", efCleanName + ".html");
+          var efPdfBlob = efHtmlBlob.getAs("application/pdf");
+          outFilesExp.push({
+            fileName: efCleanName + ".pdf",
+            base64: Utilities.base64Encode(efPdfBlob.getBytes())
+          });
+        } catch (efConvErr) {
+          expErr += (expErr ? " | " : "") + String(efConvErr && efConvErr.message ? efConvErr.message : efConvErr);
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: outFilesExp.length > 0 && !expErr,
+        pdfHandled: true,
+        files: outFilesExp,
+        error: expErr
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -10552,14 +10703,15 @@ function doPost(e) {
       var stage1ProgramId = String(data.stage1DefaultProgramId || "prog_default").trim() || "prog_default";
       var stage1ClassroomId = String(data.stage1DefaultClassroomId || "").trim();
       var stage1ProgramName = String(data.stage1ProgramName || "القسم الافتراضي (المرحلة التمهيدية)").trim();
+      var stage1ClassroomName = String(data.stage1DefaultClassroomName || stage1ClassroomId || "").trim();
       var activeBaseUrlSub = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
       var nowSub = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Bangkok", "yyyy/MM/dd HH:mm");
 
-      // 1. إضافة المشترك فوراً في ورقة ID registrants على البرنامج الافتراضي (المرحلة الأولى)
+      // 1. إضافة المشترك فوراً في ورقة ID registrants بالمسميات المقروءة للبرنامج والفصل
       var tgCfgSub = readTelegramConfigGS(ss);
       var cleanBotUser = String(tgCfgSub.botUsername || data.botUsername || "").replace(/^@/, "").trim();
       var regEmail = String(data.email || "").trim();
-      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramId, "", "", stage1ClassroomId, "", "", regEmail]);
+      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramName || stage1ProgramId, "", "", stage1ClassroomName, "", "", regEmail]);
       var createdRegRowNum = regSheetSub.getLastRow();
       var syncSubRes = syncRegistrantLinkAndQrCellsGS(regSheetSub, createdRegRowNum, newRegId, regStudentName, activeBaseUrlSub, cleanBotUser);
       var createdDirectUrl = String(syncSubRes.directLoginUrl || "").trim();
@@ -10775,23 +10927,25 @@ function doPost(e) {
       var tProgId = String(data.targetProgramId || "prog_default").trim();
       var tProgName = String(data.targetProgramName || tProgId).trim();
       var tClsId = data.targetClassroomId !== undefined ? String(data.targetClassroomId || "").trim() : undefined;
-      var tClsName = String(data.targetClassroomName || "").trim();
+      var tClsName = data.targetClassroomName !== undefined ? String(data.targetClassroomName || "").trim() : "";
       var tFullLabel = tClsName ? (tProgName + " (" + tClsName + ")") : tProgName;
       var tStage = String(data.stage || "stage2_assigned").trim();
       var tStatusLabel = String(data.statusLabel || ("تم التحويل إلى: " + tFullLabel)).trim();
       var tAccountStatus = String(data.accountStatus || "مفعّل").trim();
       var tNotes = data.adminNotes !== undefined ? String(data.adminNotes) : undefined;
+      var tSheetProgVal = tProgName || tProgId;
+      var tSheetClsVal = tClsName || (tClsId !== undefined ? tClsId : "");
 
-      // 1. تحديث ورقة ID registrants
+      // 1. تحديث ورقة ID registrants بالمسمى الواضح للبرنامج والفصل
       var rSheetT = getIDRegistrantsSheet(ss);
       var allRegsT = readAllRegistrantsGS(rSheetT);
       var matchedStudentNameT = String(data.studentName || "").trim();
       for (var riT = 0; riT < allRegsT.length; riT++) {
         if (allRegsT[riT].id === tRegId) {
           rSheetT.getRange(allRegsT[riT].rowNumber, 3).setValue(tAccountStatus);
-          rSheetT.getRange(allRegsT[riT].rowNumber, 9).setValue(tProgId);
-          if (tClsId !== undefined) {
-            rSheetT.getRange(allRegsT[riT].rowNumber, 12).setValue(tClsId);
+          rSheetT.getRange(allRegsT[riT].rowNumber, 9).setValue(tSheetProgVal);
+          if (tClsId !== undefined || tClsName) {
+            rSheetT.getRange(allRegsT[riT].rowNumber, 12).setValue(tSheetClsVal);
           }
           if (!matchedStudentNameT) matchedStudentNameT = allRegsT[riT].name;
           break;
@@ -11000,14 +11154,16 @@ function doPost(e) {
       if (uStatus === "approved" && uTargetProgId) {
         var rSheetU = getIDRegistrantsSheet(ss);
         var allRegsU = readAllRegistrantsGS(rSheetU);
+        var uSheetProgVal = uTargetProgName || uTargetProgId;
+        var uSheetClsVal = String(data.targetClassroomName || data.targetClassroomId || "").trim();
         var foundExistingReg = false;
         if (uRegId) {
           for (var ru = 0; ru < allRegsU.length; ru++) {
             if (allRegsU[ru].id === uRegId) {
               rSheetU.getRange(allRegsU[ru].rowNumber, 3).setValue("مفعّل");
-              rSheetU.getRange(allRegsU[ru].rowNumber, 9).setValue(uTargetProgId);
-              if (data.targetClassroomId !== undefined) {
-                rSheetU.getRange(allRegsU[ru].rowNumber, 12).setValue(String(data.targetClassroomId || "").trim());
+              rSheetU.getRange(allRegsU[ru].rowNumber, 9).setValue(uSheetProgVal);
+              if (data.targetClassroomId !== undefined || data.targetClassroomName !== undefined) {
+                rSheetU.getRange(allRegsU[ru].rowNumber, 12).setValue(uSheetClsVal);
               }
               if (!matchedNameU) matchedNameU = allRegsU[ru].name;
               foundExistingReg = true;
@@ -11019,7 +11175,7 @@ function doPost(e) {
         // إذا كان المتقدم عبر المتجر طالباً جديداً (لا يملك ID مسبقاً) -> إنشاء رقم ID عشوائي غير متسلسل وتفعيله على البرنامج
         if (!foundExistingReg && matchedNameU) {
           finalAssignedRegId = generateNextRegistrantIdGS(rSheetU, ss, "random", 7);
-          rSheetU.appendRow([finalAssignedRegId, matchedNameU, "مفعّل", 1, "[]", "مسموح", "", "", uTargetProgId, "", "", String(data.targetClassroomId || "").trim()]);
+          rSheetU.appendRow([finalAssignedRegId, matchedNameU, "مفعّل", 1, "[]", "مسموح", "", "", uSheetProgVal, "", "", uSheetClsVal]);
           var newRegRowNum = rSheetU.getLastRow();
           var activeBaseU = String(getAppBaseUrlGS() || "").trim();
           var tgBotApprove = String(readTelegramConfigGS(ss).botUsername || "").replace(/^@/, "").trim();

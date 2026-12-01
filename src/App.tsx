@@ -101,6 +101,7 @@ import {
   getTodayLocalISO,
   getTodayScheduleSummary,
   normalizeCourseScheduleData,
+  resolveCourseProgram,
   saveLocalCourseSchedule,
   saveLocalPdfReportSettings,
 } from './utils/courseSchedule';
@@ -864,6 +865,7 @@ export default function App() {
           if (
             match &&
             (match.programId !== currentStudent.programId ||
+              match.classroomId !== currentStudent.classroomId ||
               match.name !== currentStudent.name ||
               match.status !== currentStudent.status ||
               match.telegramLinked !== currentStudent.telegramLinked ||
@@ -875,6 +877,7 @@ export default function App() {
               name: match.name || currentStudent.name,
               status: match.status || currentStudent.status,
               programId: match.programId,
+              classroomId: match.classroomId,
               telegramLinked: match.telegramLinked ?? currentStudent.telegramLinked,
               photoUrl: match.photoUrl,
               handwrittenNameUrl: match.handwrittenNameUrl,
@@ -1935,12 +1938,16 @@ export default function App() {
         try {
           localStorage.setItem(STORAGE_KEY_STUDENT, JSON.stringify(updated));
         } catch {}
-        const targetProg = (normalizeCourseScheduleData(courseSchedule).programs || []).find(
-          (p) => p.id === updated.programId
-        );
-        if (updated.programId && updated.programId !== portalData.settings.stage1DefaultProgramId) {
+        const targetProg = updated.programId
+          ? resolveCourseProgram(courseSchedule, updated.programId).activeProgram
+          : undefined;
+        const stage1CanonicalId = resolveCourseProgram(
+          courseSchedule,
+          portalData.settings.stage1DefaultProgramId
+        ).activeProgram.id;
+        if (updated.programId && targetProg && targetProg.id !== stage1CanonicalId) {
           setSyncNotice(
-            `🎉 تهانينا! تم تفعيل انتقالك إلى برنامج: ${targetProg?.name || updated.programId}`
+            `🎉 تهانينا! تم تفعيل انتقالك إلى برنامج: ${targetProg.name || updated.programId}`
           );
           setTimeout(() => setSyncNotice(null), 6000);
         } else {
@@ -3568,7 +3575,12 @@ export default function App() {
               const isStage1 = Boolean(
                 currentStudent &&
                   (!currentStudent.programId ||
-                    currentStudent.programId === portalData.settings.stage1DefaultProgramId)
+                    resolveCourseProgram(courseSchedule, currentStudent.programId).activeProgram
+                      .id ===
+                      resolveCourseProgram(
+                        courseSchedule,
+                        portalData.settings.stage1DefaultProgramId
+                      ).activeProgram.id)
               );
               const tgLink =
                 currentStudent && !isStudentTelegramLinked

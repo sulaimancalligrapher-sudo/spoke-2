@@ -569,7 +569,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
         targetProgramId: chosenProgId,
         targetProgramName: targetProgName,
         targetClassroomId: chosenClsId,
-        targetClassroomName: progClassrooms.length > 1 ? clsObj?.name : undefined,
+        targetClassroomName: clsObj?.name || '',
         stage: isStage1 ? 'stage1_default' : 'stage2_assigned',
         accountStatus: 'مفعّل',
         adminNotes:
@@ -597,13 +597,16 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     const nextPaused = sub.stage !== 'paused';
     setTransferringId(sub.registrationId);
     try {
-      const progObj = programs.find((p) => p.id === sub.programId);
+      const progObj = programs.find((p) => p.id === sub.programId || p.name === sub.programId);
+      const clsList = getClassroomsForProg(progObj?.id || sub.programId);
+      const clsObj = clsList.find((c) => c.id === sub.classroomId || c.name === sub.classroomId) || clsList[0];
       const res = await transferRegistrationStageInSheets(webhookUrl, {
         registrationId: sub.registrationId,
         studentName: sub.studentName,
-        targetProgramId: sub.programId,
+        targetProgramId: progObj?.id || sub.programId,
         targetProgramName: progObj?.name || sub.programId,
-        targetClassroomId: sub.classroomId,
+        targetClassroomId: clsObj?.id || sub.classroomId,
+        targetClassroomName: clsObj?.name || '',
         stage: nextPaused
           ? 'paused'
           : sub.programId === portalData.settings.stage1DefaultProgramId
@@ -669,7 +672,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
         targetProgramId: chosenProgId,
         targetProgramName: chosenProgName,
         targetClassroomId: chosenClsId,
-        targetClassroomName: progClassrooms.length > 1 ? clsObj?.name : undefined,
+        targetClassroomName: clsObj?.name || '',
         adminNotes:
           reqNotesMap[req.requestId] !== undefined ? reqNotesMap[req.requestId] : req.adminNotes,
         notifyStudentTelegram:

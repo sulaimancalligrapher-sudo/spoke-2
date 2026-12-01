@@ -114,6 +114,7 @@ export type TelegramTemplateKey =
   | 'student_attendance_ontime'
   | 'student_attendance_late'
   | 'student_attendance_absent'
+  | 'student_pdf_issued'
   | 'admin_new_registration'
   | 'admin_program_request'
   | 'admin_store_order'
@@ -295,6 +296,25 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     ],
     defaultText:
       '❌ <b>إشعار غياب عن حصة اليوم</b>\nمرحباً يا {studentName}، لم يُسجَّل حضورك في حصة <b>{sessionTitle}</b> ({programName}) بتاريخ {date} الساعة {scheduledTime}.\nيمكنك الدخول للمنصة لتأكيد حضورك أو مراجعة الدرس.',
+  },
+  {
+    key: 'student_pdf_issued',
+    audience: 'student',
+    labelAr: 'إصدار الشهادة / تقرير التقييم (PDF)',
+    descriptionAr: 'تُرسل للطالب عبر تيليغرام عند إصدار أو إرسال شهادته أو تقرير التقييم الشامل (مع دعم إرسال ملف PDF مباشرة).',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{docType}', label: 'نوع المستند' },
+      { token: '{programName}', label: 'اسم البرنامج' },
+      { token: '{classroomName}', label: 'اسم الفصل' },
+      { token: '{overallPct}', label: 'النسبة العامة' },
+      { token: '{grade}', label: 'التقدير' },
+      { token: '{issuedDate}', label: 'تاريخ الإصدار' },
+    ],
+    defaultText:
+      '🎉 <b>مبارك للطالب/ة: {studentName}</b> (ID: <code>{studentId}</code>)\nتم إصدار <b>{docType}</b> في برنامج «{programName}» ({classroomName}).\nالتقدير: <b>{grade}</b> — النسبة العامة: <b>{overallPct}</b>.\nتاريخ الإصدار: {issuedDate}.',
   },
 
   // ======================== رسائل الإدارة ========================

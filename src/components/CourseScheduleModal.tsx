@@ -541,11 +541,12 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
       evaluateStudentPdfAccess({
         pdfSettings,
         student: currentStudent,
+        schedule,
         isAdmin: isAdminAuthenticated,
         scheduleCompletionPct: overallStats.pct,
         todayISO,
       }),
-    [pdfSettings, currentStudent, isAdminAuthenticated, overallStats.pct, todayISO]
+    [pdfSettings, currentStudent, schedule, isAdminAuthenticated, overallStats.pct, todayISO]
   );
 
   // Build calendar cells for current month (Saturday-first grid: 6,0,1,2,3,4,5)

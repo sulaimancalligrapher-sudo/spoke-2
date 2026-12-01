@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import {
   CatchHistoryItem,
   CatchLessonSubject,
@@ -27,10 +28,13 @@ import {
   Loader2,
   Link2,
   CheckCircle2,
+  XCircle,
   Clock,
   Sparkles,
   Target,
   FileText,
+  FileArchive,
+  Download,
   Save,
   RefreshCw,
   RotateCcw,
@@ -51,6 +55,7 @@ import {
   Upload,
   Mail,
   Send,
+  Bot,
   CheckSquare,
   Square,
   Users,
@@ -90,6 +95,7 @@ import {
   buildFullReportHtml,
   buildStudentFullReportSummary,
   createEmptyCourseSchedule,
+  exportStudentPdfFilesViaGAS,
   fetchAttendanceRecordsFromSheets,
   fetchPdfSettingsFromSheets,
   interpolateCertificatePlaceholders,
@@ -97,6 +103,8 @@ import {
   normalizeCourseScheduleData,
   normalizePdfReportSettings,
   resolveCertificateConfigForStudent,
+  resolveCourseClassroom,
+  resolveCourseProgram,
   savePdfSettingsToSheets,
   sendPdfDocumentEmailToStudent,
   sendStudentPdfTelegramNotice,
@@ -106,7 +114,15 @@ import {
   uploadPortalFileToDrive,
 } from '../utils/portalSheets';
 import { DrawingTemplate } from '../arWriting/types/drawing';
-import { VideoLesson, VideoStudentProgress, fetchStudentVideoProgress } from '../video/videoSheets';
+import {
+  TelegramConfig,
+  TelegramStudentLink,
+  VideoLesson,
+  VideoStudentProgress,
+  fetchStudentVideoProgress,
+  fetchTelegramConfig,
+  fetchTelegramUsers,
+} from '../video/videoSheets';
 import { PdfPreviewModal } from './CourseScheduleModal';
 
 async function prepareCertImageForDriveUpload(file: File): Promise<{
@@ -1393,8 +1409,66 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   const [batchEmailOverrides, setBatchEmailOverrides] = useState<Record<string, string>>({});
   const [savingEmailStudentId, setSavingEmailStudentId] = useState<string | null>(null);
   const [batchEmailDocMode, setBatchEmailDocMode] = useState<'certificate' | 'report' | 'both'>('certificate');
-  const [batchBusy, setBatchBusy] = useState<'pdf' | 'email' | 'telegram' | null>(null);
+  const [batchBusy, setBatchBusy] = useState<'pdf' | 'zip' | 'email' | 'telegram' | null>(null);
   const [batchProgressText, setBatchProgressText] = useState<string>('');
+  const [skipAlreadyDispatched, setSkipAlreadyDispatched] = useState<boolean>(true);
+  const [rowBusyAction, setRowBusyAction] = useState<string | null>(null);
+  const [telegramUsers, setTelegramUsers] = useState<TelegramStudentLink[]>([]);
+  const [telegramConfig, setTelegramConfig] = useState<TelegramConfig | null>(null);
+
+  const STORAGE_KEY_DISPATCH_LOG = 'faseeh_pdf_dispatch_log_v1';
+  type DispatchChannelStatus = {
+    status: 'done' | 'error';
+    at: string;
+    detail?: string;
+  };
+  type StudentDispatchLogEntry = {
+    pdf?: DispatchChannelStatus;
+    email?: DispatchChannelStatus;
+    telegram?: DispatchChannelStatus;
+  };
+  const [dispatchLog, setDispatchLog] = useState<Record<string, StudentDispatchLogEntry>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_DISPATCH_LOG);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  });
+
+  const recordDispatchStatus = (
+    studentId: string,
+    channel: 'pdf' | 'email' | 'telegram',
+    status: 'done' | 'error',
+    detail?: string
+  ) => {
+    const cleanSid = String(studentId || '').trim();
+    if (!cleanSid) return;
+    const at = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+    setDispatchLog((prev) => {
+      const next: Record<string, StudentDispatchLogEntry> = {
+        ...prev,
+        [cleanSid]: {
+          ...(prev[cleanSid] || {}),
+          [channel]: { status, at, detail },
+        },
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY_DISPATCH_LOG, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const clearDispatchLog = () => {
+    setDispatchLog({});
+    try {
+      localStorage.removeItem(STORAGE_KEY_DISPATCH_LOG);
+    } catch {}
+  };
+
   const [batchResults, setBatchResults] = useState<
     Array<{
       studentId: string;
@@ -1430,6 +1504,16 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
           setSubmissionEmailMap(map);
         }
+      })
+      .catch(() => {});
+    fetchTelegramUsers(webhookUrl)
+      .then((users) => {
+        if (Array.isArray(users)) setTelegramUsers(users);
+      })
+      .catch(() => {});
+    fetchTelegramConfig(webhookUrl)
+      .then((cfg) => {
+        if (cfg) setTelegramConfig(cfg);
       })
       .catch(() => {});
   }, [webhookUrl]);
@@ -1580,21 +1664,34 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
     }
   };
 
-  const handleAddCustomReportPage = (position: 'before' | 'after') => {
+  const handleAddCustomReportPage = (
+    position: 'before' | 'after',
+    pageType: 'text_and_image' | 'image_only' | 'certificate' = 'text_and_image'
+  ) => {
     const isBefore = position === 'before';
     const newPage: PdfCustomReportPage = {
       id: `cpage_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       position,
       enabled: true,
-      title: isBefore
-        ? 'مقدمة تقرير الأداء — {{اسم_البرنامج}}'
-        : 'كلمة ختامية وتوجيهات — {{اسم_الطالب}}',
-      bodyText: isBefore
-        ? 'بسم الله الرحمن الرحيم\nيسعدنا أن نقدم لكم تقرير الأداء الشامل للطالب/ة ({{اسم_الطالب}}) في برنامج «{{اسم_البرنامج}}» ({{اسم_الفصل}}).\nتاريخ الإصدار: {{تاريخ_الاصدار}}'
-        : 'نشكر للطالب/ة ({{اسم_الطالب}}) التزامه وجهده المميز خلال فترة التدريب، ونسأل الله له دوام التوفيق والنجاح.\nالنسبة العامة: {{النسبة_العامة}} — التقدير: {{التقدير}}.',
+      pageType,
+      title:
+        pageType === 'image_only'
+          ? ''
+          : pageType === 'certificate'
+          ? 'شهادة إتمام البرنامج — {{اسم_الطالب}}'
+          : isBefore
+          ? 'مقدمة تقرير الأداء — {{اسم_البرنامج}}'
+          : 'كلمة ختامية وتوجيهات — {{اسم_الطالب}}',
+      bodyText:
+        pageType !== 'text_and_image'
+          ? ''
+          : isBefore
+          ? 'بسم الله الرحمن الرحيم\nيسعدنا أن نقدم لكم تقرير الأداء الشامل للطالب/ة ({{اسم_الطالب}}) في برنامج «{{اسم_البرنامج}}» ({{اسم_الفصل}}).\nتاريخ الإصدار: {{تاريخ_الاصدار}}'
+          : 'نشكر للطالب/ة ({{اسم_الطالب}}) التزامه وجهده المميز خلال فترة التدريب، ونسأل الله له دوام التوفيق والنجاح.\nالنسبة العامة: {{النسبة_العامة}} — التقدير: {{التقدير}}.',
       imageUrl: '',
       backgroundUrl: '',
-      imageLayout: 'top',
+      imageLayout: pageType === 'image_only' ? 'full' : 'top',
+      imageFit: 'contain',
       titleColor: '#065f46',
       textColor: '#1e293b',
       textAlign: 'center',
@@ -1917,6 +2014,18 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         academyName: platformTitle || 'المنصة التعليمية',
         sendTelegram: Boolean(emailCfg.sendTelegramNotification && targetReg),
         telegramText: tgText,
+        useBotTemplate: emailCfg.useTelegramBotTemplate !== false,
+        tgVars: {
+          studentName: summary.studentName,
+          studentId: summary.studentId,
+          docType: docTypeLabel,
+          programName: summary.programName,
+          classroomName: summary.classroomName || 'الأساسي',
+          overallPct: `${summary.overallPct}%`,
+          grade: summary.gradeLabelAr,
+          issuedDate: summary.issuedDateFormatted,
+        },
+        attachPdfInTelegram: Boolean(emailCfg.attachPdfInTelegram),
         studentId: summary.studentId,
         studentName: summary.studentName,
       });
@@ -2521,18 +2630,19 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               {[
-                { key: 'logoUrl' as const, label: 'رابط الشعار (يدعم Google Drive)', prefix: 'report_logo' },
-                { key: 'backgroundUrl' as const, label: 'رابط صورة خلفية شفافة (Watermark)', prefix: 'report_bg' },
-                { key: 'coverImageBeforeUrl' as const, label: 'صورة غلاف سريعة قبل التقرير (بدون نصوص)', prefix: 'report_cover' },
-                { key: 'closingImageAfterUrl' as const, label: 'صورة خاتمة سريعة بعد التقرير (بدون نصوص)', prefix: 'report_closing' },
+                { key: 'logoUrl' as const, label: 'رابط الشعار (يدعم Google Drive)', prefix: 'report_logo', hint: '' },
+                { key: 'backgroundUrl' as const, label: 'رابط صورة خلفية شفافة عبر صفحات التقرير (Watermark)', prefix: 'report_bg', hint: 'تظهر كعلامة مائية شفافة في خلفية جميع صفحات التقرير' },
+                { key: 'tableBackgroundUrl' as const, label: 'صورة خلفية جدول التقييم والبطاقات', prefix: 'report_table_bg', hint: 'تظهر مباشرة خلف جداول التقييم والبطاقات داخل التقرير' },
+                { key: 'coverImageBeforeUrl' as const, label: 'صورة غلاف سريعة قبل التقرير (بدون نصوص)', prefix: 'report_cover', hint: '' },
+                { key: 'closingImageAfterUrl' as const, label: 'صورة خاتمة سريعة (تظهر في آخر صفحة بعد كل الصفحات المضافة)', prefix: 'report_closing', hint: 'تظهر دائماً في الصفحة الأخيرة حتى مع وجود صفحات ختامية مضافة' },
               ].map((fld) => {
-                const rawVal = draft[fld.key];
+                const rawVal = String(draft[fld.key] || '');
                 const previewSrc = rawVal ? getDirectImageUrl(rawVal) : '';
                 const isUploadingThis = uploadingReportAssetKey === fld.key;
                 return (
                   <div key={fld.key} className="space-y-1.5">
                     <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
-                      <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                      <ImageIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       <span>{fld.label}</span>
                     </label>
                     <div className="flex items-center gap-2">
@@ -2583,6 +2693,49 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         />
                       )}
                     </div>
+                    {fld.hint && (
+                      <p className="text-[10px] text-slate-500">{fld.hint}</p>
+                    )}
+                    {fld.key === 'backgroundUrl' && rawVal.trim() && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <span className="text-[10px] font-bold text-slate-600 shrink-0">
+                          شفافية العلامة المائية: {Math.round((draft.watermarkOpacity ?? 0.15) * 100)}%
+                        </span>
+                        <input
+                          type="range"
+                          min={5}
+                          max={60}
+                          value={Math.round((draft.watermarkOpacity ?? 0.15) * 100)}
+                          onChange={(e) =>
+                            updateDraft((p) => ({
+                              ...p,
+                              watermarkOpacity: Number(e.target.value) / 100,
+                            }))
+                          }
+                          className="flex-1 accent-emerald-600 h-1.5"
+                        />
+                      </div>
+                    )}
+                    {fld.key === 'tableBackgroundUrl' && rawVal.trim() && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <span className="text-[10px] font-bold text-slate-600 shrink-0">
+                          شفافية خلفية الجدول: {Math.round((draft.tableBackgroundOpacity ?? 0.2) * 100)}%
+                        </span>
+                        <input
+                          type="range"
+                          min={5}
+                          max={65}
+                          value={Math.round((draft.tableBackgroundOpacity ?? 0.2) * 100)}
+                          onChange={(e) =>
+                            updateDraft((p) => ({
+                              ...p,
+                              tableBackgroundOpacity: Number(e.target.value) / 100,
+                            }))
+                          }
+                          className="flex-1 accent-indigo-600 h-1.5"
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -2591,47 +2744,63 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
 
           {/* Custom Intro / Cover & Closing Pages Builder */}
           <div className="bg-white rounded-3xl p-5 border border-emerald-200/80 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                   <FileText className="w-4 h-4 text-emerald-600" />
-                  <span>صفحات إضافية مخصصة في التقرير (غلاف / مقدمة / خاتمة)</span>
+                  <span>صفحات إضافية مخصصة في التقرير (مقدمة / خاتمة / صورة فقط / الشهادة)</span>
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  أضف صفحات كاملة قبل التقرير أو بعده مع تعديل النصوص والخلفيات وتخطيط الصور، وتدعم المتغيرات مثل:{' '}
-                  <span className="font-mono text-emerald-700">
-                    {'{{اسم_الطالب}}'} · {'{{اسم_البرنامج}}'} · {'{{اسم_الفصل}}'} · {'{{النسبة_العامة}}'} · {'{{التقدير}}'}
-                  </span>
+                  أضف صفحات بنص وصورة، أو <strong>صفحة صورة فقط بدون أي نص</strong>، أو <strong>تضمين شهادة الطالب داخل التقرير</strong> مباشرة.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleAddCustomReportPage('before')}
-                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => handleAddCustomReportPage('before', 'text_and_image')}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>صفحة مقدمة (قبل التقرير)</span>
+                  <span>مقدمة (نص+صورة)</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleAddCustomReportPage('after')}
-                  className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => handleAddCustomReportPage('after', 'text_and_image')}
+                  className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>صفحة خاتمة (بعد التقرير)</span>
+                  <span>خاتمة (نص+صورة)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddCustomReportPage('after', 'image_only')}
+                  className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>+ صفحة صورة فقط (بدون نص)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddCustomReportPage('after', 'certificate')}
+                  className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  <span>+ تضمين الشهادة داخل التقرير</span>
                 </button>
               </div>
             </div>
 
             {(!draft.customPages || draft.customPages.length === 0) ? (
               <div className="p-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-500 font-bold">
-                لا توجد صفحات مخصصة حالياً. يمكنك إضافة صفحة مقدمة/غلاف في بداية التقرير أو صفحة شكر/توجيهات في نهايته بالضغط على الأزرار أعلاه، ثم الضغط على «معاينة التقرير (PDF)».
+                لا توجد صفحات مخصصة حالياً. يمكنك إضافة صفحة مقدمة أو خاتمة بنص، أو صفحة صورة فقط بدون نصوص، أو تضمين الشهادة داخل التقرير ثم الضغط على «معاينة التقرير (PDF)».
               </div>
             ) : (
               <div className="space-y-3">
                 {(draft.customPages || []).map((pg, idx, arr) => {
                   const isBefore = pg.position === 'before';
+                  const pType = pg.pageType || 'text_and_image';
+                  const isImageOnly = pType === 'image_only';
+                  const isCertPage = pType === 'certificate';
                   const imgUploadKey = `cpage_img_${pg.id}`;
                   const bgUploadKey = `cpage_bg_${pg.id}`;
                   const imgPreview = pg.imageUrl ? getDirectImageUrl(pg.imageUrl) : '';
@@ -2641,22 +2810,28 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       key={pg.id}
                       className={`p-4 rounded-2xl border space-y-3 transition-all ${
                         pg.enabled
-                          ? isBefore
+                          ? isCertPage
+                            ? 'bg-amber-50/50 border-amber-300'
+                            : isBefore
                             ? 'bg-emerald-50/40 border-emerald-200'
                             : 'bg-indigo-50/40 border-indigo-200'
                           : 'bg-slate-50 border-slate-200 opacity-70'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${
-                              isBefore
+                              isCertPage
+                                ? 'bg-amber-500 text-slate-950'
+                                : isImageOnly
+                                ? 'bg-sky-600 text-white'
+                                : isBefore
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-indigo-600 text-white'
                             }`}
                           >
-                            {idx + 1}. {isBefore ? 'قبل التقرير (مقدمة/غلاف)' : 'بعد التقرير (خاتمة)'}
+                            {idx + 1}. {isCertPage ? 'شهادة الطالب المضمّنة' : isImageOnly ? 'صفحة صورة فقط (بدون نص)' : isBefore ? 'قبل التقرير (مقدمة)' : 'بعد التقرير (خاتمة)'}
                           </span>
                           <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
                             <input
@@ -2673,7 +2848,22 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                           </label>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={pType}
+                            onChange={(e) => {
+                              const nextType = e.target.value as 'text_and_image' | 'image_only' | 'certificate';
+                              handleUpdateCustomReportPage(pg.id, {
+                                pageType: nextType,
+                                ...(nextType === 'image_only' ? { imageLayout: 'full' } : {}),
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
+                          >
+                            <option value="text_and_image">نوع: نص + صورة</option>
+                            <option value="image_only">نوع: صورة فقط (بدون نص)</option>
+                            <option value="certificate">نوع: إظهار شهادة الطالب</option>
+                          </select>
                           <select
                             value={pg.position}
                             onChange={(e) =>
@@ -2715,230 +2905,339 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-slate-700">عنوان الصفحة</label>
-                          <input
-                            type="text"
-                            value={pg.title}
-                            onChange={(e) =>
-                              handleUpdateCustomReportPage(pg.id, { title: e.target.value })
-                            }
-                            placeholder="مثال: مقدمة تقرير الأداء..."
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-slate-700">تخطيط الصورة في الصفحة</label>
-                          <select
-                            value={pg.imageLayout || 'top'}
-                            onChange={(e) =>
+                      {/* Quick toggle between Image-Only and Embedded Student Certificate */}
+                      {(isImageOnly || isCertPage) && (
+                        <div className="p-3 rounded-xl bg-white border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                            <Award className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>خيار إظهار شهادة الطالب المخصصة تلقائياً في هذه الصفحة</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
                               handleUpdateCustomReportPage(pg.id, {
-                                imageLayout: e.target.value as PdfCustomReportPage['imageLayout'],
+                                pageType: isCertPage ? 'image_only' : 'certificate',
+                                imageLayout: 'full',
                               })
                             }
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
+                              isCertPage
+                                ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-2xs'
+                                : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-amber-50'
+                            }`}
                           >
-                            <option value="top">صورة أعلى الصفحة + نص أسفلها</option>
-                            <option value="background">الصورة كخلفية كاملة والنص فوقها</option>
-                            <option value="full">صورة بملء الصفحة (تصميم غلاف/خاتمة جاهز)</option>
-                          </select>
+                            {isCertPage ? '✓ الشهادة مُفعّلة في هذه الصفحة (انقر لإلغائها)' : 'تفعيل إظهار الشهادة في هذه الصفحة'}
+                          </button>
                         </div>
-                      </div>
+                      )}
 
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-bold text-slate-700">
-                          محتوى النص في الصفحة (يمكن تركه فارغاً إذا كانت صورة غلاف جاهزة)
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={pg.bodyText}
-                          onChange={(e) =>
-                            handleUpdateCustomReportPage(pg.id, { bodyText: e.target.value })
-                          }
-                          placeholder="اكتب المقدمة أو الكلمة الختامية هنا..."
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-slate-700">
-                            صورة الصفحة الرئيسية (غلاف / شعار / صورة توضيحية)
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              dir="ltr"
-                              value={pg.imageUrl}
-                              onChange={(e) =>
-                                handleUpdateCustomReportPage(pg.id, { imageUrl: e.target.value })
-                              }
-                              placeholder="https://..."
-                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
-                            />
-                            <label
-                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
-                                uploadingReportAssetKey === imgUploadKey || !webhookUrl
-                                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
-                              }`}
-                            >
-                              {uploadingReportAssetKey === imgUploadKey ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Upload className="w-3.5 h-3.5" />
-                              )}
-                              <span>رفع</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                disabled={uploadingReportAssetKey === imgUploadKey || !webhookUrl}
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  e.target.value = '';
-                                  if (f) {
-                                    handleUploadReportImage(
-                                      imgUploadKey,
-                                      f,
-                                      `cpage_img_${idx + 1}`,
-                                      (url) =>
-                                        handleUpdateCustomReportPage(pg.id, { imageUrl: url })
-                                    );
-                                  }
-                                }}
-                                className="hidden"
-                              />
+                      {isCertPage ? (
+                        <div className="p-3.5 rounded-2xl bg-amber-100/60 border border-amber-300 text-xs text-amber-950 leading-relaxed font-bold">
+                          سيتم في هذه الصفحة إدراج <strong>شهادة إتمام البرنامج</strong> الخاصة بالطالب تلقائياً وفق تصميم البرنامج أو الفصل المسجل له في «مصمم الشهادات» (شاملة الصورة الشخصية، اسم الخط اليدوي، التواقيع والأختام).
+                        </div>
+                      ) : isImageOnly ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="sm:col-span-2 space-y-1">
+                            <label className="text-[11px] font-bold text-slate-700">
+                              رابط الصورة (تُعرض الصفحة كاملة بالصورة فقط بدون أي عنوان أو نص)
                             </label>
-                            {imgPreview && (
-                              <img
-                                src={imgPreview}
-                                alt=""
-                                className="w-8 h-8 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={pg.imageUrl}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, { imageUrl: e.target.value })
+                                }
+                                placeholder="https://..."
+                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono"
                               />
-                            )}
+                              <label
+                                className={`px-2.5 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                  uploadingReportAssetKey === imgUploadKey || !webhookUrl
+                                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                    : 'bg-sky-50 hover:bg-sky-100 border-sky-200 text-sky-800'
+                                }`}
+                              >
+                                {uploadingReportAssetKey === imgUploadKey ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="w-3.5 h-3.5" />
+                                )}
+                                <span>رفع</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={uploadingReportAssetKey === imgUploadKey || !webhookUrl}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (f) {
+                                      handleUploadReportImage(
+                                        imgUploadKey,
+                                        f,
+                                        `cpage_pure_img_${idx + 1}`,
+                                        (url) =>
+                                          handleUpdateCustomReportPage(pg.id, { imageUrl: url })
+                                      );
+                                    }
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              {imgPreview && (
+                                <img
+                                  src={imgPreview}
+                                  alt=""
+                                  className="w-9 h-9 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                                />
+                              )}
+                            </div>
                           </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-slate-700">
-                            صورة خلفية الصفحة (اختياري)
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              dir="ltr"
-                              value={pg.backgroundUrl || ''}
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-slate-700">ملاءمة الصورة في الورقة</label>
+                            <select
+                              value={pg.imageFit || 'contain'}
                               onChange={(e) =>
                                 handleUpdateCustomReportPage(pg.id, {
-                                  backgroundUrl: e.target.value,
+                                  imageFit: e.target.value === 'cover' ? 'cover' : 'contain',
                                 })
                               }
-                              placeholder="https://..."
-                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
-                            />
-                            <label
-                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
-                                uploadingReportAssetKey === bgUploadKey || !webhookUrl
-                                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                                  : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-800'
-                              }`}
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
                             >
-                              {uploadingReportAssetKey === bgUploadKey ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Upload className="w-3.5 h-3.5" />
-                              )}
-                              <span>رفع</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                disabled={uploadingReportAssetKey === bgUploadKey || !webhookUrl}
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  e.target.value = '';
-                                  if (f) {
-                                    handleUploadReportImage(
-                                      bgUploadKey,
-                                      f,
-                                      `cpage_bg_${idx + 1}`,
-                                      (url) =>
-                                        handleUpdateCustomReportPage(pg.id, {
-                                          backgroundUrl: url,
-                                        })
-                                    );
-                                  }
-                                }}
-                                className="hidden"
-                              />
-                            </label>
-                            {bgPreview && (
-                              <img
-                                src={bgPreview}
-                                alt=""
-                                className="w-8 h-8 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
-                              />
-                            )}
+                              <option value="contain">احتواء كامل بدون قص (Contain)</option>
+                              <option value="cover">تغطية كامل الصفحة (Cover)</option>
+                            </select>
                           </div>
                         </div>
-                      </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-bold text-slate-700">عنوان الصفحة</label>
+                              <input
+                                type="text"
+                                value={pg.title}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, { title: e.target.value })
+                                }
+                                placeholder="مثال: مقدمة تقرير الأداء..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-bold text-slate-700">تخطيط الصورة في الصفحة</label>
+                              <select
+                                value={pg.imageLayout || 'top'}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, {
+                                    imageLayout: e.target.value as PdfCustomReportPage['imageLayout'],
+                                  })
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                              >
+                                <option value="top">صورة أعلى الصفحة + نص أسفلها</option>
+                                <option value="background">الصورة كخلفية كاملة والنص فوقها</option>
+                                <option value="full">صورة بملء الصفحة (تصميم غلاف/خاتمة جاهز)</option>
+                              </select>
+                            </div>
+                          </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-slate-600">نوع الخط</label>
-                          <select
-                            value={pg.fontFamily || 'Cairo'}
-                            onChange={(e) =>
-                              handleUpdateCustomReportPage(pg.id, {
-                                fontFamily: e.target.value as PdfFontFamily,
-                              })
-                            }
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
-                          >
-                            <option value="Cairo">Cairo</option>
-                            <option value="Amiri">Amiri</option>
-                            <option value="Aref Ruqaa">Aref Ruqaa</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-slate-600">المحاذاة</label>
-                          <select
-                            value={pg.textAlign || 'right'}
-                            onChange={(e) =>
-                              handleUpdateCustomReportPage(pg.id, {
-                                textAlign: e.target.value as PdfTextAlign,
-                              })
-                            }
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
-                          >
-                            <option value="right">يمين</option>
-                            <option value="center">وسط</option>
-                            <option value="left">يسار</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-slate-600">لون العنوان</label>
-                          <input
-                            type="color"
-                            value={pg.titleColor || '#0f172a'}
-                            onChange={(e) =>
-                              handleUpdateCustomReportPage(pg.id, { titleColor: e.target.value })
-                            }
-                            className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-slate-600">لون النص</label>
-                          <input
-                            type="color"
-                            value={pg.textColor || '#334155'}
-                            onChange={(e) =>
-                              handleUpdateCustomReportPage(pg.id, { textColor: e.target.value })
-                            }
-                            className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
-                          />
-                        </div>
-                      </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-slate-700">
+                              محتوى النص في الصفحة (يمكن تركه فارغاً إذا كانت صورة غلاف جاهزة)
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={pg.bodyText}
+                              onChange={(e) =>
+                                handleUpdateCustomReportPage(pg.id, { bodyText: e.target.value })
+                              }
+                              placeholder="اكتب المقدمة أو الكلمة الختامية هنا..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-bold text-slate-700">
+                                صورة الصفحة الرئيسية (غلاف / شعار / صورة توضيحية)
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  dir="ltr"
+                                  value={pg.imageUrl}
+                                  onChange={(e) =>
+                                    handleUpdateCustomReportPage(pg.id, { imageUrl: e.target.value })
+                                  }
+                                  placeholder="https://..."
+                                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                                />
+                                <label
+                                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                    uploadingReportAssetKey === imgUploadKey || !webhookUrl
+                                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                      : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                                  }`}
+                                >
+                                  {uploadingReportAssetKey === imgUploadKey ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Upload className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>رفع</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={uploadingReportAssetKey === imgUploadKey || !webhookUrl}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) {
+                                        handleUploadReportImage(
+                                          imgUploadKey,
+                                          f,
+                                          `cpage_img_${idx + 1}`,
+                                          (url) =>
+                                            handleUpdateCustomReportPage(pg.id, { imageUrl: url })
+                                        );
+                                      }
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                                {imgPreview && (
+                                  <img
+                                    src={imgPreview}
+                                    alt=""
+                                    className="w-8 h-8 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                                  />
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-bold text-slate-700">
+                                صورة خلفية الصفحة (اختياري)
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  dir="ltr"
+                                  value={pg.backgroundUrl || ''}
+                                  onChange={(e) =>
+                                    handleUpdateCustomReportPage(pg.id, {
+                                      backgroundUrl: e.target.value,
+                                    })
+                                  }
+                                  placeholder="https://..."
+                                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                                />
+                                <label
+                                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                    uploadingReportAssetKey === bgUploadKey || !webhookUrl
+                                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                      : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-800'
+                                  }`}
+                                >
+                                  {uploadingReportAssetKey === bgUploadKey ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Upload className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>رفع</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={uploadingReportAssetKey === bgUploadKey || !webhookUrl}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) {
+                                        handleUploadReportImage(
+                                          bgUploadKey,
+                                          f,
+                                          `cpage_bg_${idx + 1}`,
+                                          (url) =>
+                                            handleUpdateCustomReportPage(pg.id, {
+                                              backgroundUrl: url,
+                                            })
+                                        );
+                                      }
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                                {bgPreview && (
+                                  <img
+                                    src={bgPreview}
+                                    alt=""
+                                    className="w-8 h-8 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-600">نوع الخط</label>
+                              <select
+                                value={pg.fontFamily || 'Cairo'}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, {
+                                    fontFamily: e.target.value as PdfFontFamily,
+                                  })
+                                }
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
+                              >
+                                <option value="Cairo">Cairo</option>
+                                <option value="Amiri">Amiri</option>
+                                <option value="Aref Ruqaa">Aref Ruqaa</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-600">المحاذاة</label>
+                              <select
+                                value={pg.textAlign || 'right'}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, {
+                                    textAlign: e.target.value as PdfTextAlign,
+                                  })
+                                }
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
+                              >
+                                <option value="right">يمين</option>
+                                <option value="center">وسط</option>
+                                <option value="left">يسار</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-600">لون العنوان</label>
+                              <input
+                                type="color"
+                                value={pg.titleColor || '#0f172a'}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, { titleColor: e.target.value })
+                                }
+                                className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-600">لون النص</label>
+                              <input
+                                type="color"
+                                value={pg.textColor || '#334155'}
+                                onChange={(e) =>
+                                  handleUpdateCustomReportPage(pg.id, { textColor: e.target.value })
+                                }
+                                className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })}
@@ -3150,6 +3449,12 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           setIsSavingStudentMedia(true);
           setStatusMsg(null);
           try {
+            const pObj = resolveCourseProgram(normalizedSchedule, selectedReg.programId).activeProgram;
+            const cObj = resolveCourseClassroom(
+              normalizedSchedule,
+              pObj.id,
+              selectedReg.classroomId
+            ).activeClassroom;
             const res = await updateIDRegistrantInSheet(webhookUrl, {
               originalId: selectedReg.id,
               id: selectedReg.id,
@@ -3157,8 +3462,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               status: selectedReg.status || 'مفعّل',
               maxDevices: selectedReg.maxDevices || 1,
               requireLocation: Boolean(selectedReg.requireLocation),
-              programId: selectedReg.programId || '',
-              classroomId: selectedReg.classroomId || '',
+              programId: pObj.name || selectedReg.programId || '',
+              classroomId: cObj.name || selectedReg.classroomId || '',
               photoUrl: selectedReg.photoUrl || '',
               handwrittenNameUrl: selectedReg.handwrittenNameUrl || '',
               email: selectedReg.email || '',
@@ -3189,18 +3494,15 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             ? activeCert.showDefaultBorder
             : !hasCustomArtworkPreview;
 
-        const scopedProgObj =
-          (activeScopeMeta.programIdForScope &&
-            programs.find((p) => p.id === activeScopeMeta.programIdForScope)) ||
-          (selectedReg?.programId &&
-            programs.find((p) => p.id === selectedReg.programId)) ||
-          programs[0];
-        const scopedClsObj =
-          (activeScopeMeta.classroomIdForScope &&
-            classrooms.find((c) => c.id === activeScopeMeta.classroomIdForScope)) ||
-          (selectedReg?.classroomId &&
-            classrooms.find((c) => c.id === selectedReg.classroomId)) ||
-          classrooms.find((c) => c.programId === scopedProgObj?.id);
+        const scopedProgObj = resolveCourseProgram(
+          normalizedSchedule,
+          activeScopeMeta.programIdForScope || selectedReg?.programId
+        ).activeProgram;
+        const scopedClsObj = resolveCourseClassroom(
+          normalizedSchedule,
+          scopedProgObj.id,
+          activeScopeMeta.classroomIdForScope || selectedReg?.classroomId
+        ).activeClassroom;
 
         const miniSummary = {
           studentId: selectedReg?.id || '1001',
@@ -4878,19 +5180,29 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
          ============================================================ */}
       {subTab === 'batch_email' && (() => {
         const defaultProg = programs.find((p) => p.isDefault) || programs[0];
-        const resolveStuProgramId = (r: StudentRegistrant) =>
-          (r.programId && programs.some((p) => p.id === r.programId)
-            ? r.programId
-            : r.programId || defaultProg?.id || '');
-        const resolveStuClassroomId = (r: StudentRegistrant) => {
-          const rProgId = resolveStuProgramId(r);
-          const progClassrooms = classrooms.filter(
-            (c) => (c.programId || defaultProg?.id) === rProgId
+        const resolveStuProgramObj = (r: StudentRegistrant) =>
+          resolveCourseProgram(normalizedSchedule, r.programId).activeProgram;
+        const resolveStuClassroomObj = (r: StudentRegistrant) =>
+          resolveCourseClassroom(normalizedSchedule, r.programId, r.classroomId).activeClassroom;
+        const resolveStuProgramId = (r: StudentRegistrant) => resolveStuProgramObj(r).id;
+        const resolveStuClassroomId = (r: StudentRegistrant) => resolveStuClassroomObj(r).id;
+
+        const normTgKey = (val?: string) =>
+          String(val || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        const tgLinkedIds = new Set<string>();
+        const tgLinkedNames = new Set<string>();
+        telegramUsers.forEach((u) => {
+          if (u && u.chatId && u.notificationsEnabled !== false) {
+            if (u.studentId) tgLinkedIds.add(normTgKey(u.studentId));
+            if (u.studentName) tgLinkedNames.add(normTgKey(u.studentName));
+          }
+        });
+        const isStuTgLinked = (r: StudentRegistrant) =>
+          Boolean(
+            r.telegramLinked ||
+              tgLinkedIds.has(normTgKey(r.id)) ||
+              (r.name && tgLinkedNames.has(normTgKey(r.name)))
           );
-          const defCls =
-            progClassrooms.find((c) => c.isDefault) || progClassrooms[0];
-          return r.classroomId || defCls?.id || '';
-        };
 
         const availableClassroomsForFilter =
           batchProgramFilter === '__ALL__'
@@ -4941,11 +5253,98 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             ? 'تقرير الأداء الشامل'
             : 'شهادة إتمام البرنامج';
 
+        const linkedVisibleCount = filteredBatchStudents.filter((r) => isStuTgLinked(r)).length;
+        const botTplMeta = telegramConfig?.templates?.student_pdf_issued;
+
+        const buildStudentDispatchPayload = async (stu: StudentRegistrant) => {
+          const summary = await loadStudentSummaryForAdmin(stu);
+          const sanitizePart = (s: string) =>
+            String(s || '')
+              .trim()
+              .replace(/[\\/?%*:|"<>]/g, '_')
+              .replace(/\s+/g, '_');
+
+          const reportAttachment =
+            batchEmailDocMode === 'report' || batchEmailDocMode === 'both'
+              ? {
+                  pdfHtml: buildFullReportHtml({
+                    summary,
+                    pdfSettings: draft,
+                    platformTitle,
+                    homeLogoUrl,
+                  }),
+                  fileName: sanitizePart(`تقرير_${summary.studentName}_${summary.studentId}`),
+                }
+              : null;
+
+          const certAttachment =
+            batchEmailDocMode === 'certificate' || batchEmailDocMode === 'both'
+              ? {
+                  pdfHtml: buildCertificateHtml({
+                    summary,
+                    pdfSettings: draft,
+                    platformTitle,
+                    homeLogoUrl,
+                  }),
+                  fileName: sanitizePart(`شهادة_${summary.studentName}_${summary.studentId}`),
+                }
+              : null;
+
+          const pdfAttachments = [reportAttachment, certAttachment].filter(
+            (x): x is { pdfHtml: string; fileName: string } => Boolean(x)
+          );
+
+          const rawSubject =
+            batchEmailDocMode === 'both'
+              ? emailCfg.bothSubject ||
+                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
+              : batchEmailDocMode === 'report'
+              ? emailCfg.reportSubject
+              : emailCfg.certSubject;
+
+          const rawBody =
+            batchEmailDocMode === 'both'
+              ? emailCfg.bothBody ||
+                DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
+              : batchEmailDocMode === 'report'
+              ? emailCfg.reportBody
+              : emailCfg.certBody;
+
+          const subject = interpolateCertificatePlaceholders(rawSubject, summary);
+          const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
+          const tgVars = {
+            studentName: summary.studentName,
+            studentId: summary.studentId,
+            docType: docModeLabelAr,
+            programName: summary.programName,
+            classroomName: summary.classroomName || 'الأساسي',
+            overallPct: `${summary.overallPct}%`,
+            grade: summary.gradeLabelAr,
+            issuedDate: summary.issuedDateFormatted,
+          };
+          const tgText = interpolateCertificatePlaceholders(
+            emailCfg.telegramMessageTemplate ||
+              DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
+            summary
+          ).replace(/\{\{نوع_المستند\}\}/g, docModeLabelAr);
+
+          return {
+            summary,
+            pdfAttachments,
+            subject,
+            bodyText,
+            tgVars,
+            tgText,
+          };
+        };
+
         const handleSaveRowEmail = async (reg: StudentRegistrant) => {
           if (!webhookUrl) return;
           const nextEmail = getEffectiveEmail(reg);
           setSavingEmailStudentId(reg.id);
           try {
+            const pObj = resolveStuProgramObj(reg);
+            const cObj = resolveStuClassroomObj(reg);
             const res = await updateIDRegistrantInSheet(webhookUrl, {
               originalId: reg.id,
               id: reg.id,
@@ -4953,15 +5352,24 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
               status: reg.status || 'مفعّل',
               maxDevices: reg.maxDevices || 1,
               requireLocation: Boolean(reg.requireLocation),
-              programId: resolveStuProgramId(reg),
-              classroomId: resolveStuClassroomId(reg),
+              programId: pObj.name || reg.programId || '',
+              classroomId: cObj.name || reg.classroomId || '',
               photoUrl: reg.photoUrl || '',
               handwrittenNameUrl: reg.handwrittenNameUrl || '',
               email: nextEmail,
             });
             if (res.success) {
               setRegistrants((prev) =>
-                prev.map((x) => (x.id === reg.id ? { ...x, email: nextEmail } : x))
+                prev.map((x) =>
+                  x.id === reg.id
+                    ? {
+                        ...x,
+                        email: nextEmail,
+                        programId: pObj.name || x.programId,
+                        classroomId: cObj.name || x.classroomId,
+                      }
+                    : x
+                )
               );
               setStatusMsg({
                 type: 'success',
@@ -4993,10 +5401,11 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             for (let i = 0; i < visibleSelectedStudents.length; i++) {
               const stu = visibleSelectedStudents[i];
               setBatchProgressText(
-                `جاري تجهيز بيانات التصدير (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+                `جاري تجهيز المعاينة المجمّعة (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
               );
               const summary = await loadStudentSummaryForAdmin(stu);
               items.push({ summary });
+              recordDispatchStatus(stu.id, 'pdf', 'done', 'تم تضمينه في الطباعة المجمعة');
             }
             const firstCert = resolveCertificateConfigForStudent(
               draft,
@@ -5068,8 +5477,162 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
         };
 
-        const handleBatchSendTelegramOnly = async () => {
-          if (visibleSelectedStudents.length === 0 || !webhookUrl) return;
+        const handleBatchExportZipPdf = async (overrideTargets?: StudentRegistrant[]) => {
+          const baseList = overrideTargets || visibleSelectedStudents;
+          if (baseList.length === 0) {
+            setStatusMsg({
+              type: 'warn',
+              text: 'يرجى تحديد طالب واحد على الأقل لتصدير ملفات PDF مستقلة في ملف مضغوط (ZIP).',
+            });
+            return;
+          }
+          if (!webhookUrl) {
+            setStatusMsg({
+              type: 'error',
+              text: 'يتطلب استخراج ملفات PDF الحقيقية المستقلة للـ ZIP ربط Google Sheets Webhook.',
+            });
+            return;
+          }
+          const targets =
+            !overrideTargets && skipAlreadyDispatched
+              ? baseList.filter((s) => dispatchLog[s.id]?.pdf?.status !== 'done')
+              : baseList;
+          if (targets.length === 0) {
+            setStatusMsg({
+              type: 'warn',
+              text: 'جميع الطلاب المحددين تم تصدير PDF لهم مسبقاً. يمكنك إلغاء خيار «تخطي المُصدّر لهم مسبقاً» لإعادة التصدير.',
+            });
+            return;
+          }
+
+          setBatchBusy('zip');
+          setBatchResults([]);
+          const zip = new JSZip();
+          const results: Array<{
+            studentId: string;
+            name: string;
+            email: string;
+            ok: boolean;
+            detail: string;
+          }> = [];
+          let addedPdfCount = 0;
+          let scriptNeedsUpgrade = false;
+
+          try {
+            for (let i = 0; i < targets.length; i++) {
+              const stu = targets[i];
+              setBatchProgressText(
+                `جاري تحويل وتجميع ملف PDF للطالب (${i + 1} / ${targets.length}): ${stu.name}`
+              );
+              const { pdfAttachments } = await buildStudentDispatchPayload(stu);
+              const gasRes = await exportStudentPdfFilesViaGAS(webhookUrl, pdfAttachments);
+
+              if (gasRes.needsScriptUpdate) {
+                scriptNeedsUpgrade = true;
+                recordDispatchStatus(stu.id, 'pdf', 'error', gasRes.error || 'تحديث Apps Script');
+                results.push({
+                  studentId: stu.id,
+                  name: stu.name,
+                  email: getEffectiveEmail(stu) || 'PDF',
+                  ok: false,
+                  detail: gasRes.error || 'يلزم تحديث كود Google Apps Script',
+                });
+                setBatchResults([...results]);
+                break;
+              }
+
+              if (gasRes.success && gasRes.files && gasRes.files.length > 0) {
+                gasRes.files.forEach((f) => {
+                  zip.file(f.fileName, f.base64, { base64: true });
+                  addedPdfCount++;
+                });
+                recordDispatchStatus(
+                  stu.id,
+                  'pdf',
+                  'done',
+                  `${gasRes.files.length} ملف PDF`
+                );
+                results.push({
+                  studentId: stu.id,
+                  name: stu.name,
+                  email: getEffectiveEmail(stu) || 'PDF',
+                  ok: true,
+                  detail: `تم تجهيز ${gasRes.files.length} ملف (${gasRes.files.map((x) => x.fileName).join(' + ')})`,
+                });
+              } else {
+                recordDispatchStatus(stu.id, 'pdf', 'error', gasRes.error || 'تعذر التحويل');
+                results.push({
+                  studentId: stu.id,
+                  name: stu.name,
+                  email: getEffectiveEmail(stu) || 'PDF',
+                  ok: false,
+                  detail: gasRes.error || 'تعذر تحويل الملف إلى PDF',
+                });
+              }
+              setBatchResults([...results]);
+            }
+
+            if (addedPdfCount > 0) {
+              setBatchProgressText('جاري ضغط ملفات PDF وتنزيل الأرشيف (ZIP)...');
+              const zipBlob = await zip.generateAsync({ type: 'blob' });
+              const progLabel =
+                batchProgramFilter === '__ALL__'
+                  ? 'كل_البرامج'
+                  : (programs.find((p) => p.id === batchProgramFilter)?.name || 'برنامج').replace(
+                      /\s+/g,
+                      '_'
+                    );
+              const todayStr = new Date().toISOString().slice(0, 10);
+              const zipFilename =
+                targets.length === 1 && addedPdfCount === 1 && results[0]?.ok
+                  ? `${results[0].name}_${targets[0].id}_${todayStr}.zip`
+                  : `ملفات_PDF_${progLabel}_${todayStr}.zip`;
+
+              const dlUrl = URL.createObjectURL(zipBlob);
+              const linkEl = document.createElement('a');
+              linkEl.href = dlUrl;
+              linkEl.download = zipFilename;
+              document.body.appendChild(linkEl);
+              linkEl.click();
+              document.body.removeChild(linkEl);
+              setTimeout(() => URL.revokeObjectURL(dlUrl), 3000);
+
+              setStatusMsg({
+                type: results.every((r) => r.ok) ? 'success' : 'warn',
+                text: `تم تحميل الملف المضغوط (${zipFilename}) ويحتوي على ${addedPdfCount} ملف PDF مستقل بأسماء الطلاب!`,
+              });
+            } else if (scriptNeedsUpgrade) {
+              setStatusMsg({
+                type: 'warn',
+                text: 'يلزم تحديث ونشر نسخة جديدة (New Version) من كود Google Apps Script لتفعيل استخراج ملفات PDF المستقلة للـ ZIP.',
+              });
+            } else {
+              setStatusMsg({
+                type: 'error',
+                text: 'لم يتم إنشاء أي ملف PDF مضغوط. راجع تفاصيل الأخطاء أدناه.',
+              });
+            }
+          } finally {
+            setBatchBusy(null);
+            setBatchProgressText('');
+          }
+        };
+
+        const handleBatchSendTelegramOnly = async (overrideTargets?: StudentRegistrant[]) => {
+          const baseList = overrideTargets || visibleSelectedStudents;
+          if (baseList.length === 0 || !webhookUrl) return;
+          const targets =
+            !overrideTargets && skipAlreadyDispatched
+              ? baseList.filter((s) => dispatchLog[s.id]?.telegram?.status !== 'done')
+              : baseList;
+          if (targets.length === 0) {
+            setStatusMsg({
+              type: 'warn',
+              text: 'جميع الطلاب المحددين تم إرسال إشعار تيليغرام لهم مسبقاً. يمكنك إلغاء خيار منع التكرار أو الضغط على زر إعادة الإرسال بجانب الطالب.',
+            });
+            return;
+          }
+
           setBatchBusy('telegram');
           const results: Array<{
             studentId: string;
@@ -5080,37 +5643,42 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }> = [];
           setBatchResults([]);
           try {
-            for (let i = 0; i < visibleSelectedStudents.length; i++) {
-              const stu = visibleSelectedStudents[i];
+            const useBotTpl = emailCfg.useTelegramBotTemplate !== false;
+            const attachPdfTg = Boolean(emailCfg.attachPdfInTelegram);
+            for (let i = 0; i < targets.length; i++) {
+              const stu = targets[i];
               setBatchProgressText(
-                `جاري إرسال إشعار تيليغرام (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+                `جاري إرسال ${attachPdfTg ? 'ملف PDF وإشعار' : 'إشعار'} تيليغرام (${i + 1} / ${targets.length}): ${stu.name}`
               );
-              const summary = await loadStudentSummaryForAdmin(stu);
-              const tgMsg = interpolateCertificatePlaceholders(
-                emailCfg.telegramMessageTemplate ||
-                  DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
-                summary
-              ).replace(/\{\{نوع_المستند\}\}/g, docModeLabelAr);
+              const { pdfAttachments, tgVars, tgText } = await buildStudentDispatchPayload(stu);
               const tgRes = await sendStudentPdfTelegramNotice(webhookUrl, {
                 studentId: stu.id,
                 studentName: stu.name,
-                telegramText: tgMsg,
+                telegramText: tgText,
+                useBotTemplate: useBotTpl,
+                tgVars,
+                attachPdfInTelegram: attachPdfTg,
+                pdfAttachments: attachPdfTg ? pdfAttachments : [],
               });
+              const detailText = tgRes.success
+                ? tgRes.telegramPdfCount && tgRes.telegramPdfCount > 0
+                  ? `تم إرسال ${tgRes.telegramPdfCount} ملف PDF عبر تيليغرام ✓`
+                  : 'تم إرسال إشعار تيليغرام ✓'
+                : tgRes.error || 'تعذر الإرسال على تيليغرام';
+              recordDispatchStatus(stu.id, 'telegram', tgRes.success ? 'done' : 'error', detailText);
               results.push({
                 studentId: stu.id,
                 name: stu.name,
                 email: getEffectiveEmail(stu) || 'تيليغرام',
                 ok: tgRes.success,
-                detail: tgRes.success
-                  ? 'تم إرسال إشعار تيليغرام ✓'
-                  : tgRes.error || 'تعذر الإرسال على تيليغرام',
+                detail: detailText,
               });
               setBatchResults([...results]);
             }
             const okCount = results.filter((r) => r.ok).length;
             setStatusMsg({
               type: okCount === results.length ? 'success' : okCount > 0 ? 'warn' : 'error',
-              text: `إشعارات تيليغرام: نجح ${okCount} من ${results.length}.`,
+              text: `إرسال تيليغرام: نجح ${okCount} من ${results.length}.`,
             });
           } finally {
             setBatchBusy(null);
@@ -5118,8 +5686,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
         };
 
-        const handleBatchSendEmails = async () => {
-          if (visibleSelectedStudents.length === 0) {
+        const handleBatchSendEmails = async (overrideTargets?: StudentRegistrant[]) => {
+          const baseList = overrideTargets || visibleSelectedStudents;
+          if (baseList.length === 0) {
             setStatusMsg({
               type: 'warn',
               text: 'يرجى تحديد طالب واحد على الأقل لإرسال المستندات عبر البريد الإلكتروني.',
@@ -5133,6 +5702,18 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             });
             return;
           }
+          const targets =
+            !overrideTargets && skipAlreadyDispatched
+              ? baseList.filter((s) => dispatchLog[s.id]?.email?.status !== 'done')
+              : baseList;
+          if (targets.length === 0) {
+            setStatusMsg({
+              type: 'warn',
+              text: 'جميع الطلاب المحددين تم الإرسال لهم بالإيميل بنجاح مسبقاً (لمنع التكرار). استخدم زر «إعادة إرسال» بجانب أي طالب أو عطّل خيار التخطي.',
+            });
+            return;
+          }
+
           setBatchBusy('email');
           const results: Array<{
             studentId: string;
@@ -5144,83 +5725,33 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }> = [];
           setBatchResults([]);
           let lastQuota: number | undefined;
+          const skippedCount = baseList.length - targets.length;
 
           try {
-            for (let i = 0; i < visibleSelectedStudents.length; i++) {
-              const stu = visibleSelectedStudents[i];
+            const useBotTpl = emailCfg.useTelegramBotTemplate !== false;
+            const attachPdfTg = Boolean(emailCfg.attachPdfInTelegram);
+            for (let i = 0; i < targets.length; i++) {
+              const stu = targets[i];
               const toEmail = getEffectiveEmail(stu);
               if (!toEmail || !toEmail.includes('@')) {
+                const errText = 'لا يوجد بريد إلكتروني مسجل للطالب';
+                recordDispatchStatus(stu.id, 'email', 'error', errText);
                 results.push({
                   studentId: stu.id,
                   name: stu.name,
                   email: toEmail || '—',
                   ok: false,
-                  detail: 'لا يوجد بريد إلكتروني مسجل للطالب',
+                  detail: errText,
                 });
                 setBatchResults([...results]);
                 continue;
               }
 
               setBatchProgressText(
-                `جاري تجهيز وإرسال بريد (${i + 1} / ${visibleSelectedStudents.length}): ${stu.name}`
+                `جاري تجهيز وإرسال بريد (${i + 1} / ${targets.length}): ${stu.name}`
               );
-              const summary = await loadStudentSummaryForAdmin(stu);
-
-              const reportAttachment =
-                batchEmailDocMode === 'report' || batchEmailDocMode === 'both'
-                  ? {
-                      pdfHtml: buildFullReportHtml({
-                        summary,
-                        pdfSettings: draft,
-                        platformTitle,
-                        homeLogoUrl,
-                      }),
-                      fileName: `تقرير_${summary.studentName}_${summary.studentId}`,
-                    }
-                  : null;
-
-              const certAttachment =
-                batchEmailDocMode === 'certificate' || batchEmailDocMode === 'both'
-                  ? {
-                      pdfHtml: buildCertificateHtml({
-                        summary,
-                        pdfSettings: draft,
-                        platformTitle,
-                        homeLogoUrl,
-                      }),
-                      fileName: `شهادة_${summary.studentName}_${summary.studentId}`,
-                    }
-                  : null;
-
-              const pdfAttachments = [reportAttachment, certAttachment].filter(
-                (x): x is { pdfHtml: string; fileName: string } => Boolean(x)
-              );
-
-              const rawSubject =
-                batchEmailDocMode === 'both'
-                  ? emailCfg.bothSubject ||
-                    DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothSubject!
-                  : batchEmailDocMode === 'report'
-                  ? emailCfg.reportSubject
-                  : emailCfg.certSubject;
-
-              const rawBody =
-                batchEmailDocMode === 'both'
-                  ? emailCfg.bothBody ||
-                    DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.bothBody!
-                  : batchEmailDocMode === 'report'
-                  ? emailCfg.reportBody
-                  : emailCfg.certBody;
-
-              const subject = interpolateCertificatePlaceholders(rawSubject, summary);
-              const bodyText = interpolateCertificatePlaceholders(rawBody, summary);
-              const tgText = emailCfg.sendTelegramNotification
-                ? interpolateCertificatePlaceholders(
-                    emailCfg.telegramMessageTemplate ||
-                      DEFAULT_PDF_REPORT_SETTINGS.emailConfig!.telegramMessageTemplate!,
-                    summary
-                  ).replace(/\{\{نوع_المستند\}\}/g, docModeLabelAr)
-                : '';
+              const { pdfAttachments, subject, bodyText, tgVars, tgText } =
+                await buildStudentDispatchPayload(stu);
 
               const res = await sendPdfDocumentEmailToStudent(webhookUrl, {
                 toEmail,
@@ -5231,6 +5762,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 academyName: platformTitle || 'المنصة التعليمية',
                 sendTelegram: Boolean(emailCfg.sendTelegramNotification),
                 telegramText: tgText,
+                useBotTemplate: useBotTpl,
+                tgVars,
+                attachPdfInTelegram: attachPdfTg,
                 studentId: stu.id,
                 studentName: stu.name,
               });
@@ -5239,9 +5773,33 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 lastQuota = res.remainingQuota;
               }
               const attCount = res.pdfAttachedCount ?? (res.pdfAttached ? 1 : 0);
+              const detailText = res.success
+                ? attCount > 1
+                  ? 'تم الإرسال مع مرفقين PDF (التقرير + الشهادة)'
+                  : attCount === 1
+                  ? `تم الإرسال مع ملف PDF (${batchEmailDocMode === 'report' ? 'التقرير' : 'الشهادة'})`
+                  : 'تم إرسال الرسالة'
+                : res.error || 'فشل الإرسال';
+
+              recordDispatchStatus(stu.id, 'email', res.success ? 'done' : 'error', detailText);
+              if (emailCfg.sendTelegramNotification) {
+                recordDispatchStatus(
+                  stu.id,
+                  'telegram',
+                  res.telegramSent ? 'done' : 'error',
+                  res.telegramSent
+                    ? res.telegramPdfCount && res.telegramPdfCount > 0
+                      ? `PDF عبر تيليغرام (${res.telegramPdfCount})`
+                      : 'إشعار تيليغرام ✓'
+                    : res.telegramError || 'غير مربوط'
+                );
+              }
+
               const telegramNote = emailCfg.sendTelegramNotification
                 ? res.telegramSent
-                  ? 'تيليغرام: تم الإشعار ✓'
+                  ? res.telegramPdfCount && res.telegramPdfCount > 0
+                    ? `تيليغرام: تم إرسال ${res.telegramPdfCount} PDF ✓`
+                    : 'تيليغرام: تم الإشعار ✓'
                   : res.telegramError || 'تيليغرام: غير مربوط'
                 : undefined;
 
@@ -5250,13 +5808,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 name: stu.name,
                 email: toEmail,
                 ok: res.success,
-                detail: res.success
-                  ? attCount > 1
-                    ? `تم الإرسال مع مرفقين PDF (التقرير + الشهادة)`
-                    : attCount === 1
-                    ? `تم الإرسال مع ملف PDF (${batchEmailDocMode === 'report' ? 'التقرير' : 'الشهادة'})`
-                    : 'تم إرسال الرسالة'
-                  : res.error || 'فشل الإرسال',
+                detail: detailText,
                 telegramNote,
               });
               setBatchResults([...results]);
@@ -5266,9 +5818,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             const failCount = results.length - okCount;
             setStatusMsg({
               type: failCount === 0 ? 'success' : okCount > 0 ? 'warn' : 'error',
-              text: `اكتمل الإرسال الجماعي: نجح ${okCount} من ${results.length}${
-                failCount > 0 ? ` (تعذّر الإرسال لـ ${failCount})` : ''
-              }.${
+              text: `اكتمل الإرسال: نجح ${okCount} من ${results.length}${
+                skippedCount > 0 ? ` (تم تخطي ${skippedCount} سبق إرسالهم بنجاح)` : ''
+              }${failCount > 0 ? ` · تعذّر لـ ${failCount}` : ''}.${
                 typeof lastQuota === 'number'
                   ? ` المتبقي من حصة Gmail اليومية: ${lastQuota}.`
                   : ''
@@ -5280,8 +5832,35 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           }
         };
 
+        const handleSingleStudentAction = async (
+          stu: StudentRegistrant,
+          channel: 'email' | 'telegram' | 'pdf'
+        ) => {
+          if (batchBusy || rowBusyAction) return;
+          setRowBusyAction(`${channel}:${stu.id}`);
+          try {
+            if (channel === 'email') {
+              await handleBatchSendEmails([stu]);
+            } else if (channel === 'telegram') {
+              await handleBatchSendTelegramOnly([stu]);
+            } else {
+              await handleBatchExportZipPdf([stu]);
+            }
+          } finally {
+            setRowBusyAction(null);
+          }
+        };
+
         const failedBatchResults = batchResults.filter((r) => !r.ok);
         const succeededBatchResults = batchResults.filter((r) => r.ok);
+
+        const notEmailedFiltered = filteredBatchStudents.filter(
+          (r) => dispatchLog[r.id]?.email?.status !== 'done'
+        );
+        const failedAnyFiltered = filteredBatchStudents.filter((r) => {
+          const d = dispatchLog[r.id];
+          return d?.email?.status === 'error' || d?.telegram?.status === 'error' || d?.pdf?.status === 'error';
+        });
 
         return (
           <div className="space-y-4">
@@ -5291,10 +5870,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                     <Users className="w-4 h-4 text-sky-600" />
-                    <span>اختيار البرنامج والفصل والطلاب للإصدار الجماعي والإرسال</span>
+                    <span>اختيار البرنامج والفصل والطلاب ومتابعة حالة الإرسال</span>
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    يُفصل اختيار <strong>البرنامج (العمود I)</strong> عن <strong>الفصل (العمود L)</strong>؛ ويُقرأ البريد من العمود O أو استمارة التسجيل تلقائياً.
+                    يُفصل اختيار <strong>البرنامج (العمود I)</strong> عن <strong>الفصل (العمود L)</strong>؛ وتظهر حالة كل طالب (PDF / الإيميل / تيليغرام) مع زر إعادة إرسال مباشر ومنع التكرار.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -5303,17 +5882,59 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     onClick={() =>
                       setBatchSelectedIds(filteredBatchStudents.map((r) => r.id))
                     }
-                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold cursor-pointer"
                   >
                     تحديد الكل ({filteredBatchStudents.length})
                   </button>
                   <button
                     type="button"
+                    onClick={() =>
+                      setBatchSelectedIds(notEmailedFiltered.map((r) => r.id))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-extrabold cursor-pointer"
+                  >
+                    غير المُرسَل لهم إيميل ({notEmailedFiltered.length})
+                  </button>
+                  {failedAnyFiltered.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBatchSelectedIds(failedAnyFiltered.map((r) => r.id))
+                      }
+                      className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[11px] font-extrabold cursor-pointer"
+                    >
+                      المتعذر إرسالهم ({failedAnyFiltered.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBatchSelectedIds(
+                        filteredBatchStudents.filter((r) => isStuTgLinked(r)).map((r) => r.id)
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold cursor-pointer"
+                  >
+                    المربوطين بتيليغرام ({linkedVisibleCount})
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setBatchSelectedIds([])}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
                   >
                     إلغاء التحديد
                   </button>
+                  {Object.keys(dispatchLog).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearDispatchLog}
+                      title="تصفير سجل حالات التصدير والإرسال المحفوظة"
+                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>تصفير السجل</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -5381,8 +6002,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Students Table */}
-              <div className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100">
+              {/* Students Table with 3-Channel Status + Direct Retry */}
+              <div className="max-h-96 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100">
                 {filteredBatchStudents.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-400">
                     لا يوجد طلاب مطابقون لهذه التصفية.
@@ -5391,102 +6012,203 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   filteredBatchStudents.map((stu) => {
                     const checked = selectedSet.has(stu.id);
                     const effEmail = getEffectiveEmail(stu);
-                    const stuProgId = resolveStuProgramId(stu);
-                    const stuClsId = resolveStuClassroomId(stu);
-                    const stuProg =
-                      programs.find((p) => p.id === stuProgId) || defaultProg;
-                    const stuCls = classrooms.find((c) => c.id === stuClsId);
+                    const stuProg = resolveStuProgramObj(stu);
+                    const stuCls = resolveStuClassroomObj(stu);
                     const isDirtyEmail =
                       batchEmailOverrides[stu.id] !== undefined &&
                       batchEmailOverrides[stu.id].trim() !== (stu.email || '').trim();
+                    const tgLinked = isStuTgLinked(stu);
+                    const dLog = dispatchLog[stu.id];
+
+                    const renderChannelPill = (
+                      label: string,
+                      entry?: DispatchChannelStatus
+                    ) => {
+                      if (!entry) {
+                        return (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 text-[9px] font-bold">
+                            {label}: لم يُنفذ
+                          </span>
+                        );
+                      }
+                      if (entry.status === 'done') {
+                        return (
+                          <span
+                            title={`${entry.detail || 'تم بنجاح'} (${entry.at})`}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200 text-[9px] font-extrabold"
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                            <span>{label} ({entry.at})</span>
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          title={`${entry.detail || 'تعذر'} (${entry.at})`}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-200 text-[9px] font-extrabold"
+                        >
+                          <XCircle className="w-2.5 h-2.5 text-rose-600" />
+                          <span>{label}: تعذر</span>
+                        </span>
+                      );
+                    };
 
                     return (
                       <div
                         key={stu.id}
-                        className={`p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors ${
+                        className={`p-2.5 flex flex-col gap-2 transition-colors ${
                           checked ? 'bg-sky-50/70' : 'bg-white hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBatchSelectedIds((prev) =>
-                                prev.includes(stu.id)
-                                  ? prev.filter((x) => x !== stu.id)
-                                  : [...prev, stu.id]
-                              )
-                            }
-                            className="p-1 text-indigo-700 cursor-pointer shrink-0"
-                          >
-                            {checked ? (
-                              <CheckSquare className="w-4 h-4 text-sky-600" />
-                            ) : (
-                              <Square className="w-4 h-4 text-slate-400" />
-                            )}
-                          </button>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px] font-mono font-bold shrink-0">
-                            #{stu.id}
-                          </span>
-                          <span className="text-xs font-extrabold text-slate-900 truncate">
-                            {stu.name}
-                          </span>
-                          {stuProg && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold shrink-0">
-                              برنامج: {stuProg.name}
-                            </span>
-                          )}
-                          {stuCls && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold shrink-0">
-                              فصل: {stuCls.name}
-                            </span>
-                          )}
-                          {stu.photoUrl && (
-                            <span className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold shrink-0">
-                              صورة ✓
-                            </span>
-                          )}
-                          {stu.handwrittenNameUrl && (
-                            <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold shrink-0">
-                              خط يد ✓
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 sm:w-72 shrink-0">
-                          <input
-                            type="email"
-                            dir="ltr"
-                            value={effEmail}
-                            onChange={(e) =>
-                              setBatchEmailOverrides((prev) => ({
-                                ...prev,
-                                [stu.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="student@example.com"
-                            className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
-                              effEmail && effEmail.includes('@')
-                                ? 'border-slate-300 bg-white'
-                                : 'border-amber-300 bg-amber-50/50'
-                            }`}
-                          />
-                          {isDirtyEmail && webhookUrl && (
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <button
                               type="button"
-                              disabled={savingEmailStudentId === stu.id}
-                              onClick={() => handleSaveRowEmail(stu)}
-                              title="حفظ البريد في ورقة ID registrants"
-                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer shrink-0 flex items-center gap-1"
+                              onClick={() =>
+                                setBatchSelectedIds((prev) =>
+                                  prev.includes(stu.id)
+                                    ? prev.filter((x) => x !== stu.id)
+                                    : [...prev, stu.id]
+                                )
+                              }
+                              className="p-1 text-indigo-700 cursor-pointer shrink-0"
                             >
-                              {savingEmailStudentId === stu.id ? (
+                              {checked ? (
+                                <CheckSquare className="w-4 h-4 text-sky-600" />
+                              ) : (
+                                <Square className="w-4 h-4 text-slate-400" />
+                              )}
+                            </button>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px] font-mono font-bold shrink-0">
+                              #{stu.id}
+                            </span>
+                            <span className="text-xs font-extrabold text-slate-900 truncate">
+                              {stu.name}
+                            </span>
+                            {stuProg && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold shrink-0">
+                                {stuProg.name}
+                              </span>
+                            )}
+                            {stuCls && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold shrink-0">
+                                فصل: {stuCls.name}
+                              </span>
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${
+                                tgLinked
+                                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              {tgLinked ? 'تيليغرام مربوط ✓' : 'تيليغرام غير مربوط'}
+                            </span>
+                            {stu.photoUrl && (
+                              <span className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold shrink-0">
+                                صورة ✓
+                              </span>
+                            )}
+                            {stu.handwrittenNameUrl && (
+                              <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold shrink-0">
+                                خط يد ✓
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <div className="flex items-center gap-1 w-56 sm:w-64">
+                              <input
+                                type="email"
+                                dir="ltr"
+                                value={effEmail}
+                                onChange={(e) =>
+                                  setBatchEmailOverrides((prev) => ({
+                                    ...prev,
+                                    [stu.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="student@example.com"
+                                className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
+                                  effEmail && effEmail.includes('@')
+                                    ? 'border-slate-300 bg-white'
+                                    : 'border-amber-300 bg-amber-50/50'
+                                }`}
+                              />
+                              {isDirtyEmail && webhookUrl && (
+                                <button
+                                  type="button"
+                                  disabled={savingEmailStudentId === stu.id}
+                                  onClick={() => handleSaveRowEmail(stu)}
+                                  title="حفظ البريد في ورقة ID registrants"
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer shrink-0 flex items-center gap-1"
+                                >
+                                  {savingEmailStudentId === stu.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Save className="w-3 h-3" />
+                                  )}
+                                  <span>حفظ</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Status Row + Direct Per-Student Action / Retry Buttons */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {renderChannelPill('PDF', dLog?.pdf)}
+                            {renderChannelPill('إيميل', dLog?.email)}
+                            {renderChannelPill('تيليغرام', dLog?.telegram)}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={!webhookUrl || batchBusy !== null || rowBusyAction !== null}
+                              onClick={() => handleSingleStudentAction(stu, 'pdf')}
+                              title="تنزيل ملف PDF مستقل لهذا الطالب (ZIP)"
+                              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                            >
+                              {rowBusyAction === `pdf:${stu.id}` ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
                               ) : (
-                                <Save className="w-3 h-3" />
+                                <Download className="w-3 h-3" />
                               )}
-                              <span>حفظ</span>
+                              <span>{dLog?.pdf?.status === 'done' ? 'إعادة PDF' : 'تنزيل PDF'}</span>
                             </button>
-                          )}
+
+                            <button
+                              type="button"
+                              disabled={!webhookUrl || batchBusy !== null || rowBusyAction !== null}
+                              onClick={() => handleSingleStudentAction(stu, 'email')}
+                              title="إرسال أو إعادة إرسال البريد الإلكتروني لهذا الطالب"
+                              className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                            >
+                              {rowBusyAction === `email:${stu.id}` ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Mail className="w-3 h-3" />
+                              )}
+                              <span>{dLog?.email?.status ? 'إعادة إيميل' : 'إرسال إيميل'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={!webhookUrl || batchBusy !== null || rowBusyAction !== null}
+                              onClick={() => handleSingleStudentAction(stu, 'telegram')}
+                              title="إرسال أو إعادة إرسال عبر تيليغرام لهذا الطالب"
+                              className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                            >
+                              {rowBusyAction === `telegram:${stu.id}` ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Send className="w-3 h-3" />
+                              )}
+                              <span>{dLog?.telegram?.status ? 'إعادة تيليغرام' : 'إرسال تيليغرام'}</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -5494,18 +6216,29 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 )}
               </div>
 
-              <div className="text-xs font-extrabold text-slate-700">
-                تم تحديد <span className="text-sky-700 font-mono">{visibleSelectedStudents.length}</span> طالب من أصل {filteredBatchStudents.length}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-extrabold text-slate-700">
+                  تم تحديد <span className="text-sky-700 font-mono">{visibleSelectedStudents.length}</span> طالب من أصل {filteredBatchStudents.length}
+                </div>
+                <label className="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skipAlreadyDispatched}
+                    onChange={(e) => setSkipAlreadyDispatched(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  <span>تخطي الطلاب المُرسَل لهم بنجاح مسبقاً عند التنفيذ الجماعي (منع التكرار)</span>
+                </label>
               </div>
             </div>
 
-            {/* Email Templates, Telegram Notice & Action Bar */}
+            {/* Email Templates, Telegram Bot Integration & Action Bar */}
             <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                     <Mail className="w-4 h-4 text-sky-600" />
-                    <span>قوالب البريد الإلكتروني، إشعار تيليغرام، وأزرار الإصدار والإرسال</span>
+                    <span>قوالب البريد الإلكتروني، ربط بوت تيليغرام، وأزرار الإصدار والتصدير</span>
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     عند اختيار «كلاهما»، يُرسل التقرير والشهادة معاً كملفين PDF مرفقين في <strong>رسالة واحدة</strong> (بأسماء تحتوي على اسم الطالب ورقمه).
@@ -5526,7 +6259,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     }
                     className="w-4 h-4 accent-sky-600"
                   />
-                  <span>إرفاق ملفات PDF مع الرسالة</span>
+                  <span>إرفاق ملفات PDF مع الإيميل</span>
                 </label>
               </div>
 
@@ -5639,10 +6372,45 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Telegram Confirmation Option */}
-              <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+              {/* Telegram Bot Integration Section */}
+              <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-2 text-xs font-extrabold text-indigo-950 cursor-pointer">
+                  <div className="flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-indigo-700" />
+                    <span className="text-xs font-extrabold text-indigo-950">
+                      التكامل الكامل مع «بوت تيليغرام والإشعارات»
+                    </span>
+                    {telegramConfig?.botUsername ? (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold">
+                        متصل (@{telegramConfig.botUsername.replace(/^@/, '')}) · {linkedVisibleCount} مربوط
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold">
+                        {linkedVisibleCount} طالب مربوط في هذه القائمة
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
+                    onClick={() => handleBatchSendTelegramOnly()}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    {batchBusy === 'telegram' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      إرسال عبر تيليغرام للمحددين ({visibleSelectedStudents.length})
+                      {emailCfg.attachPdfInTelegram ? ' + إرفاق PDF' : ''}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                  <label className="p-2.5 rounded-xl bg-white border border-indigo-200 flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={Boolean(emailCfg.sendTelegramNotification)}
@@ -5655,28 +6423,69 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                           },
                         }))
                       }
-                      className="w-4 h-4 accent-indigo-600"
+                      className="w-4 h-4 accent-indigo-600 shrink-0"
                     />
-                    <Send className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>إرسال إشعار تأكيد تلقائي عبر بوت تيليغرام للطلاب المربوط حسابهم</span>
+                    <span>إرسال إشعار تيليغرام تلقائياً مع كل إيميل</span>
                   </label>
 
-                  <button
-                    type="button"
-                    disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
-                    onClick={handleBatchSendTelegramOnly}
-                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 disabled:opacity-50 text-indigo-900 border border-indigo-300 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {batchBusy === 'telegram' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    <span>إرسال إشعار تيليغرام فقط للمحددين ({visibleSelectedStudents.length})</span>
-                  </button>
+                  <label className="p-2.5 rounded-xl bg-white border border-indigo-200 flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={emailCfg.useTelegramBotTemplate !== false}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          emailConfig: {
+                            ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                            useTelegramBotTemplate: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="w-4 h-4 accent-indigo-600 shrink-0"
+                    />
+                    <span>استخدام قالب «إصدار الشهادة/التقييم» من تبويب بوت تيليغرام</span>
+                  </label>
+
+                  <label className="p-2.5 rounded-xl bg-white border border-indigo-200 flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(emailCfg.attachPdfInTelegram)}
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          emailConfig: {
+                            ...(p.emailConfig || DEFAULT_PDF_REPORT_SETTINGS.emailConfig!),
+                            attachPdfInTelegram: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="w-4 h-4 accent-emerald-600 shrink-0"
+                    />
+                    <span>إرسال ملف الـ PDF نفسه للطالب داخل تيليغرام</span>
+                  </label>
                 </div>
 
-                {emailCfg.sendTelegramNotification && (
+                {emailCfg.useTelegramBotTemplate !== false ? (
+                  <div className="p-2.5 rounded-xl bg-white/80 border border-indigo-200 text-[11px] text-indigo-950 space-y-1">
+                    <div className="font-extrabold flex items-center justify-between gap-2">
+                      <span>القالب المرتبط في قسم «بوت تيليغرام والإشعارات»: قالب #19 (إصدار الشهادة / التقييم)</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          botTplMeta?.enabled === false
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {botTplMeta?.enabled === false ? 'معطّل في إعدادات البوت' : 'مفعّل ✓'}
+                      </span>
+                    </div>
+                    {botTplMeta?.text && (
+                      <div className="text-[10px] text-slate-600 whitespace-pre-line bg-slate-50 p-2 rounded-lg border border-slate-200">
+                        {botTplMeta.text}
+                      </div>
+                    )}
+                  </div>
+                ) : (
                   <textarea
                     rows={2}
                     value={
@@ -5693,7 +6502,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       }))
                     }
                     className="w-full p-2.5 rounded-xl bg-white border border-indigo-200 text-xs leading-relaxed"
-                    placeholder="نص إشعار تيليغرام..."
+                    placeholder="نص إشعار تيليغرام المخصص..."
                   />
                 )}
               </div>
@@ -5705,7 +6514,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 </code>
               </div>
 
-              {/* Unified Document Mode + Paired Export PDF & Send Email Buttons */}
+              {/* Unified Document Mode + ZIP Individual PDF Export + Print Preview + Send Email Buttons */}
               <div className="p-4 rounded-2xl bg-sky-50/80 border border-sky-200 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-extrabold text-sky-950">المستند المراد إصداره / إرساله:</span>
@@ -5731,12 +6540,28 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
+                    onClick={() => handleBatchExportZipPdf()}
+                    className="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    {batchBusy === 'zip' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <FileArchive className="w-4 h-4" />
+                    )}
+                    <span>
+                      تصدير ملفات PDF مستقلة بملف مضغوط ZIP ({visibleSelectedStudents.length})
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     disabled={batchBusy !== null || visibleSelectedStudents.length === 0}
                     onClick={handleBatchExportDocumentsPdf}
-                    className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    className="px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     {batchBusy === 'pdf' ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -5744,19 +6569,14 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       <FileText className="w-4 h-4" />
                     )}
                     <span>
-                      تصدير PDF للمحددين ({visibleSelectedStudents.length}) —{' '}
-                      {batchEmailDocMode === 'certificate'
-                        ? 'شهادات'
-                        : batchEmailDocMode === 'report'
-                        ? 'تقارير'
-                        : 'تقرير + شهادة'}
+                      معاينة وطباعة مجمّعة ({visibleSelectedStudents.length})
                     </span>
                   </button>
 
                   <button
                     type="button"
                     disabled={batchBusy !== null || visibleSelectedStudents.length === 0 || !webhookUrl}
-                    onClick={handleBatchSendEmails}
+                    onClick={() => handleBatchSendEmails()}
                     className="px-5 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                   >
                     {batchBusy === 'email' ? (
@@ -5841,7 +6661,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                     <div className="rounded-2xl border border-rose-300 bg-rose-50/70 p-3 space-y-1.5">
                       <div className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
                         <AlertTriangle className="w-4 h-4 text-rose-600" />
-                        <span>الطلاب الذين تعذّر الإرسال لهم ({failedBatchResults.length}):</span>
+                        <span>الطلاب الذين تعذّر التنفيذ لهم ({failedBatchResults.length}):</span>
                       </div>
                       <div className="max-h-40 overflow-y-auto divide-y divide-rose-200/70 text-xs">
                         {failedBatchResults.map((res, idx) => (

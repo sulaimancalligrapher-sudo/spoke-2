@@ -1204,6 +1204,7 @@ export async function submitPortalRegistrationToSheets(
     settings: PortalSettingsConfig;
     stage1ProgramName?: string;
     stage1DefaultClassroomId?: string;
+    stage1DefaultClassroomName?: string;
   }
 ): Promise<{
   success: boolean;
@@ -1241,6 +1242,7 @@ export async function submitPortalRegistrationToSheets(
         attachments: payload.attachments,
         stage1DefaultProgramId: stage1ProgId,
         stage1DefaultClassroomId: stage1ClassroomId,
+        stage1DefaultClassroomName: payload.stage1DefaultClassroomName || '',
         stage1ProgramName: stage1ProgName,
         academyName: payload.settings.academyName || '',
         botUsername: payload.settings.telegramBotUsername || getSavedPortalBotUsername(),

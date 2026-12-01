@@ -1101,6 +1101,10 @@ export function normalizeCourseScheduleData(raw: any): CourseScheduleData {
   };
 }
 
+function normalizeScheduleLookupKey(raw: unknown): string {
+  return String(raw || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 export function resolveCourseProgram(
   schedule: CourseScheduleData,
   requestedProgramId?: string
@@ -1116,8 +1120,12 @@ export function resolveCourseProgram(
   const programs = normalized.programs!;
   const defaultProgram = programs.find((p) => p.isDefault) || programs[0];
   const req = String(requestedProgramId || '').trim();
+  const reqKey = normalizeScheduleLookupKey(req);
   const activeProgram =
-    (req && programs.find((p) => p.id === req)) || defaultProgram;
+    (req &&
+      (programs.find((p) => p.id === req) ||
+        programs.find((p) => normalizeScheduleLookupKey(p.name) === reqKey))) ||
+    defaultProgram;
   return {
     programs,
     activeProgram,
@@ -1148,8 +1156,12 @@ export function resolveCourseClassroom(
       : [createDefaultCourseClassroomForProgram(activeProgram)];
   const defaultClassroom = safeList.find((c) => c.isDefault) || safeList[0];
   const reqCls = String(requestedClassroomId || '').trim();
+  const reqClsKey = normalizeScheduleLookupKey(reqCls);
   const activeClassroom =
-    (reqCls && safeList.find((c) => c.id === reqCls)) || defaultClassroom;
+    (reqCls &&
+      (safeList.find((c) => c.id === reqCls) ||
+        safeList.find((c) => normalizeScheduleLookupKey(c.name) === reqClsKey))) ||
+    defaultClassroom;
   return {
     classrooms: safeList,
     activeClassroom,
@@ -2452,6 +2464,9 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
   programReleaseOverrides: {},
   studentAllowOverrides: {},
   backgroundUrl: '',
+  watermarkOpacity: 0.15,
+  tableBackgroundUrl: '',
+  tableBackgroundOpacity: 0.2,
   logoUrl: '',
   headerTitle: 'تقرير الأداء الشامل لنهاية البرنامج التدريبي',
   headerSubtitle: 'خلاصة التقييمات عبر التمارين الستة وسجل الحضور والخطة اليومية',
@@ -2548,6 +2563,8 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     sendTelegramNotification: false,
     telegramMessageTemplate:
       '🎉 مبارك للطالب/ة: {{اسم_الطالب}} (#{{رقم_الطالب}})\nتم إصدار {{نوع_المستند}} في برنامج «{{اسم_البرنامج}}» ({{اسم_الفصل}}).\nالتقدير: {{التقدير}} — النسبة العامة: {{النسبة_العامة}}.\nيرجى مراجعة بريدك الإلكتروني أو حسابك في المنصة.',
+    useTelegramBotTemplate: true,
+    attachPdfInTelegram: false,
   },
 };
 
@@ -2787,6 +2804,14 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       rawEmail.telegramMessageTemplate !== undefined
         ? String(rawEmail.telegramMessageTemplate)
         : defEmail.telegramMessageTemplate,
+    useTelegramBotTemplate:
+      rawEmail.useTelegramBotTemplate !== undefined
+        ? Boolean(rawEmail.useTelegramBotTemplate)
+        : true,
+    attachPdfInTelegram:
+      rawEmail.attachPdfInTelegram !== undefined
+        ? Boolean(rawEmail.attachPdfInTelegram)
+        : false,
   };
 
   const accentRaw = String(raw.accentColor || def.accentColor);
@@ -2802,15 +2827,24 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
           const layoutRaw = String(pg.imageLayout || 'top');
           const imageLayout: PdfCustomReportPage['imageLayout'] =
             layoutRaw === 'background' || layoutRaw === 'full' ? layoutRaw : 'top';
+          const pageTypeRaw = String(pg.pageType || 'text_and_image');
+          const pageType: NonNullable<PdfCustomReportPage['pageType']> =
+            pageTypeRaw === 'image_only' || pageTypeRaw === 'certificate'
+              ? pageTypeRaw
+              : 'text_and_image';
+          const imageFit: NonNullable<PdfCustomReportPage['imageFit']> =
+            pg.imageFit === 'cover' ? 'cover' : 'contain';
           return {
             id: String(pg.id || `cpage_${idx + 1}`),
             position: pg.position === 'after' ? 'after' : 'before',
             enabled: pg.enabled !== undefined ? Boolean(pg.enabled) : true,
+            pageType,
             title: pg.title !== undefined ? String(pg.title) : '',
             bodyText: pg.bodyText !== undefined ? String(pg.bodyText) : '',
             imageUrl: String(pg.imageUrl || ''),
             backgroundUrl: String(pg.backgroundUrl || ''),
             imageLayout,
+            imageFit,
             titleColor: String(pg.titleColor || '#0f172a'),
             textColor: String(pg.textColor || '#334155'),
             textAlign: VALID_PDF_ALIGNS.has(pg.textAlign) ? pg.textAlign : 'right',
@@ -2818,6 +2852,16 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
           };
         })
     : [];
+
+  const wmOpacityRaw = Number(raw.watermarkOpacity);
+  const watermarkOpacity = Number.isFinite(wmOpacityRaw)
+    ? Math.max(0.03, Math.min(0.85, wmOpacityRaw))
+    : def.watermarkOpacity ?? 0.15;
+
+  const tblBgOpacityRaw = Number(raw.tableBackgroundOpacity);
+  const tableBackgroundOpacity = Number.isFinite(tblBgOpacityRaw)
+    ? Math.max(0.03, Math.min(0.85, tblBgOpacityRaw))
+    : def.tableBackgroundOpacity ?? 0.2;
 
   return {
     allowStudentFullReport:
@@ -2841,6 +2885,9 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
     programReleaseOverrides,
     studentAllowOverrides,
     backgroundUrl: String(raw.backgroundUrl || ''),
+    watermarkOpacity,
+    tableBackgroundUrl: String(raw.tableBackgroundUrl || ''),
+    tableBackgroundOpacity,
     logoUrl: String(raw.logoUrl || ''),
     headerTitle:
       raw.headerTitle !== undefined ? String(raw.headerTitle) : def.headerTitle,
@@ -3005,6 +3052,7 @@ export interface StudentPdfAccessEvaluation {
 export function evaluateStudentPdfAccess(params: {
   pdfSettings: PdfReportSettings;
   student?: StudentRegistrant | null;
+  schedule?: CourseScheduleData;
   isAdmin?: boolean;
   scheduleCompletionPct?: number;
   todayISO?: string;
@@ -3041,9 +3089,15 @@ export function evaluateStudentPdfAccess(params: {
     };
   }
 
-  const progId = (student?.programId || '').trim();
+  const rawProgRef = (student?.programId || '').trim();
+  const canonicalProgId =
+    rawProgRef && params.schedule
+      ? resolveCourseProgram(params.schedule, rawProgRef).activeProgram.id
+      : rawProgRef;
   const progRule =
-    (progId && pdfSettings.programReleaseOverrides?.[progId]) || null;
+    (rawProgRef && pdfSettings.programReleaseOverrides?.[rawProgRef]) ||
+    (canonicalProgId && pdfSettings.programReleaseOverrides?.[canonicalProgId]) ||
+    null;
   const effectiveMode: PdfReleaseControlMode =
     progRule?.releaseMode || pdfSettings.releaseMode || 'always_on';
   const effectiveDate =
@@ -3569,21 +3623,79 @@ function buildFullReportBodyFragment(params: {
   platformTitle?: string;
   homeLogoUrl?: string;
   pageBreakAfter?: boolean;
-}): { bodyFragment: string; bgSrc: string } {
+  certInstancePrefix?: string;
+}): {
+  bodyFragment: string;
+  bgSrc: string;
+  tableBgSrc: string;
+  certCssChunks: string[];
+  certOrientation?: 'portrait' | 'landscape';
+} {
   const { summary, pdfSettings } = params;
   const sec = pdfSettings.includeSections;
 
   const logoSrc = resolvePdfImageSrc(pdfSettings.logoUrl || params.homeLogoUrl);
   const bgSrc = resolvePdfImageSrc(pdfSettings.backgroundUrl);
+  const tableBgSrc = resolvePdfImageSrc(pdfSettings.tableBackgroundUrl);
+  const tableBgOpacity = Number.isFinite(Number(pdfSettings.tableBackgroundOpacity))
+    ? Math.max(0.03, Math.min(0.85, Number(pdfSettings.tableBackgroundOpacity)))
+    : 0.2;
   const coverBeforeSrc = resolvePdfImageSrc(pdfSettings.coverImageBeforeUrl);
   const closingAfterSrc = resolvePdfImageSrc(pdfSettings.closingImageAfterUrl);
+
+  const certCssChunks: string[] = [];
+  let certOrientation: 'portrait' | 'landscape' | undefined;
+  let embeddedCertSeq = 0;
 
   const renderCustomReportPageHtml = (
     page: PdfCustomReportPage,
     placement: 'before' | 'after'
   ): string => {
+    const breakClass = placement === 'before' ? 'custom-page-before' : 'custom-page-after';
+
+    if (page.pageType === 'certificate') {
+      const certCfg = resolveCertificateConfigForStudent(
+        pdfSettings,
+        summary.programId,
+        summary.classroomId
+      );
+      if (!certOrientation) {
+        certOrientation = certCfg.orientation || 'landscape';
+      }
+      const prefix = params.certInstancePrefix || '';
+      const sheetId = `rep-cert-${prefix}${embeddedCertSeq++}`;
+      const assets = buildCertificateSheetAssets({
+        summary,
+        cert: certCfg,
+        sheetId,
+        pageBreakAfter: placement === 'before',
+      });
+      const extraBreakCss =
+        placement === 'after'
+          ? 'page-break-before: always; break-before: page;'
+          : 'page-break-after: always; break-after: page;';
+      certCssChunks.push(assets.scopedCss);
+      certCssChunks.push(
+        `#${sheetId} { page: certPage; z-index: 2; ${extraBreakCss} }`
+      );
+      return assets.sheetHtml;
+    }
+
     const imgSrc = resolvePdfImageSrc(page.imageUrl);
     const customBgSrc = resolvePdfImageSrc(page.backgroundUrl);
+    const fitClass = page.imageFit === 'cover' ? 'full-cover' : '';
+
+    if (page.pageType === 'image_only') {
+      const pureImgSrc = imgSrc || customBgSrc;
+      return `<div class="custom-report-page custom-layout-full custom-image-only ${breakClass}">
+        ${
+          pureImgSrc
+            ? `<img src="${escapePdfHtml(pureImgSrc)}" class="full-img ${fitClass}" alt="" />`
+            : ''
+        }
+      </div>`;
+    }
+
     const layout = page.imageLayout || 'top';
     const fontCss =
       page.fontFamily === 'Amiri'
@@ -3599,7 +3711,6 @@ function buildFullReportBodyFragment(params: {
       ? interpolateCertificatePlaceholders(page.bodyText, summary)
       : '';
     const bodyHtml = escapePdfHtml(bodyText).replace(/\r?\n/g, '<br/>');
-    const breakClass = placement === 'before' ? 'custom-page-before' : 'custom-page-after';
 
     if (layout === 'full') {
       const fullBgImg = customBgSrc || imgSrc;
@@ -3614,7 +3725,7 @@ function buildFullReportBodyFragment(params: {
             ? `<img src="${escapePdfHtml(customBgSrc)}" class="custom-page-bg-img" alt="" />`
             : ''
         }
-        ${imgSrc ? `<img src="${escapePdfHtml(imgSrc)}" class="full-img" alt="" />` : ''}
+        ${imgSrc ? `<img src="${escapePdfHtml(imgSrc)}" class="full-img ${fitClass}" alt="" />` : ''}
         ${
           hasCopy
             ? `<div class="custom-full-overlay">
@@ -3801,7 +3912,8 @@ function buildFullReportBodyFragment(params: {
   <div class="report-doc-wrapper" style="${params.pageBreakAfter ? 'page-break-after: always; break-after: page;' : ''}">
     ${coverBeforeSrc ? `<div class="cover-img-page"><img src="${escapePdfHtml(coverBeforeSrc)}" class="full-img" alt="غلاف" /></div>` : ''}
     ${customBeforeHtml}
-    <div class="container">
+    <div class="container${tableBgSrc ? ' has-table-bg' : ''}">
+      ${tableBgSrc ? `<img src="${escapePdfHtml(tableBgSrc)}" class="table-bg-img" style="opacity:${tableBgOpacity};" alt="" />` : ''}
       <header class="header">
         <div class="header-brand">
           ${logoSrc ? `<img src="${escapePdfHtml(logoSrc)}" class="header-logo" alt="شعار" />` : ''}
@@ -3956,38 +4068,50 @@ function buildFullReportBodyFragment(params: {
         <span>${escapePdfHtml(params.platformTitle || '')} · ${escapePdfHtml(summary.issuedDateFormatted)}</span>
       </footer>
     </div>
-    ${closingAfterSrc ? `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="خاتمة" /></div>` : ''}
     ${customAfterHtml}
+    ${closingAfterSrc ? `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="خاتمة" /></div>` : ''}
   </div>`;
 
-  return { bodyFragment, bgSrc };
+  return { bodyFragment, bgSrc, tableBgSrc, certCssChunks, certOrientation };
 }
 
-function buildReportBaseCss(palette: { primary: string; primaryDark: string; softBg: string; border: string }, bgSrc: string): string {
+function buildReportBaseCss(
+  palette: { primary: string; primaryDark: string; softBg: string; border: string },
+  _bgSrc: string,
+  hasWatermark?: boolean
+): string {
   return `
     * { box-sizing: border-box; }
-    body {
+    html, body {
       margin: 0;
       padding: 0;
       font-family: 'Cairo', sans-serif;
       color: #0f172a;
-      background: #ffffff;
+      background: ${hasWatermark ? 'transparent' : '#ffffff'};
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
     .report-doc-wrapper {
       page: reportPage;
+      position: relative;
+      z-index: 1;
     }
     .page-bg {
       position: fixed;
       inset: 0;
-      z-index: -1;
-      opacity: 0.1;
+      z-index: 0;
       pointer-events: none;
-      ${bgSrc ? `background-image: url('${escapePdfHtml(bgSrc)}'); background-size: cover; background-position: center;` : ''}
+      overflow: hidden;
+    }
+    .page-bg-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
     }
     .cover-img-page {
       page-break-after: always;
+      break-after: page;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -3995,6 +4119,7 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
     }
     .closing-img-page {
       page-break-before: always;
+      break-before: page;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -4005,6 +4130,11 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
       max-height: 265mm;
       border-radius: 12px;
       object-fit: contain;
+    }
+    .full-img.full-cover {
+      width: 100%;
+      height: 265mm;
+      object-fit: cover;
     }
     .custom-report-page {
       position: relative;
@@ -4018,6 +4148,12 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
       flex-direction: column;
       justify-content: center;
       box-sizing: border-box;
+    }
+    .custom-report-page.custom-image-only {
+      background: transparent;
+      border: none;
+      padding: 0;
+      min-height: 265mm;
     }
     .custom-page-before {
       page-break-after: always;
@@ -4056,6 +4192,10 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
       max-height: 265mm;
       object-fit: contain;
     }
+    .custom-layout-full .full-img.full-cover {
+      height: 265mm;
+      object-fit: cover;
+    }
     .custom-full-overlay {
       position: relative;
       z-index: 2;
@@ -4093,7 +4233,28 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
       font-weight: 600;
       white-space: normal;
     }
-    .container { padding: 4px; }
+    .container {
+      padding: 8px;
+      position: relative;
+      border-radius: 16px;
+    }
+    .container.has-table-bg {
+      overflow: hidden;
+    }
+    .container > :not(.table-bg-img) {
+      position: relative;
+      z-index: 1;
+    }
+    .table-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      pointer-events: none;
+      border-radius: 16px;
+    }
     .header {
       background: linear-gradient(135deg, ${palette.primaryDark}, ${palette.primary});
       color: #ffffff;
@@ -4133,7 +4294,7 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
       margin-bottom: 14px;
     }
     .info-box {
-      background: #f8fafc;
+      background: ${hasWatermark ? 'rgba(248, 250, 252, 0.88)' : '#f8fafc'};
       border: 1px solid #e2e8f0;
       border-radius: 12px;
       padding: 9px 11px;
@@ -4141,12 +4302,18 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
     .info-box .k { font-size: 10px; color: #64748b; font-weight: 700; }
     .info-box .v { font-size: 13px; color: #0f172a; font-weight: 800; margin-top: 2px; }
     .card {
-      background: #ffffff;
+      background: ${hasWatermark ? 'rgba(255, 255, 255, 0.86)' : '#ffffff'};
       border: 1px solid #e2e8f0;
       border-radius: 14px;
       padding: 12px 14px;
       margin-bottom: 12px;
       break-inside: avoid;
+    }
+    .has-table-bg .card {
+      background: rgba(255, 255, 255, 0.80);
+    }
+    .has-table-bg .info-box {
+      background: rgba(248, 250, 252, 0.84);
     }
     .section-head {
       display: flex;
@@ -4206,6 +4373,9 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
     th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: right; }
     th { background: #f1f5f9; font-weight: 800; color: #334155; }
     tr:nth-child(even) td { background: #fafcff; }
+    .has-table-bg th { background: rgba(241, 245, 249, 0.85); }
+    .has-table-bg td { background: rgba(255, 255, 255, 0.65); }
+    .has-table-bg tr:nth-child(even) td { background: rgba(250, 252, 255, 0.72); }
     .mono { font-family: monospace; direction: ltr; text-align: center; }
     .amiri { font-family: 'Amiri', serif; font-size: 14px; }
     .bold { font-weight: 800; }
@@ -4230,10 +4400,15 @@ export function buildFullReportHtml(params: {
 }): string {
   const { summary, pdfSettings } = params;
   const palette = PDF_THEME_PALETTE[pdfSettings.accentColor] || PDF_THEME_PALETTE.emerald;
-  const { bodyFragment, bgSrc } = buildFullReportBodyFragment({
+  const { bodyFragment, bgSrc, certCssChunks, certOrientation } = buildFullReportBodyFragment({
     ...params,
     pageBreakAfter: false,
   });
+  const wmOpacity = Number.isFinite(Number(pdfSettings.watermarkOpacity))
+    ? Math.max(0.03, Math.min(0.85, Number(pdfSettings.watermarkOpacity)))
+    : 0.15;
+  const hasEmbeddedCert = certCssChunks.length > 0;
+  const effectiveCertOri = certOrientation || pdfSettings.certificate?.orientation || 'landscape';
 
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -4246,11 +4421,14 @@ export function buildFullReportHtml(params: {
   <style>
     @page { size: A4 portrait; margin: 12mm; }
     @page reportPage { size: A4 portrait; margin: 12mm; }
-    ${buildReportBaseCss(palette, bgSrc)}
+    ${hasEmbeddedCert ? `@page certPage { size: A4 ${effectiveCertOri}; margin: 0; }` : ''}
+    ${hasEmbeddedCert ? CERTIFICATE_BASE_CSS : ''}
+    ${buildReportBaseCss(palette, bgSrc, Boolean(bgSrc))}
+    ${hasEmbeddedCert ? certCssChunks.join('\n') : ''}
   </style>
 </head>
 <body>
-  ${bgSrc ? '<div class="page-bg"></div>' : ''}
+  ${bgSrc ? `<div class="page-bg"><img src="${escapePdfHtml(bgSrc)}" class="page-bg-img" style="opacity:${wmOpacity};" alt="" /></div>` : ''}
   ${bodyFragment}
 </body>
 </html>`;
@@ -4267,15 +4445,31 @@ export function buildBatchReportsHtml(params: {
   if (!items || items.length === 0) return '';
   const palette = PDF_THEME_PALETTE[pdfSettings.accentColor] || PDF_THEME_PALETTE.emerald;
   const bgSrc = resolvePdfImageSrc(pdfSettings.backgroundUrl);
-  const fragments = items.map((entry, idx) =>
-    buildFullReportBodyFragment({
+  const wmOpacity = Number.isFinite(Number(pdfSettings.watermarkOpacity))
+    ? Math.max(0.03, Math.min(0.85, Number(pdfSettings.watermarkOpacity)))
+    : 0.15;
+
+  const certCssChunks: string[] = [];
+  let certOri: 'portrait' | 'landscape' | undefined;
+
+  const fragments = items.map((entry, idx) => {
+    const res = buildFullReportBodyFragment({
       summary: entry.summary,
       pdfSettings,
       platformTitle: params.platformTitle,
       homeLogoUrl: params.homeLogoUrl,
       pageBreakAfter: idx < items.length - 1,
-    }).bodyFragment
-  );
+      certInstancePrefix: `batch-${idx}-`,
+    });
+    if (res.certCssChunks.length > 0) {
+      certCssChunks.push(...res.certCssChunks);
+      if (!certOri && res.certOrientation) certOri = res.certOrientation;
+    }
+    return res.bodyFragment;
+  });
+
+  const hasEmbeddedCert = certCssChunks.length > 0;
+  const effectiveCertOri = certOri || pdfSettings.certificate?.orientation || 'landscape';
 
   const singleTitle =
     items.length === 1
@@ -4293,11 +4487,14 @@ export function buildBatchReportsHtml(params: {
   <style>
     @page { size: A4 portrait; margin: 12mm; }
     @page reportPage { size: A4 portrait; margin: 12mm; }
-    ${buildReportBaseCss(palette, bgSrc)}
+    ${hasEmbeddedCert ? `@page certPage { size: A4 ${effectiveCertOri}; margin: 0; }` : ''}
+    ${hasEmbeddedCert ? CERTIFICATE_BASE_CSS : ''}
+    ${buildReportBaseCss(palette, bgSrc, Boolean(bgSrc))}
+    ${hasEmbeddedCert ? certCssChunks.join('\n') : ''}
   </style>
 </head>
 <body>
-  ${bgSrc ? '<div class="page-bg"></div>' : ''}
+  ${bgSrc ? `<div class="page-bg"><img src="${escapePdfHtml(bgSrc)}" class="page-bg-img" style="opacity:${wmOpacity};" alt="" /></div>` : ''}
   ${fragments.join('\n')}
 </body>
 </html>`;
@@ -4744,6 +4941,9 @@ export function buildBatchReportsAndCertificatesHtml(params: {
 
   const blocks: string[] = [];
   const certCssChunks: string[] = [];
+  const wmOpacity = Number.isFinite(Number(pdfSettings.watermarkOpacity))
+    ? Math.max(0.03, Math.min(0.85, Number(pdfSettings.watermarkOpacity)))
+    : 0.15;
 
   items.forEach((entry, idx) => {
     const isLastStudent = idx === items.length - 1;
@@ -4753,7 +4953,11 @@ export function buildBatchReportsAndCertificatesHtml(params: {
       platformTitle: params.platformTitle,
       homeLogoUrl: params.homeLogoUrl,
       pageBreakAfter: true,
+      certInstancePrefix: `both-${idx}-`,
     });
+    if (reportAssets.certCssChunks.length > 0) {
+      certCssChunks.push(...reportAssets.certCssChunks);
+    }
     blocks.push(reportAssets.bodyFragment);
 
     const cert =
@@ -4770,7 +4974,7 @@ export function buildBatchReportsAndCertificatesHtml(params: {
       pageBreakAfter: !isLastStudent,
     });
     certCssChunks.push(certAssets.scopedCss);
-    certCssChunks.push(`#cert-both-${idx} { page: certPage; }`);
+    certCssChunks.push(`#cert-both-${idx} { page: certPage; z-index: 2; }`);
     blocks.push(certAssets.sheetHtml);
   });
 
@@ -4791,13 +4995,13 @@ export function buildBatchReportsAndCertificatesHtml(params: {
     @page { size: A4 portrait; margin: 12mm; }
     @page reportPage { size: A4 portrait; margin: 12mm; }
     @page certPage { size: A4 ${certOri}; margin: 0; }
-    ${buildReportBaseCss(palette, bgSrc)}
+    ${buildReportBaseCss(palette, bgSrc, Boolean(bgSrc))}
     ${CERTIFICATE_BASE_CSS}
     ${certCssChunks.join('\n')}
   </style>
 </head>
 <body>
-  ${bgSrc ? '<div class="page-bg"></div>' : ''}
+  ${bgSrc ? `<div class="page-bg"><img src="${escapePdfHtml(bgSrc)}" class="page-bg-img" style="opacity:${wmOpacity};" alt="" /></div>` : ''}
   ${blocks.join('\n')}
 </body>
 </html>`;
@@ -4817,6 +5021,9 @@ export async function sendPdfDocumentEmailToStudent(
     academyName?: string;
     sendTelegram?: boolean;
     telegramText?: string;
+    useBotTemplate?: boolean;
+    tgVars?: Record<string, string | number>;
+    attachPdfInTelegram?: boolean;
     studentId?: string;
     studentName?: string;
   }
@@ -4828,6 +5035,7 @@ export async function sendPdfDocumentEmailToStudent(
   pdfConvertError?: string;
   telegramSent?: boolean;
   telegramLinked?: boolean;
+  telegramPdfCount?: number;
   telegramError?: string;
   remainingQuota?: number;
   needsScriptUpdate?: boolean;
@@ -4857,6 +5065,9 @@ export async function sendPdfDocumentEmailToStudent(
         academyName: payload.academyName || 'المنصة التعليمية',
         sendTelegram: Boolean(payload.sendTelegram),
         telegramText: payload.telegramText || '',
+        useBotTemplate: Boolean(payload.useBotTemplate),
+        tgVars: payload.tgVars || {},
+        attachPdfInTelegram: Boolean(payload.attachPdfInTelegram),
         studentId: payload.studentId || '',
         studentName: payload.studentName || '',
       }),
@@ -4879,6 +5090,8 @@ export async function sendPdfDocumentEmailToStudent(
       pdfConvertError: json.pdfConvertError ? String(json.pdfConvertError) : undefined,
       telegramSent: Boolean(json.telegramSent),
       telegramLinked: Boolean(json.telegramLinked),
+      telegramPdfCount:
+        typeof json.telegramPdfCount === 'number' ? json.telegramPdfCount : undefined,
       telegramError: json.telegramError ? String(json.telegramError) : undefined,
       remainingQuota:
         typeof json.remainingQuota === 'number' ? json.remainingQuota : undefined,
@@ -4898,10 +5111,15 @@ export async function sendStudentPdfTelegramNotice(
     studentId: string;
     studentName: string;
     telegramText: string;
+    useBotTemplate?: boolean;
+    tgVars?: Record<string, string | number>;
+    attachPdfInTelegram?: boolean;
+    pdfAttachments?: Array<{ pdfHtml: string; fileName: string }>;
   }
 ): Promise<{
   success: boolean;
   telegramLinked?: boolean;
+  telegramPdfCount?: number;
   needsScriptUpdate?: boolean;
   error?: string;
 }> {
@@ -4917,6 +5135,10 @@ export async function sendStudentPdfTelegramNotice(
         studentId: payload.studentId,
         studentName: payload.studentName,
         telegramText: payload.telegramText,
+        useBotTemplate: Boolean(payload.useBotTemplate),
+        tgVars: payload.tgVars || {},
+        attachPdfInTelegram: Boolean(payload.attachPdfInTelegram),
+        pdfAttachments: Array.isArray(payload.pdfAttachments) ? payload.pdfAttachments : [],
       }),
     });
     const json = await res.json();
@@ -4930,12 +5152,65 @@ export async function sendStudentPdfTelegramNotice(
     return {
       success: Boolean(json.success),
       telegramLinked: Boolean(json.telegramLinked),
+      telegramPdfCount:
+        typeof json.telegramPdfCount === 'number' ? json.telegramPdfCount : undefined,
       error: json.error ? String(json.error) : undefined,
     };
   } catch (err: any) {
     return {
       success: false,
       error: err?.message || 'تعذر إرسال إشعار تيليغرام.',
+    };
+  }
+}
+
+export async function exportStudentPdfFilesViaGAS(
+  webhookUrl: string,
+  files: Array<{ pdfHtml: string; fileName: string }>
+): Promise<{
+  success: boolean;
+  files?: Array<{ fileName: string; base64: string }>;
+  needsScriptUpdate?: boolean;
+  error?: string;
+}> {
+  if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
+    return { success: false, error: 'رابط Google Sheets Webhook غير مضبوط.' };
+  }
+  if (!Array.isArray(files) || files.length === 0) {
+    return { success: false, error: 'لا توجد ملفات لتصديرها.' };
+  }
+  try {
+    const res = await fetch(webhookUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'export_student_pdf_files',
+        files,
+      }),
+    });
+    const json = await res.json();
+    if (!json || json.pdfHandled !== true) {
+      return {
+        success: false,
+        needsScriptUpdate: true,
+        error:
+          'كود Google Apps Script المنشور قديم ولا يدعم استخراج ملفات PDF فردية للـ ZIP بعد. انسخ الكود المحدث وانشر New Version.',
+      };
+    }
+    const outFiles = Array.isArray(json.files)
+      ? json.files
+          .filter((f: any) => f && f.fileName && f.base64)
+          .map((f: any) => ({ fileName: String(f.fileName), base64: String(f.base64) }))
+      : [];
+    return {
+      success: Boolean(json.success) && outFiles.length > 0,
+      files: outFiles,
+      error: json.error ? String(json.error) : undefined,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'تعذر الاتصال بخادم تحويل PDF في Google Apps Script.',
     };
   }
 }

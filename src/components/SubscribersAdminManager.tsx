@@ -198,19 +198,48 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     ];
   };
 
+  const normalizeLabelMatch = (val?: string) =>
+    String(val || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
   const resolveExplicitProgramId = (rawPid?: string) => {
     const trimmed = String(rawPid || '').trim();
-    if (trimmed && programsList.some((p) => p.id === trimmed)) return trimmed;
-    return trimmed || defaultProgram?.id || 'prog_default';
+    if (trimmed) {
+      const exact = programsList.find((p) => p.id === trimmed);
+      if (exact) return exact.id;
+      const norm = normalizeLabelMatch(trimmed);
+      const byName = programsList.find((p) => normalizeLabelMatch(p.name) === norm);
+      if (byName) return byName.id;
+    }
+    return defaultProgram?.id || 'prog_default';
   };
 
   const resolveExplicitClassroomId = (rawPid?: string, rawCid?: string) => {
     const pid = resolveExplicitProgramId(rawPid);
     const clsList = getClassroomsForProgram(pid);
     const trimmedCid = String(rawCid || '').trim();
-    if (trimmedCid && clsList.some((c) => c.id === trimmedCid)) return trimmedCid;
+    if (trimmedCid) {
+      const exact = clsList.find((c) => c.id === trimmedCid);
+      if (exact) return exact.id;
+      const norm = normalizeLabelMatch(trimmedCid);
+      const byName = clsList.find((c) => normalizeLabelMatch(c.name) === norm);
+      if (byName) return byName.id;
+    }
     const defCls = clsList.find((c) => c.isDefault) || clsList[0];
-    return trimmedCid || defCls?.id || getDefaultClassroomIdForProgram(pid);
+    return defCls?.id || getDefaultClassroomIdForProgram(pid);
+  };
+
+  const getSheetProgramLabel = (rawPid?: string) => {
+    const pid = resolveExplicitProgramId(rawPid);
+    const prog = programsList.find((p) => p.id === pid) || defaultProgram;
+    return String(prog?.name || rawPid || 'البرنامج الافتراضي').trim();
+  };
+
+  const getSheetClassroomLabel = (rawPid?: string, rawCid?: string) => {
+    const pid = resolveExplicitProgramId(rawPid);
+    const cid = resolveExplicitClassroomId(pid, rawCid);
+    const clsList = getClassroomsForProgram(pid);
+    const cls = clsList.find((c) => c.id === cid) || clsList.find((c) => c.isDefault) || clsList[0];
+    return String(cls?.name || rawCid || 'الفصل الأساسي الافتراضي').trim();
   };
 
   const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
@@ -254,6 +283,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
   // Row-level busy state
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  const [isSyncingLabels, setIsSyncingLabels] = useState(false);
+  const [syncLabelsProgress, setSyncLabelsProgress] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmResetId, setConfirmResetId] = useState<string | null>(null);
   const [expandedDevicesId, setExpandedDevicesId] = useState<string | null>(null);
@@ -566,6 +597,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
           }
 
           const newUrl = uploadRes.url;
+          const sheetProgLabel = getSheetProgramLabel(stu.programId);
+          const sheetClsLabel = getSheetClassroomLabel(stu.programId, stu.classroomId);
           const updRes = await updateIDRegistrantInSheet(webhookUrl, {
             originalId: stu.id,
             id: stu.id,
@@ -573,8 +606,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
             status: stu.status || 'مفعّل',
             maxDevices: stu.maxDevices || 1,
             requireLocation: Boolean(stu.requireLocation),
-            programId: resolveExplicitProgramId(stu.programId),
-            classroomId: resolveExplicitClassroomId(stu.programId, stu.classroomId),
+            programId: sheetProgLabel,
+            classroomId: sheetClsLabel,
             photoUrl: isHw ? stu.photoUrl || '' : newUrl,
             handwrittenNameUrl: isHw ? newUrl : stu.handwrittenNameUrl || '',
             email: stu.email || '',
@@ -663,6 +696,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
     const resolvedProgId = resolveExplicitProgramId(newProgramId);
     const resolvedClsId = resolveExplicitClassroomId(resolvedProgId, newClassroomId);
+    const sheetProgLabel = getSheetProgramLabel(resolvedProgId);
+    const sheetClsLabel = getSheetClassroomLabel(resolvedProgId, resolvedClsId);
 
     setIsAdding(true);
     setStatusBanner(null);
@@ -672,8 +707,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: newStatus,
       maxDevices: newMaxDevices,
       requireLocation: newRequireLocation,
-      programId: resolvedProgId,
-      classroomId: resolvedClsId,
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
       photoUrl: newPhotoUrl.trim(),
       handwrittenNameUrl: newHandwrittenNameUrl.trim(),
       email: newEmail.trim(),
@@ -706,6 +741,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
 
   const handleToggleStatus = async (student: StudentRegistrant) => {
     const nextStatus = isDisabledStatus(student.status) ? 'مفعّل' : 'معطّل';
+    const sheetProgLabel = getSheetProgramLabel(student.programId);
+    const sheetClsLabel = getSheetClassroomLabel(student.programId, student.classroomId);
     setBusyRowId(student.id);
     setStatusBanner(null);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
@@ -715,8 +752,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: nextStatus,
       maxDevices: student.maxDevices || 1,
       requireLocation: Boolean(student.requireLocation),
-      programId: student.programId || '',
-      classroomId: student.classroomId || '',
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
@@ -739,6 +776,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   };
 
   const handleChangeMaxDevices = async (student: StudentRegistrant, nextMax: number) => {
+    const sheetProgLabel = getSheetProgramLabel(student.programId);
+    const sheetClsLabel = getSheetClassroomLabel(student.programId, student.classroomId);
     setBusyRowId(student.id);
     setStatusBanner(null);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
@@ -748,8 +787,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: student.status || 'مفعّل',
       maxDevices: nextMax,
       requireLocation: Boolean(student.requireLocation),
-      programId: student.programId || '',
-      classroomId: student.classroomId || '',
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
@@ -776,6 +815,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setStatusBanner(null);
     const nextProgramId = resolveExplicitProgramId(nextProgramIdRaw);
     const nextClsId = resolveExplicitClassroomId(nextProgramId, '');
+    const sheetProgLabel = getSheetProgramLabel(nextProgramId);
+    const sheetClsLabel = getSheetClassroomLabel(nextProgramId, nextClsId);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
       originalId: student.id,
       id: student.id,
@@ -783,25 +824,23 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: student.status || 'مفعّل',
       maxDevices: student.maxDevices || 1,
       requireLocation: Boolean(student.requireLocation),
-      programId: nextProgramId,
-      classroomId: nextClsId,
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
     });
-    const assignedProg =
-      programsList.find((p) => p.id === nextProgramId) || defaultProgram;
     if (res.success) {
       setRegistrants((prev) =>
         prev.map((r) =>
           r.id === student.id
-            ? { ...r, programId: nextProgramId, classroomId: nextClsId }
+            ? { ...r, programId: sheetProgLabel, classroomId: sheetClsLabel }
             : r
         )
       );
       setStatusBanner({
         type: 'success',
-        text: `تم تخصيص برنامج «${assignedProg?.name || 'الافتراضي'}» للطالب (${student.name}) وحفظه في العمود I بنجاح.`,
+        text: `تم تخصيص برنامج «${sheetProgLabel}» للطالب (${student.name}) وحفظ الاسم في العمود I بنجاح.`,
       });
     } else {
       setStatusBanner({
@@ -817,6 +856,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setStatusBanner(null);
     const resolvedPid = resolveExplicitProgramId(student.programId);
     const nextClassroomId = resolveExplicitClassroomId(resolvedPid, nextClassroomIdRaw);
+    const sheetProgLabel = getSheetProgramLabel(resolvedPid);
+    const sheetClsLabel = getSheetClassroomLabel(resolvedPid, nextClassroomId);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
       originalId: student.id,
       id: student.id,
@@ -824,24 +865,23 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       status: student.status || 'مفعّل',
       maxDevices: student.maxDevices || 1,
       requireLocation: Boolean(student.requireLocation),
-      programId: resolvedPid,
-      classroomId: nextClassroomId,
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
       photoUrl: student.photoUrl || '',
       handwrittenNameUrl: student.handwrittenNameUrl || '',
       email: student.email || '',
     });
-    const clsObj = getClassroomsForProgram(resolvedPid).find((c) => c.id === nextClassroomId);
     if (res.success) {
       setRegistrants((prev) =>
         prev.map((r) =>
           r.id === student.id
-            ? { ...r, programId: resolvedPid, classroomId: nextClassroomId }
+            ? { ...r, programId: sheetProgLabel, classroomId: sheetClsLabel }
             : r
         )
       );
       setStatusBanner({
         type: 'success',
-        text: `تم تخصيص فصل «${clsObj?.name || 'الأساسي'}» للطالب (${student.name}) وحفظه في العمود L بنجاح.`,
+        text: `تم تخصيص فصل «${sheetClsLabel}» للطالب (${student.name}) وحفظ الاسم في العمود L بنجاح.`,
       });
     } else {
       setStatusBanner({
@@ -894,6 +934,60 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setBusyRowId(null);
   };
 
+  const handleSyncProgramNamesToSheet = async () => {
+    if (!webhookUrl || isSyncingLabels) return;
+    const rowsToUpdate = registrants.filter((r) => {
+      const targetProg = getSheetProgramLabel(r.programId);
+      const targetCls = getSheetClassroomLabel(r.programId, r.classroomId);
+      return (
+        String(r.programId || '').trim() !== targetProg ||
+        String(r.classroomId || '').trim() !== targetCls
+      );
+    });
+    if (rowsToUpdate.length === 0) {
+      setStatusBanner({
+        type: 'success',
+        text: 'جميع صفوف الشيت مسجّلة بالمسميات العربية المقروءة بالفعل في العمود I والعمود L ✓',
+      });
+      return;
+    }
+    setIsSyncingLabels(true);
+    setStatusBanner(null);
+    let updatedCount = 0;
+    let failedCount = 0;
+    try {
+      for (let i = 0; i < rowsToUpdate.length; i++) {
+        const stu = rowsToUpdate[i];
+        const targetProg = getSheetProgramLabel(stu.programId);
+        const targetCls = getSheetClassroomLabel(stu.programId, stu.classroomId);
+        setSyncLabelsProgress(`تحويل مسميات (${i + 1} / ${rowsToUpdate.length}): ${stu.name}`);
+        const res = await updateIDRegistrantInSheet(webhookUrl, {
+          originalId: stu.id,
+          id: stu.id,
+          name: stu.name,
+          status: stu.status || 'مفعّل',
+          maxDevices: stu.maxDevices || 1,
+          requireLocation: Boolean(stu.requireLocation),
+          programId: targetProg,
+          classroomId: targetCls,
+          photoUrl: stu.photoUrl || '',
+          handwrittenNameUrl: stu.handwrittenNameUrl || '',
+          email: stu.email || '',
+        });
+        if (res.success) updatedCount++;
+        else failedCount++;
+      }
+      await loadRegistrants();
+      setStatusBanner({
+        type: failedCount === 0 ? 'success' : 'warning',
+        text: `تم تحديث مسميات البرنامج والفصل في الأعمدة I و L لـ ${updatedCount} مشترك${failedCount > 0 ? ` (تعذّر ${failedCount})` : ''} بنجاح!`,
+      });
+    } finally {
+      setIsSyncingLabels(false);
+      setSyncLabelsProgress('');
+    }
+  };
+
   const handleSaveEditModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRow) return;
@@ -901,15 +995,17 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setStatusBanner(null);
     const cleanProgId = resolveExplicitProgramId(editingRow.programId);
     const cleanClsId = resolveExplicitClassroomId(cleanProgId, editingRow.classroomId);
+    const sheetProgLabel = getSheetProgramLabel(cleanProgId);
+    const sheetClsLabel = getSheetClassroomLabel(cleanProgId, cleanClsId);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
       ...editingRow,
-      programId: cleanProgId,
-      classroomId: cleanClsId,
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
     });
     if (res.success) {
       setStatusBanner({
         type: 'success',
-        text: `تم تحديث بيانات (${editingRow.name}) وحفظ البرنامج والفصل بنجاح.`,
+        text: `تم تحديث بيانات (${editingRow.name}) وحفظ اسم البرنامج والفصل في العمودين I و L بنجاح.`,
       });
       setEditingRow(null);
       await loadRegistrants();
@@ -990,6 +1086,21 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleSyncProgramNamesToSheet}
+            disabled={loading || isSyncingLabels || !webhookUrl || registrants.length === 0}
+            title="تحويل الرموز البرمجية القديمة (مثل prog_ و cls_) إلى المسميات العربية المسجلة في العمود I والعمود L"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold border border-emerald-200 transition-all cursor-pointer disabled:opacity-60"
+          >
+            {isSyncingLabels ? (
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
+            ) : (
+              <Layers className="w-4 h-4 text-emerald-700" />
+            )}
+            <span>{syncLabelsProgress || 'تحديث مسميات الشيت (I و L)'}</span>
+          </button>
+
           <button
             type="button"
             onClick={handleInitOrUpgradeSheet}
@@ -1267,7 +1378,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                 ))}
               </select>
               <p className="text-[10px] text-slate-400 mt-1">
-                يُحفظ معرّف البرنامج في العمود I ومعرّف الفصل في العمود L تلقائياً.
+                يُحفظ اسم البرنامج المقروء في العمود I واسم الفصل في العمود L تلقائياً بدلاً من الرموز البرمجية.
               </p>
             </div>
 
@@ -1448,16 +1559,15 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                 const devices = student.devices || [];
                 const isBusy = busyRowId === student.id;
                 const isExpanded = expandedDevicesId === student.id;
+                const resolvedStuPid = resolveExplicitProgramId(student.programId);
+                const resolvedStuCid = resolveExplicitClassroomId(student.programId, student.classroomId);
                 const stuProg =
-                  (student.programId &&
-                    programsList.find((p) => p.id === student.programId)) ||
-                  defaultProgram;
+                  programsList.find((p) => p.id === resolvedStuPid) || defaultProgram;
                 const pCol = PROGRAM_COLOR_META[stuProg?.color || 'emerald'];
 
                 const stuProgClassrooms = getClassroomsForProgram(stuProg?.id);
                 const stuCls =
-                  (student.classroomId &&
-                    stuProgClassrooms.find((c) => c.id === student.classroomId)) ||
+                  stuProgClassrooms.find((c) => c.id === resolvedStuCid) ||
                   stuProgClassrooms.find((c) => c.isDefault) ||
                   stuProgClassrooms[0];
 
