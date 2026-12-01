@@ -11,6 +11,7 @@ import {
   PdfReleaseControlMode,
   PdfReportSectionsConfig,
   PdfReportSettings,
+  PdfCustomReportPage,
   PdfTextAlign,
   PracticeHistoryItem,
   StudentRegistrant,
@@ -1380,6 +1381,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   const [photoMoveStep, setPhotoMoveStep] = useState<number>(2);
   const [isSavingStudentMedia, setIsSavingStudentMedia] = useState(false);
   const [uploadingCertField, setUploadingCertField] = useState<'photo' | 'hw' | null>(null);
+  const [uploadingReportAssetKey, setUploadingReportAssetKey] = useState<string | null>(null);
   const certCanvasRef = useRef<HTMLDivElement | null>(null);
   const draggingTargetRef = useRef<string | null>(null);
 
@@ -1527,6 +1529,111 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       const nextOverrides = { ...(p.certificateOverrides || {}) };
       nextOverrides[certScopeKey] = normalizeCertificateConfig(updater(seedCert));
       return { ...p, certificateOverrides: nextOverrides };
+    });
+  };
+
+  const handleUploadReportImage = async (
+    assetKey: string,
+    file: File,
+    filePrefix: string,
+    onSuccessUrl: (url: string) => void
+  ) => {
+    if (!webhookUrl) {
+      setStatusMsg({
+        type: 'warn',
+        text: 'يرجى ربط رابط Google Apps Script أولاً للتمكن من رفع الصور إلى Google Drive.',
+      });
+      return;
+    }
+    setUploadingReportAssetKey(assetKey);
+    setStatusMsg(null);
+    try {
+      const prepared = await prepareCertImageForDriveUpload(file);
+      const cleanName = `${filePrefix}_${Date.now()}`;
+      const res = await uploadPortalFileToDrive(
+        webhookUrl,
+        prepared.base64Data,
+        cleanName,
+        prepared.mimeType,
+        STUDENT_AUDIO_DRIVE_FOLDER_ID,
+        { subFolderName: 'تصاميم_تقارير_PDF', keepExactName: false }
+      );
+      if (res.success && res.url) {
+        onSuccessUrl(res.url);
+        setStatusMsg({
+          type: 'success',
+          text: 'تم رفع الصورة إلى Google Drive وربطها بالتقرير! اضغط «حفظ ومزامنة للشيت» لتثبيت الإعدادات.',
+        });
+      } else {
+        setStatusMsg({
+          type: 'error',
+          text: res.error || 'تعذر رفع الصورة إلى Google Drive.',
+        });
+      }
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'حدث خطأ أثناء رفع الصورة.',
+      });
+    } finally {
+      setUploadingReportAssetKey(null);
+    }
+  };
+
+  const handleAddCustomReportPage = (position: 'before' | 'after') => {
+    const isBefore = position === 'before';
+    const newPage: PdfCustomReportPage = {
+      id: `cpage_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      position,
+      enabled: true,
+      title: isBefore
+        ? 'مقدمة تقرير الأداء — {{اسم_البرنامج}}'
+        : 'كلمة ختامية وتوجيهات — {{اسم_الطالب}}',
+      bodyText: isBefore
+        ? 'بسم الله الرحمن الرحيم\nيسعدنا أن نقدم لكم تقرير الأداء الشامل للطالب/ة ({{اسم_الطالب}}) في برنامج «{{اسم_البرنامج}}» ({{اسم_الفصل}}).\nتاريخ الإصدار: {{تاريخ_الاصدار}}'
+        : 'نشكر للطالب/ة ({{اسم_الطالب}}) التزامه وجهده المميز خلال فترة التدريب، ونسأل الله له دوام التوفيق والنجاح.\nالنسبة العامة: {{النسبة_العامة}} — التقدير: {{التقدير}}.',
+      imageUrl: '',
+      backgroundUrl: '',
+      imageLayout: 'top',
+      titleColor: '#065f46',
+      textColor: '#1e293b',
+      textAlign: 'center',
+      fontFamily: 'Cairo',
+    };
+    updateDraft((p) => ({
+      ...p,
+      customPages: [...(p.customPages || []), newPage],
+    }));
+  };
+
+  const handleUpdateCustomReportPage = (
+    pageId: string,
+    patch: Partial<PdfCustomReportPage>
+  ) => {
+    updateDraft((p) => ({
+      ...p,
+      customPages: (p.customPages || []).map((pg) =>
+        pg.id === pageId ? { ...pg, ...patch } : pg
+      ),
+    }));
+  };
+
+  const handleRemoveCustomReportPage = (pageId: string) => {
+    updateDraft((p) => ({
+      ...p,
+      customPages: (p.customPages || []).filter((pg) => pg.id !== pageId),
+    }));
+  };
+
+  const handleMoveCustomReportPage = (pageId: string, direction: -1 | 1) => {
+    updateDraft((p) => {
+      const list = [...(p.customPages || [])];
+      const idx = list.findIndex((pg) => pg.id === pageId);
+      const targetIdx = idx + direction;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return p;
+      const [item] = list.splice(idx, 1);
+      list.splice(targetIdx, 0, item);
+      return { ...p, customPages: list };
     });
   };
 
@@ -2414,13 +2521,14 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               {[
-                { key: 'logoUrl' as const, label: 'رابط الشعار (يدعم Google Drive)' },
-                { key: 'backgroundUrl' as const, label: 'رابط صورة خلفية شفافة (Watermark)' },
-                { key: 'coverImageBeforeUrl' as const, label: 'صفحة غلاف اختيارية قبل التقرير (صورة)' },
-                { key: 'closingImageAfterUrl' as const, label: 'صفحة خاتمة اختيارية بعد التقرير (صورة)' },
+                { key: 'logoUrl' as const, label: 'رابط الشعار (يدعم Google Drive)', prefix: 'report_logo' },
+                { key: 'backgroundUrl' as const, label: 'رابط صورة خلفية شفافة (Watermark)', prefix: 'report_bg' },
+                { key: 'coverImageBeforeUrl' as const, label: 'صورة غلاف سريعة قبل التقرير (بدون نصوص)', prefix: 'report_cover' },
+                { key: 'closingImageAfterUrl' as const, label: 'صورة خاتمة سريعة بعد التقرير (بدون نصوص)', prefix: 'report_closing' },
               ].map((fld) => {
                 const rawVal = draft[fld.key];
                 const previewSrc = rawVal ? getDirectImageUrl(rawVal) : '';
+                const isUploadingThis = uploadingReportAssetKey === fld.key;
                 return (
                   <div key={fld.key} className="space-y-1.5">
                     <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
@@ -2436,8 +2544,37 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                           updateDraft((p) => ({ ...p, [fld.key]: e.target.value }))
                         }
                         placeholder="https://..."
-                        className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
                       />
+                      <label
+                        className={`px-2.5 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer transition-all ${
+                          isUploadingThis || !webhookUrl
+                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                            : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                        }`}
+                      >
+                        {isUploadingThis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>رفع</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploadingThis || !webhookUrl}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) {
+                              handleUploadReportImage(fld.key, f, fld.prefix, (url) =>
+                                updateDraft((p) => ({ ...p, [fld.key]: url }))
+                              );
+                            }
+                          }}
+                          className="hidden"
+                        />
+                      </label>
                       {previewSrc && (
                         <img
                           src={previewSrc}
@@ -2450,6 +2587,363 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Custom Intro / Cover & Closing Pages Builder */}
+          <div className="bg-white rounded-3xl p-5 border border-emerald-200/80 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-emerald-600" />
+                  <span>صفحات إضافية مخصصة في التقرير (غلاف / مقدمة / خاتمة)</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  أضف صفحات كاملة قبل التقرير أو بعده مع تعديل النصوص والخلفيات وتخطيط الصور، وتدعم المتغيرات مثل:{' '}
+                  <span className="font-mono text-emerald-700">
+                    {'{{اسم_الطالب}}'} · {'{{اسم_البرنامج}}'} · {'{{اسم_الفصل}}'} · {'{{النسبة_العامة}}'} · {'{{التقدير}}'}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleAddCustomReportPage('before')}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>صفحة مقدمة (قبل التقرير)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddCustomReportPage('after')}
+                  className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>صفحة خاتمة (بعد التقرير)</span>
+                </button>
+              </div>
+            </div>
+
+            {(!draft.customPages || draft.customPages.length === 0) ? (
+              <div className="p-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-500 font-bold">
+                لا توجد صفحات مخصصة حالياً. يمكنك إضافة صفحة مقدمة/غلاف في بداية التقرير أو صفحة شكر/توجيهات في نهايته بالضغط على الأزرار أعلاه، ثم الضغط على «معاينة التقرير (PDF)».
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(draft.customPages || []).map((pg, idx, arr) => {
+                  const isBefore = pg.position === 'before';
+                  const imgUploadKey = `cpage_img_${pg.id}`;
+                  const bgUploadKey = `cpage_bg_${pg.id}`;
+                  const imgPreview = pg.imageUrl ? getDirectImageUrl(pg.imageUrl) : '';
+                  const bgPreview = pg.backgroundUrl ? getDirectImageUrl(pg.backgroundUrl) : '';
+                  return (
+                    <div
+                      key={pg.id}
+                      className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                        pg.enabled
+                          ? isBefore
+                            ? 'bg-emerald-50/40 border-emerald-200'
+                            : 'bg-indigo-50/40 border-indigo-200'
+                          : 'bg-slate-50 border-slate-200 opacity-70'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${
+                              isBefore
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-indigo-600 text-white'
+                            }`}
+                          >
+                            {idx + 1}. {isBefore ? 'قبل التقرير (مقدمة/غلاف)' : 'بعد التقرير (خاتمة)'}
+                          </span>
+                          <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={pg.enabled !== false}
+                              onChange={(e) =>
+                                handleUpdateCustomReportPage(pg.id, {
+                                  enabled: e.target.checked,
+                                })
+                              }
+                              className="w-4 h-4 accent-emerald-600"
+                            />
+                            <span>مفعّلة</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={pg.position}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, {
+                                position: e.target.value === 'after' ? 'after' : 'before',
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
+                          >
+                            <option value="before">موضع: قبل التقرير</option>
+                            <option value="after">موضع: بعد التقرير</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveCustomReportPage(pg.id, -1)}
+                            title="نقل لأعلى"
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5 text-slate-700" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === arr.length - 1}
+                            onClick={() => handleMoveCustomReportPage(pg.id, 1)}
+                            title="نقل لأسفل"
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5 text-slate-700" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCustomReportPage(pg.id)}
+                            title="حذف الصفحة"
+                            className="p-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">عنوان الصفحة</label>
+                          <input
+                            type="text"
+                            value={pg.title}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, { title: e.target.value })
+                            }
+                            placeholder="مثال: مقدمة تقرير الأداء..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">تخطيط الصورة في الصفحة</label>
+                          <select
+                            value={pg.imageLayout || 'top'}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, {
+                                imageLayout: e.target.value as PdfCustomReportPage['imageLayout'],
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                          >
+                            <option value="top">صورة أعلى الصفحة + نص أسفلها</option>
+                            <option value="background">الصورة كخلفية كاملة والنص فوقها</option>
+                            <option value="full">صورة بملء الصفحة (تصميم غلاف/خاتمة جاهز)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-700">
+                          محتوى النص في الصفحة (يمكن تركه فارغاً إذا كانت صورة غلاف جاهزة)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={pg.bodyText}
+                          onChange={(e) =>
+                            handleUpdateCustomReportPage(pg.id, { bodyText: e.target.value })
+                          }
+                          placeholder="اكتب المقدمة أو الكلمة الختامية هنا..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">
+                            صورة الصفحة الرئيسية (غلاف / شعار / صورة توضيحية)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={pg.imageUrl}
+                              onChange={(e) =>
+                                handleUpdateCustomReportPage(pg.id, { imageUrl: e.target.value })
+                              }
+                              placeholder="https://..."
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                            />
+                            <label
+                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                uploadingReportAssetKey === imgUploadKey || !webhookUrl
+                                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                              }`}
+                            >
+                              {uploadingReportAssetKey === imgUploadKey ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="w-3.5 h-3.5" />
+                              )}
+                              <span>رفع</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={uploadingReportAssetKey === imgUploadKey || !webhookUrl}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) {
+                                    handleUploadReportImage(
+                                      imgUploadKey,
+                                      f,
+                                      `cpage_img_${idx + 1}`,
+                                      (url) =>
+                                        handleUpdateCustomReportPage(pg.id, { imageUrl: url })
+                                    );
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                            {imgPreview && (
+                              <img
+                                src={imgPreview}
+                                alt=""
+                                className="w-8 h-8 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                              />
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">
+                            صورة خلفية الصفحة (اختياري)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={pg.backgroundUrl || ''}
+                              onChange={(e) =>
+                                handleUpdateCustomReportPage(pg.id, {
+                                  backgroundUrl: e.target.value,
+                                })
+                              }
+                              placeholder="https://..."
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                            />
+                            <label
+                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                uploadingReportAssetKey === bgUploadKey || !webhookUrl
+                                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                  : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-800'
+                              }`}
+                            >
+                              {uploadingReportAssetKey === bgUploadKey ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="w-3.5 h-3.5" />
+                              )}
+                              <span>رفع</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={uploadingReportAssetKey === bgUploadKey || !webhookUrl}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) {
+                                    handleUploadReportImage(
+                                      bgUploadKey,
+                                      f,
+                                      `cpage_bg_${idx + 1}`,
+                                      (url) =>
+                                        handleUpdateCustomReportPage(pg.id, {
+                                          backgroundUrl: url,
+                                        })
+                                    );
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                            {bgPreview && (
+                              <img
+                                src={bgPreview}
+                                alt=""
+                                className="w-8 h-8 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold text-slate-600">نوع الخط</label>
+                          <select
+                            value={pg.fontFamily || 'Cairo'}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, {
+                                fontFamily: e.target.value as PdfFontFamily,
+                              })
+                            }
+                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
+                          >
+                            <option value="Cairo">Cairo</option>
+                            <option value="Amiri">Amiri</option>
+                            <option value="Aref Ruqaa">Aref Ruqaa</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold text-slate-600">المحاذاة</label>
+                          <select
+                            value={pg.textAlign || 'right'}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, {
+                                textAlign: e.target.value as PdfTextAlign,
+                              })
+                            }
+                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold"
+                          >
+                            <option value="right">يمين</option>
+                            <option value="center">وسط</option>
+                            <option value="left">يسار</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold text-slate-600">لون العنوان</label>
+                          <input
+                            type="color"
+                            value={pg.titleColor || '#0f172a'}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, { titleColor: e.target.value })
+                            }
+                            className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold text-slate-600">لون النص</label>
+                          <input
+                            type="color"
+                            value={pg.textColor || '#334155'}
+                            onChange={(e) =>
+                              handleUpdateCustomReportPage(pg.id, { textColor: e.target.value })
+                            }
+                            className="w-full h-8 rounded-lg border border-slate-300 bg-white cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">

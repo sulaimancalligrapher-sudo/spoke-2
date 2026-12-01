@@ -483,6 +483,21 @@ export interface PdfEmailExportConfig {
   telegramMessageTemplate?: string;
 }
 
+export interface PdfCustomReportPage {
+  id: string;
+  position: 'before' | 'after';
+  enabled: boolean;
+  title: string;
+  bodyText: string;
+  imageUrl: string;
+  backgroundUrl?: string;
+  imageLayout?: 'top' | 'background' | 'full';
+  titleColor?: string;
+  textColor?: string;
+  textAlign?: PdfTextAlign;
+  fontFamily?: PdfFontFamily;
+}
+
 export interface PdfReportSettings {
   allowStudentFullReport: boolean;
   allowStudentCertificate: boolean;
@@ -499,6 +514,7 @@ export interface PdfReportSettings {
   footerNote: string;
   coverImageBeforeUrl: string;
   closingImageAfterUrl: string;
+  customPages?: PdfCustomReportPage[];
   accentColor: 'emerald' | 'indigo' | 'amber' | 'slate';
   includeSections: PdfReportSectionsConfig;
   certificate: PdfCertificateConfig;

@@ -19,6 +19,7 @@ import {
   PdfCertificateConfig,
   PdfEmailExportConfig,
   PdfProgramReleaseOverride,
+  PdfCustomReportPage,
 } from '../types';
 import { DrawingTemplate } from '../arWriting/types/drawing';
 import {
@@ -2457,6 +2458,7 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
   footerNote: 'تم إصدار هذا التقرير آلياً من منصة التعليم والتقييم الذكي.',
   coverImageBeforeUrl: '',
   closingImageAfterUrl: '',
+  customPages: [],
   accentColor: 'emerald',
   includeSections: {
     overallSummary: true,
@@ -2793,6 +2795,30 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       ? accentRaw
       : 'emerald';
 
+  const customPages: PdfCustomReportPage[] = Array.isArray(raw.customPages)
+    ? raw.customPages
+        .filter((pg: any) => pg && typeof pg === 'object')
+        .map((pg: any, idx: number): PdfCustomReportPage => {
+          const layoutRaw = String(pg.imageLayout || 'top');
+          const imageLayout: PdfCustomReportPage['imageLayout'] =
+            layoutRaw === 'background' || layoutRaw === 'full' ? layoutRaw : 'top';
+          return {
+            id: String(pg.id || `cpage_${idx + 1}`),
+            position: pg.position === 'after' ? 'after' : 'before',
+            enabled: pg.enabled !== undefined ? Boolean(pg.enabled) : true,
+            title: pg.title !== undefined ? String(pg.title) : '',
+            bodyText: pg.bodyText !== undefined ? String(pg.bodyText) : '',
+            imageUrl: String(pg.imageUrl || ''),
+            backgroundUrl: String(pg.backgroundUrl || ''),
+            imageLayout,
+            titleColor: String(pg.titleColor || '#0f172a'),
+            textColor: String(pg.textColor || '#334155'),
+            textAlign: VALID_PDF_ALIGNS.has(pg.textAlign) ? pg.textAlign : 'right',
+            fontFamily: VALID_PDF_FONTS.has(pg.fontFamily) ? pg.fontFamily : 'Cairo',
+          };
+        })
+    : [];
+
   return {
     allowStudentFullReport:
       raw.allowStudentFullReport !== undefined
@@ -2826,6 +2852,7 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       raw.footerNote !== undefined ? String(raw.footerNote) : def.footerNote,
     coverImageBeforeUrl: String(raw.coverImageBeforeUrl || ''),
     closingImageAfterUrl: String(raw.closingImageAfterUrl || ''),
+    customPages,
     accentColor,
     includeSections: {
       overallSummary:
@@ -3551,6 +3578,99 @@ function buildFullReportBodyFragment(params: {
   const coverBeforeSrc = resolvePdfImageSrc(pdfSettings.coverImageBeforeUrl);
   const closingAfterSrc = resolvePdfImageSrc(pdfSettings.closingImageAfterUrl);
 
+  const renderCustomReportPageHtml = (
+    page: PdfCustomReportPage,
+    placement: 'before' | 'after'
+  ): string => {
+    const imgSrc = resolvePdfImageSrc(page.imageUrl);
+    const customBgSrc = resolvePdfImageSrc(page.backgroundUrl);
+    const layout = page.imageLayout || 'top';
+    const fontCss =
+      page.fontFamily === 'Amiri'
+        ? "'Amiri', serif"
+        : page.fontFamily === 'Aref Ruqaa'
+        ? "'Aref Ruqaa', serif"
+        : "'Cairo', sans-serif";
+    const alignCss = page.textAlign || 'right';
+    const titleText = page.title
+      ? interpolateCertificatePlaceholders(page.title, summary)
+      : '';
+    const bodyText = page.bodyText
+      ? interpolateCertificatePlaceholders(page.bodyText, summary)
+      : '';
+    const bodyHtml = escapePdfHtml(bodyText).replace(/\r?\n/g, '<br/>');
+    const breakClass = placement === 'before' ? 'custom-page-before' : 'custom-page-after';
+
+    if (layout === 'full') {
+      const fullBgImg = customBgSrc || imgSrc;
+      const hasCopy = Boolean(titleText.trim() || bodyText.trim());
+      return `<div class="custom-report-page custom-layout-full ${breakClass}" style="font-family:${fontCss};text-align:${alignCss};${
+        fullBgImg && !imgSrc
+          ? `background-image:url('${escapePdfHtml(fullBgImg)}');background-size:cover;background-position:center;`
+          : ''
+      }">
+        ${
+          customBgSrc && imgSrc
+            ? `<img src="${escapePdfHtml(customBgSrc)}" class="custom-page-bg-img" alt="" />`
+            : ''
+        }
+        ${imgSrc ? `<img src="${escapePdfHtml(imgSrc)}" class="full-img" alt="" />` : ''}
+        ${
+          hasCopy
+            ? `<div class="custom-full-overlay">
+                ${
+                  titleText.trim()
+                    ? `<h2 style="color:${escapePdfHtml(page.titleColor || '#0f172a')};">${escapePdfHtml(titleText)}</h2>`
+                    : ''
+                }
+                ${
+                  bodyText.trim()
+                    ? `<div class="custom-page-body" style="color:${escapePdfHtml(page.textColor || '#334155')};">${bodyHtml}</div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+      </div>`;
+    }
+
+    const bgForCard = customBgSrc || (layout === 'background' ? imgSrc : '');
+    return `<div class="custom-report-page ${breakClass}" style="font-family:${fontCss};text-align:${alignCss};">
+      ${
+        bgForCard
+          ? `<img src="${escapePdfHtml(bgForCard)}" class="custom-page-bg-img" alt="" />`
+          : ''
+      }
+      <div class="custom-page-inner">
+        ${
+          layout === 'top' && imgSrc
+            ? `<div class="custom-page-top-img-wrap"><img src="${escapePdfHtml(imgSrc)}" class="custom-page-top-img" alt="" /></div>`
+            : ''
+        }
+        ${
+          titleText.trim()
+            ? `<h2 class="custom-page-title" style="color:${escapePdfHtml(page.titleColor || '#0f172a')};">${escapePdfHtml(titleText)}</h2>`
+            : ''
+        }
+        ${
+          bodyText.trim()
+            ? `<div class="custom-page-body" style="color:${escapePdfHtml(page.textColor || '#334155')};">${bodyHtml}</div>`
+            : ''
+        }
+      </div>
+    </div>`;
+  };
+
+  const allCustomPages = (pdfSettings.customPages || []).filter((p) => p && p.enabled !== false);
+  const customBeforeHtml = allCustomPages
+    .filter((p) => p.position === 'before')
+    .map((p) => renderCustomReportPageHtml(p, 'before'))
+    .join('');
+  const customAfterHtml = allCustomPages
+    .filter((p) => p.position === 'after')
+    .map((p) => renderCustomReportPageHtml(p, 'after'))
+    .join('');
+
   const starsHtml = Array.from({ length: 10 }, (_, idx) => {
     const filled = idx < summary.starsOutOf10;
     return `<span style="font-size:20px;color:${filled ? '#f59e0b' : '#cbd5e1'};margin:0 1px;">★</span>`;
@@ -3680,6 +3800,7 @@ function buildFullReportBodyFragment(params: {
   const bodyFragment = `
   <div class="report-doc-wrapper" style="${params.pageBreakAfter ? 'page-break-after: always; break-after: page;' : ''}">
     ${coverBeforeSrc ? `<div class="cover-img-page"><img src="${escapePdfHtml(coverBeforeSrc)}" class="full-img" alt="غلاف" /></div>` : ''}
+    ${customBeforeHtml}
     <div class="container">
       <header class="header">
         <div class="header-brand">
@@ -3836,6 +3957,7 @@ function buildFullReportBodyFragment(params: {
       </footer>
     </div>
     ${closingAfterSrc ? `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="خاتمة" /></div>` : ''}
+    ${customAfterHtml}
   </div>`;
 
   return { bodyFragment, bgSrc };
@@ -3883,6 +4005,93 @@ function buildReportBaseCss(palette: { primary: string; primaryDark: string; sof
       max-height: 265mm;
       border-radius: 12px;
       object-fit: contain;
+    }
+    .custom-report-page {
+      position: relative;
+      min-height: 264mm;
+      padding: 20px 24px;
+      border-radius: 16px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      box-sizing: border-box;
+    }
+    .custom-page-before {
+      page-break-after: always;
+      break-after: page;
+    }
+    .custom-page-after {
+      page-break-before: always;
+      break-before: page;
+    }
+    .custom-page-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      pointer-events: none;
+    }
+    .custom-page-inner {
+      position: relative;
+      z-index: 1;
+      background: rgba(255, 255, 255, 0.86);
+      border-radius: 14px;
+      padding: 22px 26px;
+      border: 1px solid rgba(226, 232, 240, 0.9);
+    }
+    .custom-layout-full {
+      padding: 0;
+      border: none;
+      align-items: center;
+    }
+    .custom-layout-full .full-img {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-height: 265mm;
+      object-fit: contain;
+    }
+    .custom-full-overlay {
+      position: relative;
+      z-index: 2;
+      margin-top: 12px;
+      background: rgba(255, 255, 255, 0.92);
+      border-radius: 14px;
+      padding: 16px 22px;
+      width: 92%;
+      border: 1px solid #e2e8f0;
+    }
+    .custom-full-overlay h2 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 800;
+    }
+    .custom-page-top-img-wrap {
+      text-align: center;
+      margin-bottom: 18px;
+    }
+    .custom-page-top-img {
+      max-width: 100%;
+      max-height: 115mm;
+      border-radius: 12px;
+      object-fit: contain;
+    }
+    .custom-page-title {
+      margin: 0 0 12px;
+      font-size: 23px;
+      font-weight: 800;
+      line-height: 1.45;
+    }
+    .custom-page-body {
+      font-size: 14px;
+      line-height: 1.95;
+      font-weight: 600;
+      white-space: normal;
     }
     .container { padding: 4px; }
     .header {
