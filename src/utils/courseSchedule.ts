@@ -2926,9 +2926,9 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     bodyText:
       'تشهد إدارة البرنامج التدريبي بأن الطالب/ة ({{اسم_الطالب}}) رقم المشترك ({{رقم_الطالب}})\nقد أتمّ متطلبات ({{اسم_البرنامج}}) بتقدير ({{التقدير}}) وبنسبة إجمالية ({{النسبة_العامة}})،\nوأنجز {{عدد_الدروس_المكتملة}} درساً بمعدل حضور {{ايام_الحضور}} يوماً.\nسائلين الله له/لها دوام التوفيق والتميّز.\nصدر بتاريخ: {{تاريخ_الاصدار}}',
     bodyTextTh:
-      'ขอมอบใบประกาศนียบัตรฉบับนี้เพื่อแสดงว่า {{اسم_الطالب}} (รหัสผู้เรียน: {{رقم_الطالب}})\nได้สำเร็จการฝึกอบรมในหลักสูตร {{اسم_البرنامج}} ด้วยผลการประเมินระดับ {{التقدير}} คะแนนรวม {{النسبة_العامة}}\nและเรียนสำเร็จจำนวน {{عدد_الدروس_المكتملة}} บทเรียน พร้อมเวลาเข้าเรียน {{ايام_الحضور}} วัน\nขออวยพรให้ประสบความสำเร็จและก้าวหน้ายิ่งๆ ขึ้นไป\nออกให้ ณ วันที่: {{تاريخ_الاصدار}}',
+      'ขอมอบใบประกาศนียบัตรฉบับนี้เพื่อแสดงว่า {{صورة_الاسم}} (รหัสผู้เรียน: {{رقم_الطالب}})\nได้สำเร็จการฝึกอบรมในหลักสูตร {{اسم_البرنامج}} ด้วยผลการประเมินระดับ {{التقدير}} คะแนนรวม {{النسبة_العامة}}\nและเรียนสำเร็จจำนวน {{عدد_الدروس_المكتملة}} บทเรียน พร้อมเวลาเข้าเรียน {{ايام_الحضور}} วัน\nขออวยพรให้ประสบความสำเร็จและก้าวหน้ายิ่งๆ ขึ้นไป\nออกให้ ณ วันที่: {{تاريخ_الاصدار}}',
     bodyTextEn:
-      'This is to certify that {{اسم_الطالب}} (Student ID: {{رقم_الطالب}})\nhas successfully completed the {{اسم_البرنامج}} program with a grade of {{التقدير}} ({{النسبة_العامة}}),\ncompleting {{عدد_الدروس_المكتملة}} lessons with {{ايام_الحضور}} days of attendance.\nWishing you continued success and excellence.\nIssued on: {{تاريخ_الاصدار}}',
+      'This is to certify that {{صورة_الاسم}} (Student ID: {{رقم_الطالب}})\nhas successfully completed the {{اسم_البرنامج}} program with a grade of {{التقدير}} ({{النسبة_العامة}}),\ncompleting {{عدد_الدروس_المكتملة}} lessons with {{ايام_الحضور}} days of attendance.\nWishing you continued success and excellence.\nIssued on: {{تاريخ_الاصدار}}',
     bodyFontSize: 19,
     bodyFontSizeTh: 17,
     bodyFontSizeEn: 17,
@@ -2941,7 +2941,7 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     bilingualSecondLang: 'th',
     bilingualSecondSubjectText: 'ใบประกาศนียบัตรรับรองการสำเร็จหลักสูตร',
     bilingualSecondBodyText:
-      'ขอมอบใบประกาศนียบัตรฉบับนี้เพื่อแสดงว่า {{اسم_الطالب}} (รหัส: {{رقم_الطالب}}) ได้สำเร็จหลักสูตร {{اسم_البرنامج}} ระดับ {{التقدير}} ({{النسبة_العامة}}) วันที่ {{تاريخ_الاصدار}}',
+      'ขอมอบใบประกาศนียบัตรฉบับนี้เพื่อแสดงว่า {{صورة_الاسم}} (รหัส: {{رقم_الطالب}}) ได้สำเร็จหลักสูตร {{اسم_البرنامج}} ระดับ {{التقدير}} ({{النسبة_العامة}}) วันที่ {{تاريخ_الاصدار}}',
     bilingualSecondOffsetY: 10,
     bilingualSecondFontSize: 15,
     marginTop: 54,
@@ -3137,9 +3137,19 @@ export function normalizeCertificateConfig(
     bodyText:
       rawCert.bodyText !== undefined ? String(rawCert.bodyText) : defCert.bodyText,
     bodyTextTh:
-      rawCert.bodyTextTh !== undefined ? String(rawCert.bodyTextTh) : defCert.bodyTextTh || '',
+      rawCert.bodyTextTh !== undefined
+        ? String(rawCert.bodyTextTh).replace(
+            'แสดงว่า {{اسم_الطالب}}',
+            'แสดงว่า {{صورة_الاسم}}'
+          )
+        : defCert.bodyTextTh || '',
     bodyTextEn:
-      rawCert.bodyTextEn !== undefined ? String(rawCert.bodyTextEn) : defCert.bodyTextEn || '',
+      rawCert.bodyTextEn !== undefined
+        ? String(rawCert.bodyTextEn).replace(
+            'certify that {{اسم_الطالب}}',
+            'certify that {{صورة_الاسم}}'
+          )
+        : defCert.bodyTextEn || '',
     bodyFontSize: Math.max(
       11,
       Math.min(42, Number(rawCert.bodyFontSize) || defCert.bodyFontSize)
@@ -3176,7 +3186,10 @@ export function normalizeCertificateConfig(
         : defCert.bilingualSecondSubjectText || '',
     bilingualSecondBodyText:
       rawCert.bilingualSecondBodyText !== undefined
-        ? String(rawCert.bilingualSecondBodyText)
+        ? String(rawCert.bilingualSecondBodyText).replace(
+            'แสดงว่า {{اسم_الطالب}}',
+            'แสดงว่า {{صورة_الاسم}}'
+          )
         : defCert.bilingualSecondBodyText || '',
     bilingualSecondOffsetY: Math.max(
       -150,
@@ -4285,6 +4298,7 @@ function buildFullReportBodyFragment(params: {
   lang?: SupportedLang;
   certExportMode?: PdfCertificateExportMode;
   bilingualLang?: 'th' | 'en';
+  certConfigOverride?: PdfCertificateConfig;
 }): {
   bodyFragment: string;
   bgSrc: string;
@@ -4311,6 +4325,54 @@ function buildFullReportBodyFragment(params: {
   let certOrientation: 'portrait' | 'landscape' | undefined;
   let embeddedCertSeq = 0;
 
+  const renderEmbeddedCertSegments = (
+    placement: 'before' | 'after',
+    hasFollowingContent: boolean
+  ): string[] => {
+    const certCfg =
+      params.certConfigOverride ||
+      resolveCertificateConfigForStudent(
+        pdfSettings,
+        summary.programId,
+        summary.classroomId
+      );
+    if (!certOrientation) {
+      certOrientation = certCfg.orientation || 'landscape';
+    }
+    const prefix = params.certInstancePrefix || '';
+    const eMode: PdfCertificateExportMode = params.certExportMode || 'single';
+    const secondLang: 'th' | 'en' =
+      params.bilingualLang || certCfg.bilingualSecondLang || 'th';
+    const langsToRender: SupportedLang[] =
+      eMode === 'dual_separate'
+        ? resolveCertificateLanguagesForMode(lang, 'dual_separate', secondLang)
+        : [lang];
+
+    return langsToRender.map((cLang, idx) => {
+      const sheetId = `rep-cert-${prefix}${embeddedCertSeq++}`;
+      const isLastSheet = idx === langsToRender.length - 1;
+      const shouldBreakAfter = !isLastSheet || hasFollowingContent;
+      const assets = buildCertificateSheetAssets({
+        summary,
+        cert: certCfg,
+        sheetId,
+        pageBreakAfter: shouldBreakAfter,
+        lang: cLang,
+        certExportMode: eMode === 'dual_separate' ? 'single' : eMode,
+        bilingualLang: secondLang,
+      });
+      const breakCss =
+        placement === 'after' && idx === 0
+          ? 'page-break-before: always; break-before: page;'
+          : '';
+      certCssChunks.push(assets.scopedCss);
+      certCssChunks.push(
+        `#${sheetId} { page: certPage; z-index: 2; ${breakCss} }`
+      );
+      return assets.sheetHtml;
+    });
+  };
+
   const renderCustomReportPageHtml = (
     page: PdfCustomReportPage,
     placement: 'before' | 'after'
@@ -4318,34 +4380,7 @@ function buildFullReportBodyFragment(params: {
     const breakClass = placement === 'before' ? 'custom-page-before' : 'custom-page-after';
 
     if (page.pageType === 'certificate') {
-      const certCfg = resolveCertificateConfigForStudent(
-        pdfSettings,
-        summary.programId,
-        summary.classroomId
-      );
-      if (!certOrientation) {
-        certOrientation = certCfg.orientation || 'landscape';
-      }
-      const prefix = params.certInstancePrefix || '';
-      const sheetId = `rep-cert-${prefix}${embeddedCertSeq++}`;
-      const assets = buildCertificateSheetAssets({
-        summary,
-        cert: certCfg,
-        sheetId,
-        pageBreakAfter: placement === 'before',
-        lang,
-        certExportMode: params.certExportMode || 'single',
-        bilingualLang: params.bilingualLang,
-      });
-      const extraBreakCss =
-        placement === 'after'
-          ? 'page-break-before: always; break-before: page;'
-          : 'page-break-after: always; break-after: page;';
-      certCssChunks.push(assets.scopedCss);
-      certCssChunks.push(
-        `#${sheetId} { page: certPage; z-index: 2; ${extraBreakCss} }`
-      );
-      return assets.sheetHtml;
+      return '';
     }
 
     const imgSrc = resolvePdfImageSrc(page.imageUrl);
@@ -4447,14 +4482,8 @@ function buildFullReportBodyFragment(params: {
   };
 
   const allCustomPages = (pdfSettings.customPages || []).filter((p) => p && p.enabled !== false);
-  const customBeforeHtml = allCustomPages
-    .filter((p) => p.position === 'before')
-    .map((p) => renderCustomReportPageHtml(p, 'before'))
-    .join('');
-  const customAfterHtml = allCustomPages
-    .filter((p) => p.position === 'after')
-    .map((p) => renderCustomReportPageHtml(p, 'after'))
-    .join('');
+  const beforePages = allCustomPages.filter((p) => p.position === 'before');
+  const afterPages = allCustomPages.filter((p) => p.position === 'after');
 
   const starsHtml = Array.from({ length: 10 }, (_, idx) => {
     const filled = idx < summary.starsOutOf10;
@@ -4604,10 +4633,7 @@ function buildFullReportBodyFragment(params: {
     t('report_default_footer')
   );
 
-  const bodyFragment = `
-  <div class="report-doc-wrapper lang-${lang}" dir="${dir}" style="${params.pageBreakAfter ? 'page-break-after: always; break-after: page;' : ''}">
-    ${coverBeforeSrc ? `<div class="cover-img-page"><img src="${escapePdfHtml(coverBeforeSrc)}" class="full-img" alt="cover" /></div>` : ''}
-    ${customBeforeHtml}
+  const mainReportHtml = `
     <div class="container${tableBgSrc ? ' has-table-bg' : ''}">
       ${tableBgSrc ? `<img src="${escapePdfHtml(tableBgSrc)}" class="table-bg-img" style="opacity:${tableBgOpacity};" alt="" />` : ''}
       <header class="header">
@@ -4763,10 +4789,70 @@ function buildFullReportBodyFragment(params: {
         <span>${escapePdfHtml(resolvedFooterNote)}</span>
         <span>${escapePdfHtml(params.platformTitle || '')} · ${escapePdfHtml(summary.issuedDateFormatted)}</span>
       </footer>
-    </div>
-    ${customAfterHtml}
-    ${closingAfterSrc ? `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="closing" /></div>` : ''}
-  </div>`;
+    </div>`;
+
+  const topSegments: { type: 'report' | 'cert'; html: string }[] = [];
+  let reportChunks: string[] = [];
+  const flushReportChunks = () => {
+    if (reportChunks.length > 0) {
+      topSegments.push({ type: 'report', html: reportChunks.join('\n') });
+      reportChunks = [];
+    }
+  };
+
+  if (coverBeforeSrc) {
+    reportChunks.push(
+      `<div class="cover-img-page"><img src="${escapePdfHtml(coverBeforeSrc)}" class="full-img" alt="cover" /></div>`
+    );
+  }
+
+  for (const pg of beforePages) {
+    if (pg.pageType === 'certificate') {
+      flushReportChunks();
+      for (const certHtml of renderEmbeddedCertSegments('before', true)) {
+        topSegments.push({ type: 'cert', html: certHtml });
+      }
+    } else {
+      reportChunks.push(renderCustomReportPageHtml(pg, 'before'));
+    }
+  }
+
+  reportChunks.push(mainReportHtml);
+
+  for (let i = 0; i < afterPages.length; i++) {
+    const pg = afterPages[i];
+    const hasFollowing =
+      i < afterPages.length - 1 || Boolean(closingAfterSrc) || Boolean(params.pageBreakAfter);
+    if (pg.pageType === 'certificate') {
+      flushReportChunks();
+      for (const certHtml of renderEmbeddedCertSegments('after', hasFollowing)) {
+        topSegments.push({ type: 'cert', html: certHtml });
+      }
+    } else {
+      reportChunks.push(renderCustomReportPageHtml(pg, 'after'));
+    }
+  }
+
+  if (closingAfterSrc) {
+    reportChunks.push(
+      `<div class="closing-img-page"><img src="${escapePdfHtml(closingAfterSrc)}" class="full-img" alt="closing" /></div>`
+    );
+  }
+  flushReportChunks();
+
+  const bodyFragment = topSegments
+    .map((seg, idx) => {
+      if (seg.type === 'cert') return seg.html;
+      const isLast = idx === topSegments.length - 1;
+      const breakStyle =
+        isLast && params.pageBreakAfter
+          ? ' style="page-break-after: always; break-after: page;"'
+          : '';
+      return `<div class="report-doc-wrapper lang-${lang}" dir="${dir}"${breakStyle}>
+${seg.html}
+</div>`;
+    })
+    .join('\n');
 
   return { bodyFragment, bgSrc, tableBgSrc, certCssChunks, certOrientation };
 }
@@ -5122,6 +5208,7 @@ export function buildFullReportHtml(params: {
   lang?: SupportedLang;
   certExportMode?: PdfCertificateExportMode;
   bilingualLang?: 'th' | 'en';
+  certConfigOverride?: PdfCertificateConfig;
 }): string {
   const { summary, pdfSettings } = params;
   const lang: SupportedLang = params.lang || 'ar';
@@ -5367,12 +5454,26 @@ function buildCertificateSheetAssets(params: {
       ? "'Cairo', 'Noto Sans Thai', sans-serif"
       : `'${cert.bodyFontFamily}', sans-serif`;
 
+  const ensureHandwrittenToken = (tpl: string): string => {
+    const str = String(tpl || '');
+    if (!hwNameSrc) return str;
+    if (str.includes('{{صورة_الاسم}}')) return str;
+    if ((cert.bodyText || '').includes('{{صورة_الاسم}}') && str.includes('{{اسم_الطالب}}')) {
+      return str.replace('{{اسم_الطالب}}', '{{صورة_الاسم}}');
+    }
+    return str;
+  };
+
   const subjectTitleText = interpolateCertificatePlaceholders(
     activeSubjectTemplate.replace(/\{\{صورة_الاسم\}\}/g, summary.studentName),
     summary
   );
   const subjectHtml = renderCertificateRichText(activeSubjectTemplate, summary, hwNameSrc);
-  const bodyHtml = renderCertificateRichText(activeBodyTemplate, summary, hwNameSrc);
+  const bodyHtml = renderCertificateRichText(
+    ensureHandwrittenToken(activeBodyTemplate),
+    summary,
+    hwNameSrc
+  );
 
   // Bilingual 2nd-language section (when certExportMode === 'bilingual_one_page')
   let bilingualBlockHtml = '';
@@ -5398,7 +5499,7 @@ function buildCertificateSheetAssets(params: {
       ? renderCertificateRichText(secondSubjTpl, summary, hwNameSrc)
       : '';
     const secondBodyHtml = secondBodyTpl
-      ? renderCertificateRichText(secondBodyTpl, summary, hwNameSrc)
+      ? renderCertificateRichText(ensureHandwrittenToken(secondBodyTpl), summary, hwNameSrc)
       : '';
     if (secondSubjHtml || secondBodyHtml) {
       bilingualBlockHtml = `
@@ -6072,7 +6173,12 @@ export async function sendPdfDocumentEmailToStudent(
     bodyHtml?: string;
     pdfHtml?: string;
     fileName?: string;
-    pdfAttachments?: Array<{ pdfHtml: string; fileName: string }>;
+    pdfAttachments?: Array<{
+      pdfHtml: string;
+      fileName: string;
+      docKind?: 'report' | 'certificate';
+      docLang?: 'ar' | 'th' | 'en';
+    }>;
     attachPdf?: boolean;
     academyName?: string;
     sendTelegram?: boolean;
@@ -6172,7 +6278,12 @@ export async function sendStudentPdfTelegramNotice(
     useBotTemplate?: boolean;
     tgVars?: Record<string, string | number>;
     attachPdfInTelegram?: boolean;
-    pdfAttachments?: Array<{ pdfHtml: string; fileName: string }>;
+    pdfAttachments?: Array<{
+      pdfHtml: string;
+      fileName: string;
+      docKind?: 'report' | 'certificate';
+      docLang?: 'ar' | 'th' | 'en';
+    }>;
     docLang?: 'ar' | 'th' | 'en';
   }
 ): Promise<{

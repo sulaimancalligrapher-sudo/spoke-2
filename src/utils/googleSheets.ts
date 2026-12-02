@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbwZNd9NOd6H-zfpEvWs6L__0aQhvAzPTF-Q1AtQrS5X2ppImFXWjcv8fG_FCB_WsSSKwA/exec';
+  'https://script.google.com/macros/s/AKfycbyRenst1FYmqhtXc9ze004m7YDKw9xHwj7PzoqVJeVjwYOxMhYwT3WwU5FRzMcX8EAasQ/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -5006,6 +5006,90 @@ function sendTelegramBotDocumentGS(ss, chatId, pdfBlob, captionText, tokenOverri
     Logger.log("Telegram sendDocument error: " + tgDocErr);
     return { ok: false, error: String(tgDocErr) };
   }
+}
+
+function extractDriveIdFromUrlGS(u) {
+  var s = String(u || "").trim();
+  if (!s) return "";
+  var m1 = s.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+  if (m1 && m1[1]) return m1[1];
+  var m2 = s.match(/\\/file\\/d\\/([a-zA-Z0-9_-]{15,})/);
+  if (m2 && m2[1]) return m2[1];
+  var m3 = s.match(/googleusercontent\\.com\\/d\\/([a-zA-Z0-9_-]{15,})/);
+  if (m3 && m3[1]) return m3[1];
+  return "";
+}
+
+function fetchImageAsDataUriGS(urlStr, cacheObj) {
+  var clean = String(urlStr || "").replace(/&amp;/g, "&").trim();
+  if (!clean || clean.indexOf("data:") === 0) return clean;
+  if (cacheObj && cacheObj[clean] !== undefined) return cacheObj[clean];
+  var dataUri = "";
+  try {
+    var driveId = extractDriveIdFromUrlGS(clean);
+    if (driveId) {
+      var dFile = DriveApp.getFileById(driveId);
+      var dBlob = dFile.getBlob();
+      var dMime = String(dBlob.getContentType() || "image/png");
+      if (dMime.indexOf("image/") === 0 && dBlob.getBytes().length <= 4500000) {
+        dataUri = "data:" + dMime + ";base64," + Utilities.base64Encode(dBlob.getBytes());
+      }
+    }
+  } catch (drvErr) {}
+  if (!dataUri && (clean.indexOf("https://") === 0 || clean.indexOf("http://") === 0)) {
+    try {
+      var imgResp = UrlFetchApp.fetch(clean, { muteHttpExceptions: true, followRedirects: true });
+      if (imgResp.getResponseCode() >= 200 && imgResp.getResponseCode() < 300) {
+        var fBlob = imgResp.getBlob();
+        var fMime = String(fBlob.getContentType() || "image/png");
+        if (fMime.indexOf("image/") === 0 && fBlob.getBytes().length <= 3500000) {
+          dataUri = "data:" + fMime + ";base64," + Utilities.base64Encode(fBlob.getBytes());
+        }
+      }
+    } catch (netErr) {}
+  }
+  var finalVal = dataUri || clean;
+  if (cacheObj) cacheObj[clean] = finalVal;
+  return finalVal;
+}
+
+function inlinePdfImagesGS(htmlStr, cacheObj) {
+  var out = String(htmlStr || "");
+  if (!out) return out;
+  var cache = cacheObj || {};
+  out = out.replace(/(<img\\b[^>]*\\bsrc\\s*=\\s*["'])([^"']+)(["'])/gi, function(m, p1, srcVal, p3) {
+    return p1 + fetchImageAsDataUriGS(srcVal, cache) + p3;
+  });
+  out = out.replace(/(background-image\\s*:\\s*url\\(\\s*['"]?)([^'")]+)(['"]?\\s*\\))/gi, function(m, p1, urlVal, p3) {
+    return p1 + fetchImageAsDataUriGS(urlVal, cache) + p3;
+  });
+  return out;
+}
+
+function buildTelegramPdfFileNameGS(itemObj, studentName, studentId, fallbackRawName, idx) {
+  var cleanRe = new RegExp("[\\\\\\\\/?%*:|\\"<>]", "g");
+  var sName = String(studentName || "").replace(cleanRe, "_").trim();
+  var sId = String(studentId || "").replace(cleanRe, "_").trim();
+  var kindRaw = String((itemObj && itemObj.docKind) || "").toLowerCase();
+  var baseLower = String(fallbackRawName || "").toLowerCase();
+  var typeAr = "مستند";
+  if (kindRaw === "certificate" || baseLower.indexOf("شهادة") !== -1 || baseLower.indexOf("certificate") !== -1 || baseLower.indexOf("ประกาศนียบัตร") !== -1) {
+    typeAr = "شهادة";
+  } else if (kindRaw === "report" || baseLower.indexOf("تقرير") !== -1 || baseLower.indexOf("report") !== -1 || baseLower.indexOf("รายงาน") !== -1) {
+    typeAr = "تقرير";
+  }
+  var parts = [];
+  if (sName) parts.push(sName);
+  if (sId) parts.push(sId);
+  parts.push(typeAr);
+  var joined = parts.join(" - ");
+  if (itemObj && itemObj.docLang && (baseLower.indexOf("_th") !== -1 || baseLower.indexOf("_en") !== -1 || baseLower.indexOf("_ar") !== -1)) {
+    joined += " (" + String(itemObj.docLang).toUpperCase() + ")";
+  } else if (baseLower.indexOf("bilingual") !== -1 || baseLower.indexOf("بلغتين") !== -1) {
+    joined += " (بلغتين)";
+  }
+  var finalBase = (joined || String(fallbackRawName || ("document_" + (idx + 1)))).replace(cleanRe, "_").trim();
+  return finalBase + ".pdf";
 }
 
 function getMarkingConfigSheet(ss) {
@@ -10362,7 +10446,9 @@ function doPost(e) {
         var pdfAttachedCount = 0;
         var pdfConvErr = "";
         var attList = [];
-        if (attachPdfFlag) {
+        var tgAttList = [];
+        var pdfImgCacheMail = {};
+        if (attachPdfFlag || data.attachPdfInTelegram) {
           var itemsToConvert = [];
           if (rawAttachments.length > 0) {
             for (var ai = 0; ai < rawAttachments.length; ai++) {
@@ -10374,29 +10460,39 @@ function doPost(e) {
                   .trim() || ("document_" + (ai + 1));
                 itemsToConvert.push({
                   html: String(aItem.pdfHtml),
-                  name: cleanAttName
+                  name: cleanAttName,
+                  tgName: buildTelegramPdfFileNameGS(aItem, data.studentName || "", data.studentId || "", cleanAttName, ai)
                 });
               }
             }
           } else if (pdfHtmlSrc) {
             itemsToConvert.push({
               html: pdfHtmlSrc,
-              name: fileNamePdf
+              name: fileNamePdf,
+              tgName: buildTelegramPdfFileNameGS({ docKind: "" }, data.studentName || "", data.studentId || "", fileNamePdf, 0)
             });
           }
           for (var ci = 0; ci < itemsToConvert.length; ci++) {
             try {
               var cEntry = itemsToConvert[ci];
-              var htmlBlob = Utilities.newBlob(cEntry.html, "text/html", cEntry.name + ".html");
+              var preparedMailHtml = inlinePdfImagesGS(cEntry.html, pdfImgCacheMail);
+              var htmlBlob = Utilities.newBlob(preparedMailHtml, "text/html", cEntry.name + ".html");
               var pdfBlob = htmlBlob.getAs("application/pdf");
               pdfBlob.setName(cEntry.name + ".pdf");
-              attList.push(pdfBlob);
-              pdfAttachedCount++;
+              if (attachPdfFlag) {
+                attList.push(pdfBlob);
+                pdfAttachedCount++;
+              }
+              if (data.attachPdfInTelegram) {
+                var tgBlobCopy = pdfBlob.copyBlob();
+                tgBlobCopy.setName(cEntry.tgName);
+                tgAttList.push(tgBlobCopy);
+              }
             } catch (convErr) {
               pdfConvErr += (pdfConvErr ? " | " : "") + String(convErr && convErr.message ? convErr.message : convErr);
             }
           }
-          if (attList.length > 0) {
+          if (attachPdfFlag && attList.length > 0) {
             optsPdf.attachments = attList;
           }
         }
@@ -10420,9 +10516,9 @@ function doPost(e) {
               var tgChat = findStudentTelegramChatIdGS(ss, data.studentId || "", data.studentName || "");
               if (tgChat) {
                 tgLinked = true;
-                if (data.attachPdfInTelegram && attList.length > 0) {
-                  for (var tdi = 0; tdi < attList.length; tdi++) {
-                    var docResMail = sendTelegramBotDocumentGS(ss, tgChat, attList[tdi], tdi === 0 ? tgMsgForEmail : "");
+                if (data.attachPdfInTelegram && tgAttList.length > 0) {
+                  for (var tdi = 0; tdi < tgAttList.length; tdi++) {
+                    var docResMail = sendTelegramBotDocumentGS(ss, tgChat, tgAttList[tdi], tdi === 0 ? tgMsgForEmail : "");
                     if (docResMail && docResMail.ok) {
                       tgPdfDocsSent++;
                       tgSentOk = true;
@@ -10516,6 +10612,7 @@ function doPost(e) {
       var tgDirectOk = false;
       var tgDirectErr = "";
       var tgRawPdfList = Array.isArray(data.pdfAttachments) ? data.pdfAttachments : [];
+      var pdfImgCacheTg = {};
       if (data.attachPdfInTelegram && tgRawPdfList.length > 0) {
         for (var tpi = 0; tpi < tgRawPdfList.length; tpi++) {
           var tpItem = tgRawPdfList[tpi];
@@ -10525,9 +10622,11 @@ function doPost(e) {
                 .replace(/[\\\\/?%*:|"<>]/g, "_")
                 .replace(new RegExp("\\\\.pdf$", "i"), "")
                 .trim() || ("document_" + (tpi + 1));
-              var tpHtmlBlob = Utilities.newBlob(String(tpItem.pdfHtml), "text/html", tpCleanName + ".html");
+              var tpPreparedHtml = inlinePdfImagesGS(String(tpItem.pdfHtml), pdfImgCacheTg);
+              var tpHtmlBlob = Utilities.newBlob(tpPreparedHtml, "text/html", tpCleanName + ".html");
               var tpPdfBlob = tpHtmlBlob.getAs("application/pdf");
-              tpPdfBlob.setName(tpCleanName + ".pdf");
+              var tpTgFileName = buildTelegramPdfFileNameGS(tpItem, tgStuName, tgStuId, tpCleanName, tpi);
+              tpPdfBlob.setName(tpTgFileName);
               var tpSendRes = sendTelegramBotDocumentGS(ss, targetChat, tpPdfBlob, tpi === 0 ? tgMsgText : "");
               if (tpSendRes && tpSendRes.ok) {
                 tgAttachmentsSent++;
@@ -10562,6 +10661,7 @@ function doPost(e) {
       var rawFilesExp = Array.isArray(data.files) ? data.files : [];
       var outFilesExp = [];
       var expErr = "";
+      var pdfImgCacheExp = {};
       for (var efi = 0; efi < rawFilesExp.length; efi++) {
         var efItem = rawFilesExp[efi];
         if (!efItem || !efItem.pdfHtml) continue;
@@ -10570,7 +10670,8 @@ function doPost(e) {
             .replace(/[\\\\/?%*:|"<>]/g, "_")
             .replace(new RegExp("\\\\.pdf$", "i"), "")
             .trim() || ("document_" + (efi + 1));
-          var efHtmlBlob = Utilities.newBlob(String(efItem.pdfHtml), "text/html", efCleanName + ".html");
+          var efPreparedHtml = inlinePdfImagesGS(String(efItem.pdfHtml), pdfImgCacheExp);
+          var efHtmlBlob = Utilities.newBlob(efPreparedHtml, "text/html", efCleanName + ".html");
           var efPdfBlob = efHtmlBlob.getAs("application/pdf");
           outFilesExp.push({
             fileName: efCleanName + ".pdf",

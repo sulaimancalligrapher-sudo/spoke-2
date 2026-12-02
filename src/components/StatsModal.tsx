@@ -1963,8 +1963,9 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       name: 'أحمد بن سالم النموذجي',
       programId: activeScopeMeta.programIdForScope || programs[0]?.id,
       classroomId: activeScopeMeta.classroomIdForScope,
-      photoUrl: activeCert.samplePhotoUrl || '',
-      handwrittenNameUrl: activeCert.sampleHandwrittenNameUrl || '',
+      photoUrl: activeCert.samplePhotoUrl || draft.certificate.samplePhotoUrl || '',
+      handwrittenNameUrl:
+        activeCert.sampleHandwrittenNameUrl || draft.certificate.sampleHandwrittenNameUrl || '',
       preferredLang: effectiveLang,
     };
     let stuPron: PracticeHistoryItem[] = [
@@ -2078,12 +2079,18 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           ? registrants.find((r) => r.id === selectedStudentId) || null
           : null;
       const previewLang: SupportedLang =
-        subTab === 'report' && exportLangMode === 'auto' && !targetReg
-          ? reportDesignLang
-          : subTab === 'certificate' && exportLangMode === 'auto' && !targetReg
+        exportLangMode !== 'auto'
+          ? exportLangMode
+          : subTab === 'report'
+          ? reportDesignLang !== 'ar' || !targetReg
+            ? reportDesignLang
+            : resolveStudentEffectiveLang(targetReg?.preferredLang, 'auto')
+          : subTab === 'certificate'
           ? certDesignerTab === 'bilingual'
             ? 'ar'
-            : certDesignerTab
+            : certDesignerTab !== 'ar' || !targetReg
+            ? certDesignerTab
+            : resolveStudentEffectiveLang(targetReg?.preferredLang, 'auto')
           : resolveStudentEffectiveLang(targetReg?.preferredLang, exportLangMode);
       const effectiveCertMode: PdfCertificateExportMode =
         subTab === 'certificate' && certDesignerTab === 'bilingual'
@@ -2170,6 +2177,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   bilingualLang: certDualSecondLang,
                 }),
                 fileName: `${resolveReportUiLabel(draft, 'report_title_prefix', effLang)}_${summary.studentName}_${summary.studentId}`,
+                docKind: 'report' as const,
+                docLang: effLang,
               },
             ]
           : buildCertificatePdfItemsForStudent({
@@ -2184,6 +2193,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
             }).map((item) => ({
               pdfHtml: item.pdfHtml,
               fileName: item.fileName,
+              docKind: 'certificate' as const,
+              docLang: item.lang,
             }));
 
       const tpl = resolveEmailTemplateForLang(emailCfg, kind, effLang);
@@ -3509,8 +3520,17 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                       )}
 
                       {isCertPage ? (
-                        <div className="p-3.5 rounded-2xl bg-amber-100/60 border border-amber-300 text-xs text-amber-950 leading-relaxed font-bold">
-                          سيتم في هذه الصفحة إدراج <strong>شهادة إتمام البرنامج</strong> الخاصة بالطالب تلقائياً وفق تصميم البرنامج أو الفصل المسجل له في «مصمم الشهادات» (شاملة الصورة الشخصية، اسم الخط اليدوي، التواقيع والأختام).
+                        <div className="p-3.5 rounded-2xl bg-amber-100/60 border border-amber-300 text-xs text-amber-950 leading-relaxed font-bold flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            سيتم في هذه الصفحة إدراج <strong>شهادة إتمام البرنامج</strong> الخاصة بالطالب تلقائياً وفق تصميم البرنامج أو الفصل المسجل له في «مصمم الشهادات» وبنفس لغة ونمط التصدير المحدد في الأعلى ({exportLangMode === 'auto' ? 'تلقائي حسب لغة الطالب/المعاينة' : exportLangMode.toUpperCase()} · {certExportMode === 'dual_separate' ? 'شهادتان' : certExportMode === 'bilingual_one_page' ? 'صفحة واحدة بلغتين' : 'لغة واحدة'}).
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSubTab('certificate')}
+                            className="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold cursor-pointer shrink-0"
+                          >
+                            فتح مصمم الشهادات ←
+                          </button>
                         </div>
                       ) : isImageOnly ? (
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -6286,6 +6306,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                   fileName: sanitizePart(
                     `${resolveReportUiLabel(draft, 'report_title_prefix', effLang)}_${summary.studentName}_${summary.studentId}_${effLang.toUpperCase()}`
                   ),
+                  docKind: 'report' as const,
+                  docLang: effLang,
                 }
               : null;
 
@@ -6302,6 +6324,8 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
                 }).map((item) => ({
                   pdfHtml: item.pdfHtml,
                   fileName: sanitizePart(item.fileName),
+                  docKind: 'certificate' as const,
+                  docLang: item.lang,
                 }))
               : [];
 
