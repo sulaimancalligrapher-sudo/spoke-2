@@ -564,7 +564,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             }`}
           >
             <span>🎬</span>
-            <span className="truncate">الفيديو والتصحيح</span>
+            <span className="truncate">{tr('stats_tab_video', 'الفيديو والتصحيح')}</span>
           </button>
         </div>
 
@@ -1169,7 +1169,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             <div className="grid grid-cols-3 gap-3 mb-5">
               <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
                 <span className="text-[11px] text-slate-400 font-medium block mb-1">
-                  الدروس المنجزة
+                  {tr('stats_video_done', 'الدروس المنجزة')}
                 </span>
                 <span className="text-2xl font-bold font-cairo text-slate-800 tabular-nums">
                   {totalVideoDone}
@@ -1178,7 +1178,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
               <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-3 text-center">
                 <span className="text-[11px] text-indigo-700 font-medium block mb-1">
-                  تم تصحيحها
+                  {tr('stats_video_graded', 'تم تصحيحها')}
                 </span>
                 <span className="text-2xl font-bold font-cairo text-indigo-800 tabular-nums">
                   {totalVideoGraded}
@@ -1187,7 +1187,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
               <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-3 text-center">
                 <span className="text-[11px] text-emerald-700 font-medium block mb-1">
-                  معدل أسئلة الفيديو
+                  {tr('stats_video_quiz_avg', 'معدل أسئلة الفيديو')}
                 </span>
                 <span className="text-2xl font-bold font-cairo text-emerald-800 tabular-nums">
                   {avgVideoQuiz}%
@@ -1197,7 +1197,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
             <div className="flex items-center justify-between mb-2">
               <h4 className="text-xs font-bold text-slate-700">
-                تفاصيل درجات الفيديو وتصحيح المعلم (الصورة والصوت):
+                {tr('stats_video_details_title', 'تفاصيل درجات الفيديو وتصحيح المعلم (الصورة والصوت):')}
               </h4>
               {onOpenVideoCorrection && (
                 <button
@@ -1208,7 +1208,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                   }}
                   className="text-xs font-extrabold text-indigo-700 hover:underline cursor-pointer"
                 >
-                  فتح سجل التصحيحات الكامل
+                  {tr('stats_video_open_full_btn', 'فتح سجل التصحيحات الكامل')}
                 </button>
               )}
             </div>
@@ -1216,7 +1216,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5">
               {videoCorrectionRows.length === 0 ? (
                 <div className="text-center py-12 text-slate-400 text-xs">
-                  لا توجد دروس فيديو تفاعلي مكتملة أو مصحّحة حتى الآن.
+                  {tr('stats_video_empty', 'لا توجد دروس فيديو تفاعلي مكتملة أو مصحّحة حتى الآن.')}
                 </div>
               ) : (
                 videoCorrectionRows.map((row) => {
@@ -1242,38 +1242,56 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                             }}
                             className="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0"
                           >
-                            عرض التصحيح والملفات
+                            {tr('stats_video_view_files_btn', 'عرض التصحيح والملفات')}
                           </button>
                         )}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <div className="text-[10px] text-slate-400 font-bold">أسئلة الفيديو</div>
+                          <div className="text-[10px] text-slate-400 font-bold">
+                            {tr('stats_video_quiz_label', 'أسئلة الفيديو')}
+                          </div>
                           <div className="font-mono font-extrabold text-slate-900 tabular-nums mt-0.5">
-                            {row.quizScore !== undefined ? `${row.quizScore}%` : row.completed ? 'مكتمل' : '—'}
+                            {row.quizScore !== undefined
+                              ? `${row.quizScore}%`
+                              : row.completed
+                              ? tr('stats_video_completed_label', 'مكتمل')
+                              : '—'}
                           </div>
                         </div>
 
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <div className="text-[10px] text-emerald-700 font-bold">تصحيح الصورة</div>
+                          <div className="text-[10px] text-emerald-700 font-bold">
+                            {tr('stats_video_img_label', 'تصحيح الصورة')}
+                          </div>
                           <div className="font-extrabold text-slate-900 tabular-nums mt-0.5">
                             {imgScore !== undefined ? `${imgScore}/100` : '—'}{' '}
                             {imgSt && (
                               <span className="text-[10px] text-emerald-700">
-                                ({imgSt === 'corrected' ? 'مصحّح' : imgSt === 'retry' ? 'إعادة' : 'انتظار'})
+                                ({imgSt === 'corrected'
+                                  ? tr('stats_status_corrected', 'مصحّح')
+                                  : imgSt === 'retry'
+                                  ? tr('stats_status_retry', 'إعادة')
+                                  : tr('stats_status_pending', 'انتظار')})
                               </span>
                             )}
                           </div>
                         </div>
 
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <div className="text-[10px] text-indigo-700 font-bold">تصحيح الصوت</div>
+                          <div className="text-[10px] text-indigo-700 font-bold">
+                            {tr('stats_video_audio_label', 'تصحيح الصوت')}
+                          </div>
                           <div className="font-extrabold text-slate-900 tabular-nums mt-0.5">
                             {audScore !== undefined ? `${audScore}/100` : '—'}{' '}
                             {audSt && (
                               <span className="text-[10px] text-indigo-700">
-                                ({audSt === 'corrected' ? 'مصحّح' : audSt === 'retry' ? 'إعادة' : 'انتظار'})
+                                ({audSt === 'corrected'
+                                  ? tr('stats_status_corrected', 'مصحّح')
+                                  : audSt === 'retry'
+                                  ? tr('stats_status_retry', 'إعادة')
+                                  : tr('stats_status_pending', 'انتظار')})
                               </span>
                             )}
                           </div>
@@ -1299,7 +1317,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             onClick={onClose}
             className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
           >
-            إغلاق
+            {tr('stats_close_btn', 'إغلاق')}
           </button>
         </div>
       </div>

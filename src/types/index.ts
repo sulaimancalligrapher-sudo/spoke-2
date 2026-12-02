@@ -680,6 +680,8 @@ export interface PortalContentItem {
   startDateEn?: string;
   startDateTh?: string;
   instructor?: string;
+  instructorEn?: string;
+  instructorTh?: string;
   seatsTotal?: number;
   seatsLeft?: number;
   syllabus?: string[];
@@ -717,7 +719,11 @@ export interface PortalSettingsConfig {
   socialChannels: PortalSocialChannel[];
   stage1DefaultProgramId: string;
   stage1BannerTitle: string;
+  stage1BannerTitleEn?: string;
+  stage1BannerTitleTh?: string;
   stage1BannerBody: string;
+  stage1BannerBodyEn?: string;
+  stage1BannerBodyTh?: string;
   adminNotificationEmail?: string;
   sendStudentWelcomeEmail?: boolean;
   notifyAdminTelegramOnRegister: boolean;

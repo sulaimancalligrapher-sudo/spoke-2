@@ -65,6 +65,16 @@ export const PORTAL_UI_TEXT_METADATA: { key: string; group: string; isButton?: b
   { key: 'programs_heading', group: 'قسم البرامج' },
   { key: 'programs_subheading', group: 'قسم البرامج' },
   { key: 'programs_header_btn', group: 'قسم البرامج', isButton: true },
+  { key: 'program_badge_stage1', group: 'بطاقات البرامج' },
+  { key: 'program_badge_default', group: 'بطاقات البرامج' },
+  { key: 'program_free_label', group: 'بطاقات البرامج' },
+  { key: 'program_sold_out_label', group: 'بطاقات البرامج' },
+  { key: 'program_seats_left_prefix', group: 'بطاقات البرامج' },
+  { key: 'program_seats_left_suffix', group: 'بطاقات البرامج' },
+  { key: 'program_format_online_live', group: 'بطاقات البرامج' },
+  { key: 'program_format_in_person', group: 'بطاقات البرامج' },
+  { key: 'program_format_recorded', group: 'بطاقات البرامج' },
+  { key: 'program_details_enroll_btn', group: 'بطاقات البرامج', isButton: true },
   { key: 'gallery_heading', group: 'معرض الأعمال' },
   { key: 'gallery_subheading', group: 'معرض الأعمال' },
   { key: 'videos_heading', group: 'مكتبة الفيديو' },
@@ -104,6 +114,16 @@ export const DEFAULT_PORTAL_UI_TEXTS: Record<string, PortalUiTextEntry> = {
     visible: true,
   },
   programs_header_btn: { ar: 'التسجيل الآن', en: 'Register Now', th: 'ลงทะเบียนตอนนี้', visible: true },
+  program_badge_stage1: { ar: 'المرحلة ١', en: 'Phase 1', th: 'ขั้นที่ 1', visible: true },
+  program_badge_default: { ar: 'برنامج تدريبي', en: 'Training Program', th: 'หลักสูตรอบรม', visible: true },
+  program_free_label: { ar: 'مجاني', en: 'Free', th: 'ฟรี', visible: true },
+  program_sold_out_label: { ar: 'مكتمل', en: 'Full', th: 'เต็มแล้ว', visible: true },
+  program_seats_left_prefix: { ar: 'متبقي', en: 'Only', th: 'เหลืออีก', visible: true },
+  program_seats_left_suffix: { ar: 'مقعد', en: 'seats left', th: 'ที่นั่ง', visible: true },
+  program_format_online_live: { ar: 'عن بُعد مباشر', en: 'Live Online', th: 'เรียนสดออนไลน์', visible: true },
+  program_format_in_person: { ar: 'حضوري', en: 'In-Person', th: 'เรียนในสถานที่', visible: true },
+  program_format_recorded: { ar: 'مسجل', en: 'Recorded', th: 'วิดีโอบันทึก', visible: true },
+  program_details_enroll_btn: { ar: 'التفاصيل والتسجيل', en: 'Program Details & Enroll', th: 'รายละเอียดและสมัครเรียน', visible: true },
   gallery_heading: { ar: 'معرض الأعمال والصور', en: 'Showcase Gallery', th: 'แกลเลอรีผลงาน', visible: true },
   gallery_subheading: {
     ar: 'نماذج خطية مختارة ولقطات من مسيرة التعليم والتدريب',
@@ -624,6 +644,8 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       startDateEn: it.startDateEn ? String(it.startDateEn).trim() : undefined,
       startDateTh: it.startDateTh ? String(it.startDateTh).trim() : undefined,
       instructor: it.instructor ? String(it.instructor).trim() : undefined,
+      instructorEn: it.instructorEn ? String(it.instructorEn).trim() : undefined,
+      instructorTh: it.instructorTh ? String(it.instructorTh).trim() : undefined,
       seatsTotal:
         it.seatsTotal !== undefined && it.seatsTotal !== null ? Math.max(0, Number(it.seatsTotal) || 0) : undefined,
       seatsLeft:
@@ -662,7 +684,16 @@ export function isPortalUiButtonVisible(settings: PortalSettingsConfig, key: str
 
 export function getLocalizedPortalSetting(
   settings: PortalSettingsConfig,
-  field: 'academyName' | 'academyTagline' | 'heroTitle' | 'heroSubtitle' | 'announcementText' | 'storeSlotTitle' | 'storeSlotNote',
+  field:
+    | 'academyName'
+    | 'academyTagline'
+    | 'heroTitle'
+    | 'heroSubtitle'
+    | 'announcementText'
+    | 'storeSlotTitle'
+    | 'storeSlotNote'
+    | 'stage1BannerTitle'
+    | 'stage1BannerBody',
   lang: SupportedLang
 ): string {
   if (lang === 'en') {
@@ -680,7 +711,7 @@ export function getLocalizedPortalSetting(
 
 export function getLocalizedItemField(
   item: PortalContentItem,
-  field: 'title' | 'subtitle' | 'description' | 'badgeText' | 'linkLabel' | 'metaPrimary' | 'metaSecondary' | 'duration' | 'startDate',
+  field: 'title' | 'subtitle' | 'description' | 'badgeText' | 'linkLabel' | 'metaPrimary' | 'metaSecondary' | 'duration' | 'startDate' | 'instructor',
   lang: SupportedLang
 ): string {
   if (lang === 'en') {

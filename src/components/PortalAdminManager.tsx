@@ -31,6 +31,7 @@ import {
   Hash,
   Loader2,
   Send,
+  Sparkles,
 } from 'lucide-react';
 import {
   PortalContentItem,
@@ -66,6 +67,7 @@ import {
 } from '../utils/portalSheets';
 import { getDirectImageUrl } from '../utils/mediaUrl';
 import { sanitizeExternalUrl } from '../utils/googleSheets';
+import { translateBatchWithAI, translateSingleWithAI } from '../utils/translations';
 
 interface PortalAdminManagerProps {
   portalData: PortalPublicData;
@@ -93,8 +95,9 @@ const QUESTION_TYPE_LABELS: Record<RegistrationQuestionType, string> = {
   file: 'رفع ملف / صورة (Google Drive + كاميرا)',
 };
 
-const CONTENT_SECTION_LABELS: Record<'about' | 'gallery' | 'videos', string> = {
+const CONTENT_SECTION_LABELS: Record<'about' | 'programs' | 'gallery' | 'videos', string> = {
   about: 'عن المؤسسة والمميزات',
+  programs: 'البرامج والمسارات التعليمية',
   gallery: 'معرض الأعمال والصور',
   videos: 'مكتبة الفيديو التعريفية',
 };
@@ -187,7 +190,9 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     courseClassrooms.filter((c) => c.programId === progId);
 
   // Translation section filter state
-  const [transItemSection, setTransItemSection] = useState<'about' | 'gallery' | 'videos'>('about');
+  const [transItemSection, setTransItemSection] = useState<'about' | 'programs' | 'gallery' | 'videos'>('about');
+  const [translatingPortalKey, setTranslatingPortalKey] = useState<string | null>(null);
+  const [batchTranslatingPortal, setBatchTranslatingPortal] = useState(false);
 
   // Clipboard copy badges
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -447,6 +452,242 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
       ...portalData,
       items: portalData.items.map((it) => (it.id === itemId ? { ...it, ...patch } : it)),
     });
+  };
+
+  const PORTAL_SETTINGS_TR_ROWS = useMemo(
+    () =>
+      [
+        { label: 'اسم المؤسسة / الأكاديمية', arKey: 'academyName', enKey: 'academyNameEn', thKey: 'academyNameTh' },
+        { label: 'نص صورة الواجهة الرئيسية (Tagline)', arKey: 'academyTagline', enKey: 'academyTaglineEn', thKey: 'academyTaglineTh' },
+        { label: 'العنوان الرئيسي (Hero Title)', arKey: 'heroTitle', enKey: 'heroTitleEn', thKey: 'heroTitleTh' },
+        { label: 'النص الترحيبي (Hero Subtitle)', arKey: 'heroSubtitle', enKey: 'heroSubtitleEn', thKey: 'heroSubtitleTh' },
+        { label: 'نص شريط التنبيه العلوي', arKey: 'announcementText', enKey: 'announcementTextEn', thKey: 'announcementTextTh' },
+        { label: 'عنوان بانر المرحلة التمهيدية (للمشترك)', arKey: 'stage1BannerTitle', enKey: 'stage1BannerTitleEn', thKey: 'stage1BannerTitleTh' },
+        { label: 'نص بانر المرحلة التمهيدية (للمشترك)', arKey: 'stage1BannerBody', enKey: 'stage1BannerBodyEn', thKey: 'stage1BannerBodyTh' },
+      ] as const,
+    []
+  );
+
+  const missingPortalTrCount = useMemo(() => {
+    let missing = 0;
+    PORTAL_UI_TEXT_METADATA.forEach((m) => {
+      const e = portalData.settings.uiTexts?.[m.key];
+      if (e?.ar?.trim() && (!e.en?.trim() || !e.th?.trim())) missing++;
+    });
+    PORTAL_SETTINGS_TR_ROWS.forEach((r) => {
+      const ar = String((portalData.settings as any)[r.arKey] || '').trim();
+      const en = String((portalData.settings as any)[r.enKey] || '').trim();
+      const th = String((portalData.settings as any)[r.thKey] || '').trim();
+      if (ar && (!en || !th)) missing++;
+    });
+    portalData.items.forEach((it) => {
+      const pairs: [keyof PortalContentItem, keyof PortalContentItem, keyof PortalContentItem][] = [
+        ['title', 'titleEn', 'titleTh'],
+        ['subtitle', 'subtitleEn', 'subtitleTh'],
+        ['badgeText', 'badgeTextEn', 'badgeTextTh'],
+        ['description', 'descriptionEn', 'descriptionTh'],
+        ['linkLabel', 'linkLabelEn', 'linkLabelTh'],
+        ['metaPrimary', 'metaPrimaryEn', 'metaPrimaryTh'],
+        ['metaSecondary', 'metaSecondaryEn', 'metaSecondaryTh'],
+        ['duration', 'durationEn', 'durationTh'],
+        ['startDate', 'startDateEn', 'startDateTh'],
+        ['instructor', 'instructorEn', 'instructorTh'],
+      ];
+      pairs.forEach(([arK, enK, thK]) => {
+        const ar = String(it[arK] || '').trim();
+        const en = String(it[enK] || '').trim();
+        const th = String(it[thK] || '').trim();
+        if (ar && (!en || !th)) missing++;
+      });
+      (it.syllabus || []).forEach((line, idx) => {
+        if (line?.trim() && (!it.syllabusEn?.[idx]?.trim() || !it.syllabusTh?.[idx]?.trim())) {
+          missing++;
+        }
+      });
+    });
+    return missing;
+  }, [portalData, PORTAL_SETTINGS_TR_ROWS]);
+
+  const handleTranslateUiText = async (uiKey: string, sourceText: string) => {
+    if (!sourceText.trim()) return;
+    setTranslatingPortalKey(`ui_${uiKey}`);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      const cur = portalData.settings.uiTexts?.[uiKey];
+      updateUiTextEntry(uiKey, {
+        ar: cur?.ar || sourceText,
+        en: res.en || cur?.en || '',
+        th: res.th || cur?.th || '',
+      });
+    } finally {
+      setTranslatingPortalKey(null);
+    }
+  };
+
+  const handleTranslateSettingRow = async (arKey: string, enKey: string, thKey: string, sourceText: string) => {
+    if (!sourceText.trim()) return;
+    setTranslatingPortalKey(`set_${arKey}`);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      updateSettings({
+        [enKey]: res.en || (portalData.settings as any)[enKey] || '',
+        [thKey]: res.th || (portalData.settings as any)[thKey] || '',
+      } as any);
+    } finally {
+      setTranslatingPortalKey(null);
+    }
+  };
+
+  const handleTranslateItemField = async (
+    item: PortalContentItem,
+    arKey: keyof PortalContentItem,
+    enKey: keyof PortalContentItem,
+    thKey: keyof PortalContentItem
+  ) => {
+    const sourceText = String(item[arKey] || '').trim();
+    if (!sourceText) return;
+    setTranslatingPortalKey(`item_${item.id}_${String(arKey)}`);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      updateItemTranslationField(item.id, {
+        [enKey]: res.en || (item[enKey] as string) || '',
+        [thKey]: res.th || (item[thKey] as string) || '',
+      } as any);
+    } finally {
+      setTranslatingPortalKey(null);
+    }
+  };
+
+  const handleTranslateItemSyllabus = async (item: PortalContentItem) => {
+    const lines = item.syllabus || [];
+    const queue = lines
+      .map((line, idx) => ({ id: `syl_${idx}`, text: (line || '').trim() }))
+      .filter((q) => Boolean(q.text));
+    if (queue.length === 0) return;
+    setTranslatingPortalKey(`item_${item.id}_syllabus`);
+    try {
+      const res = await translateBatchWithAI(queue, geminiApiKey);
+      const nextEn = lines.map((l, idx) => res[`syl_${idx}`]?.en || item.syllabusEn?.[idx] || '');
+      const nextTh = lines.map((l, idx) => res[`syl_${idx}`]?.th || item.syllabusTh?.[idx] || '');
+      updateItemTranslationField(item.id, {
+        syllabusEn: nextEn,
+        syllabusTh: nextTh,
+      });
+    } finally {
+      setTranslatingPortalKey(null);
+    }
+  };
+
+  const handleBatchTranslateMissingPortal = async () => {
+    const queue: { id: string; text: string }[] = [];
+    PORTAL_UI_TEXT_METADATA.forEach((m) => {
+      const e = portalData.settings.uiTexts?.[m.key];
+      if (e?.ar?.trim() && (!e.en?.trim() || !e.th?.trim())) {
+        queue.push({ id: `ui::${m.key}`, text: e.ar.trim() });
+      }
+    });
+    PORTAL_SETTINGS_TR_ROWS.forEach((r) => {
+      const ar = String((portalData.settings as any)[r.arKey] || '').trim();
+      const en = String((portalData.settings as any)[r.enKey] || '').trim();
+      const th = String((portalData.settings as any)[r.thKey] || '').trim();
+      if (ar && (!en || !th)) {
+        queue.push({ id: `set::${r.arKey}`, text: ar });
+      }
+    });
+    const itemPairs: [keyof PortalContentItem, keyof PortalContentItem, keyof PortalContentItem][] = [
+      ['title', 'titleEn', 'titleTh'],
+      ['subtitle', 'subtitleEn', 'subtitleTh'],
+      ['badgeText', 'badgeTextEn', 'badgeTextTh'],
+      ['description', 'descriptionEn', 'descriptionTh'],
+      ['linkLabel', 'linkLabelEn', 'linkLabelTh'],
+      ['metaPrimary', 'metaPrimaryEn', 'metaPrimaryTh'],
+      ['metaSecondary', 'metaSecondaryEn', 'metaSecondaryTh'],
+      ['duration', 'durationEn', 'durationTh'],
+      ['startDate', 'startDateEn', 'startDateTh'],
+      ['instructor', 'instructorEn', 'instructorTh'],
+    ];
+    portalData.items.forEach((it) => {
+      itemPairs.forEach(([arK, enK, thK]) => {
+        const ar = String(it[arK] || '').trim();
+        const en = String(it[enK] || '').trim();
+        const th = String(it[thK] || '').trim();
+        if (ar && (!en || !th)) {
+          queue.push({ id: `it::${it.id}::${String(arK)}`, text: ar });
+        }
+      });
+      (it.syllabus || []).forEach((line, idx) => {
+        if (line?.trim() && (!it.syllabusEn?.[idx]?.trim() || !it.syllabusTh?.[idx]?.trim())) {
+          queue.push({ id: `syl::${it.id}::${idx}`, text: line.trim() });
+        }
+      });
+    });
+
+    if (queue.length === 0) {
+      setBanner({ success: true, text: 'جميع نصوص البوابة العامة والبرامج مترجمة بالفعل!' });
+      return;
+    }
+
+    setBatchTranslatingPortal(true);
+    try {
+      const results: Record<string, { th: string; en: string }> = {};
+      for (let i = 0; i < queue.length; i += 20) {
+        const partial = await translateBatchWithAI(queue.slice(i, i + 20), geminiApiKey);
+        Object.assign(results, partial);
+      }
+
+      const nextUiTexts = { ...(portalData.settings.uiTexts || {}) };
+      PORTAL_UI_TEXT_METADATA.forEach((m) => {
+        const tr = results[`ui::${m.key}`];
+        if (tr && nextUiTexts[m.key]) {
+          nextUiTexts[m.key] = {
+            ...nextUiTexts[m.key],
+            en: nextUiTexts[m.key].en?.trim() || tr.en || '',
+            th: nextUiTexts[m.key].th?.trim() || tr.th || '',
+          };
+        }
+      });
+
+      const nextSettings: any = { ...portalData.settings, uiTexts: nextUiTexts };
+      PORTAL_SETTINGS_TR_ROWS.forEach((r) => {
+        const tr = results[`set::${r.arKey}`];
+        if (tr) {
+          nextSettings[r.enKey] = String(nextSettings[r.enKey] || '').trim() || tr.en || '';
+          nextSettings[r.thKey] = String(nextSettings[r.thKey] || '').trim() || tr.th || '';
+        }
+      });
+
+      const nextItems = portalData.items.map((it) => {
+        const patch: any = {};
+        itemPairs.forEach(([arK, enK, thK]) => {
+          const tr = results[`it::${it.id}::${String(arK)}`];
+          if (tr) {
+            patch[enK] = String(it[enK] || '').trim() || tr.en || '';
+            patch[thK] = String(it[thK] || '').trim() || tr.th || '';
+          }
+        });
+        if (Array.isArray(it.syllabus) && it.syllabus.length > 0) {
+          patch.syllabusEn = it.syllabus.map(
+            (_, idx) => it.syllabusEn?.[idx]?.trim() || results[`syl::${it.id}::${idx}`]?.en || ''
+          );
+          patch.syllabusTh = it.syllabus.map(
+            (_, idx) => it.syllabusTh?.[idx]?.trim() || results[`syl::${it.id}::${idx}`]?.th || ''
+          );
+        }
+        return { ...it, ...patch };
+      });
+
+      onUpdatePortalData({
+        ...portalData,
+        settings: nextSettings,
+        items: nextItems,
+      });
+      setBanner({
+        success: true,
+        text: `تمت ترجمة ${Object.keys(results).length} نصاً تلقائياً بالذكاء الاصطناعي. اضغط «حفظ ومزامنة الترجمات في الشيت» للاعتماد.`,
+      });
+    } finally {
+      setBatchTranslatingPortal(false);
+    }
   };
 
   const moveSectionOrder = (idx: number, delta: number) => {
@@ -2597,32 +2838,50 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
          ================================================================ */}
       {subTab === 'translations' && (
         <div className="space-y-5">
-          {/* Save Banner */}
+          {/* Save Banner + Batch AI Translate */}
           <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">
-                قسم الترجمة والتحكم الكامل بنصوص وأزرار البوابة العامة
+                قسم الترجمة والتحكم الكامل بنصوص وأزرار البوابة العامة والبرامج
               </h3>
               <p className="text-xs text-slate-500">
-                خاص بالبوابة العامة فقط — يمكنك إظهار أو إخفاء أي زر وتعديل نصوصه بالعربية
-                والإنجليزية والتايلندية في مكان واحد.
+                خاص بالبوابة العامة وبطاقات البرامج — يمكنك إظهار أو إخفاء أي زر وتعديل نصوصه وترجمتها بالذكاء الاصطناعي في مكان واحد.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => handleSavePortal()}
-              disabled={busy}
-              className="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{busy ? 'جاري الحفظ...' : 'حفظ ومزامنة الترجمات في الشيت'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={batchTranslatingPortal || missingPortalTrCount === 0}
+                onClick={handleBatchTranslateMissingPortal}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {batchTranslatingPortal ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {batchTranslatingPortal
+                    ? 'جاري الترجمة بالذكاء الاصطناعي...'
+                    : `ترجمة الناقص بالذكاء الاصطناعي (${missingPortalTrCount})`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSavePortal()}
+                disabled={busy}
+                className="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{busy ? 'جاري الحفظ...' : 'حفظ ومزامنة الترجمات في الشيت'}</span>
+              </button>
+            </div>
           </div>
 
           {/* 1. Static UI Buttons & Headings (uiTexts) */}
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
             <h4 className="text-sm font-extrabold text-slate-900 pb-2 border-b border-slate-100">
-              1. نصوص وأزرار الواجهة الرئيسية (إظهار / إخفاء + ترجمة)
+              1. نصوص وأزرار الواجهة الرئيسية وبطاقات البرامج (إظهار / إخفاء + ترجمة)
             </h4>
 
             <div className="space-y-2.5">
@@ -2634,6 +2893,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                   visible: true,
                 };
                 const isVis = entry.visible !== false;
+                const isAiBusy = translatingPortalKey === `ui_${meta.key}`;
                 return (
                   <div
                     key={meta.key}
@@ -2652,18 +2912,33 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => updateUiTextEntry(meta.key, { visible: !isVis })}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                          isVis
-                            ? 'bg-emerald-100 text-emerald-900'
-                            : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {isVis ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                        <span>{isVis ? 'ظاهر' : 'مخفي'}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!entry.ar?.trim() || isAiBusy}
+                          onClick={() => handleTranslateUiText(meta.key, entry.ar)}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          {isAiBusy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3 h-3" />
+                          )}
+                          <span>ترجمة تلقائية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateUiTextEntry(meta.key, { visible: !isVis })}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                            isVis
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {isVis ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span>{isVis ? 'ظاهر' : 'مخفي'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -2696,89 +2971,77 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
             </div>
           </div>
 
-          {/* 2. Academy Identity & Hero Texts Translations */}
+          {/* 2. Academy Identity, Hero & Stage 1 Banner Translations */}
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
             <h4 className="text-sm font-extrabold text-slate-900 pb-2 border-b border-slate-100">
-              2. ترجمة بيانات الهوية والقسم الترحيبي وشريط التنبيه
+              2. ترجمة بيانات الهوية والقسم الترحيبي والمرحلة التمهيدية
             </h4>
 
             <div className="space-y-3">
-              {(
-                [
-                  {
-                    label: 'اسم المؤسسة / الأكاديمية',
-                    arKey: 'academyName',
-                    enKey: 'academyNameEn',
-                    thKey: 'academyNameTh',
-                  },
-                  {
-                    label: 'نص صورة الواجهة الرئيسية (Tagline)',
-                    arKey: 'academyTagline',
-                    enKey: 'academyTaglineEn',
-                    thKey: 'academyTaglineTh',
-                  },
-                  {
-                    label: 'العنوان الرئيسي (Hero Title)',
-                    arKey: 'heroTitle',
-                    enKey: 'heroTitleEn',
-                    thKey: 'heroTitleTh',
-                  },
-                  {
-                    label: 'النص الترحيبي (Hero Subtitle)',
-                    arKey: 'heroSubtitle',
-                    enKey: 'heroSubtitleEn',
-                    thKey: 'heroSubtitleTh',
-                  },
-                  {
-                    label: 'نص شريط التنبيه العلوي',
-                    arKey: 'announcementText',
-                    enKey: 'announcementTextEn',
-                    thKey: 'announcementTextTh',
-                  },
-                ] as const
-              ).map((row) => (
-                <div
-                  key={row.arKey}
-                  className="p-3 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-1.5"
-                >
-                  <div className="text-xs font-extrabold text-slate-800">{row.label}</div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={(portalData.settings as any)[row.arKey] || ''}
-                      onChange={(e) => updateSettings({ [row.arKey]: e.target.value } as any)}
-                      placeholder="العربية"
-                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                    />
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={(portalData.settings as any)[row.enKey] || ''}
-                      onChange={(e) => updateSettings({ [row.enKey]: e.target.value } as any)}
-                      placeholder="English"
-                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={(portalData.settings as any)[row.thKey] || ''}
-                      onChange={(e) => updateSettings({ [row.thKey]: e.target.value } as any)}
-                      placeholder="ภาษาไทย"
-                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                    />
+              {PORTAL_SETTINGS_TR_ROWS.map((row) => {
+                const arVal = String((portalData.settings as any)[row.arKey] || '');
+                const isBusyRow = translatingPortalKey === `set_${row.arKey}`;
+                return (
+                  <div
+                    key={row.arKey}
+                    className="p-3 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-slate-800">{row.label}</div>
+                      <button
+                        type="button"
+                        disabled={!arVal.trim() || isBusyRow}
+                        onClick={() =>
+                          handleTranslateSettingRow(row.arKey, row.enKey, row.thKey, arVal)
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        {isBusyRow ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3 h-3" />
+                        )}
+                        <span>ترجمة تلقائية</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={arVal}
+                        onChange={(e) => updateSettings({ [row.arKey]: e.target.value } as any)}
+                        placeholder="العربية"
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={(portalData.settings as any)[row.enKey] || ''}
+                        onChange={(e) => updateSettings({ [row.enKey]: e.target.value } as any)}
+                        placeholder="English"
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={(portalData.settings as any)[row.thKey] || ''}
+                        onChange={(e) => updateSettings({ [row.thKey]: e.target.value } as any)}
+                        placeholder="ภาษาไทย"
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
-          {/* 3. Dynamic Cards Translations */}
+          {/* 3. Dynamic Cards & Programs Translations */}
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <h4 className="text-sm font-extrabold text-slate-900">
-                3. ترجمة البطاقات والأزرار داخل الأقسام
+                3. ترجمة البطاقات والبرامج والأزرار داخل الأقسام (محتوى_البوابة_العامة)
               </h4>
               <div className="flex flex-wrap gap-1.5">
-                {(['about', 'gallery', 'videos'] as const).map((secKey) => (
+                {(['about', 'programs', 'gallery', 'videos'] as const).map((secKey) => (
                   <button
                     key={secKey}
                     type="button"
@@ -2795,111 +3058,170 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               {portalData.items
                 .filter((it) => it.section === transItemSection)
-                .map((it) => (
-                  <div
-                    key={it.id}
-                    className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5"
-                  >
-                    <div className="text-xs font-extrabold text-emerald-900">{it.title}</div>
+                .map((it) => {
+                  const baseFieldRows: {
+                    label: string;
+                    arKey: keyof PortalContentItem;
+                    enKey: keyof PortalContentItem;
+                    thKey: keyof PortalContentItem;
+                    enPh: string;
+                    thPh: string;
+                    alwaysShow?: boolean;
+                  }[] = [
+                    { label: 'العنوان', arKey: 'title', enKey: 'titleEn', thKey: 'titleTh', enPh: 'Title (EN)', thPh: 'ชื่อเรื่อง (TH)', alwaysShow: true },
+                    { label: 'العنوان الفرعي', arKey: 'subtitle', enKey: 'subtitleEn', thKey: 'subtitleTh', enPh: 'Subtitle (EN)', thPh: 'คำบรรยายย่อย (TH)', alwaysShow: it.section === 'programs' },
+                    { label: 'الوسم / الشارة', arKey: 'badgeText', enKey: 'badgeTextEn', thKey: 'badgeTextTh', enPh: 'Badge (EN)', thPh: 'ป้ายกำกับ (TH)', alwaysShow: it.section === 'programs' },
+                    { label: 'الوصف التفصيلي', arKey: 'description', enKey: 'descriptionEn', thKey: 'descriptionTh', enPh: 'Description (EN)', thPh: 'รายละเอียด (TH)', alwaysShow: true },
+                    { label: 'نص الزر على البطاقة', arKey: 'linkLabel', enKey: 'linkLabelEn', thKey: 'linkLabelTh', enPh: 'Button Label (EN)', thPh: 'ข้อความปุ่ม (TH)', alwaysShow: true },
+                    { label: 'تفصيل 1', arKey: 'metaPrimary', enKey: 'metaPrimaryEn', thKey: 'metaPrimaryTh', enPh: 'Meta 1 (EN)', thPh: 'ข้อมูล 1 (TH)' },
+                    { label: 'تفصيل 2', arKey: 'metaSecondary', enKey: 'metaSecondaryEn', thKey: 'metaSecondaryTh', enPh: 'Meta 2 (EN)', thPh: 'ข้อมูล 2 (TH)' },
+                    ...(it.section === 'programs'
+                      ? [
+                          { label: 'المدة الزمنية للبرنامج', arKey: 'duration' as const, enKey: 'durationEn' as const, thKey: 'durationTh' as const, enPh: 'Duration (EN)', thPh: 'ระยะเวลา (TH)', alwaysShow: true },
+                          { label: 'تاريخ البدء', arKey: 'startDate' as const, enKey: 'startDateEn' as const, thKey: 'startDateTh' as const, enPh: 'Start Date (EN)', thPh: 'วันเริ่มเรียน (TH)', alwaysShow: true },
+                          { label: 'اسم المدرب / المشرف', arKey: 'instructor' as const, enKey: 'instructorEn' as const, thKey: 'instructorTh' as const, enPh: 'Instructor (EN)', thPh: 'ผู้สอน (TH)', alwaysShow: true },
+                        ]
+                      : []),
+                  ];
 
-                    {/* Title EN/TH */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        value={it.title}
-                        onChange={(e) => updateItemTranslationField(it.id, { title: e.target.value })}
-                        placeholder="العنوان (AR)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                      />
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={it.titleEn || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { titleEn: e.target.value })
-                        }
-                        placeholder="Title (EN)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={it.titleTh || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { titleTh: e.target.value })
-                        }
-                        placeholder="ชื่อเรื่อง (TH)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                    </div>
+                  const isSylBusy = translatingPortalKey === `item_${it.id}_syllabus`;
 
-                    {/* Description EN/TH */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        value={it.description}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { description: e.target.value })
-                        }
-                        placeholder="الوصف (AR)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={it.descriptionEn || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { descriptionEn: e.target.value })
-                        }
-                        placeholder="Description (EN)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={it.descriptionTh || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { descriptionTh: e.target.value })
-                        }
-                        placeholder="รายละเอียด (TH)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                    </div>
+                  return (
+                    <div
+                      key={it.id}
+                      className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200/60">
+                        <div className="text-xs font-extrabold text-emerald-900">{it.title}</div>
+                        {it.slug && (
+                          <span className="text-[10px] font-mono text-slate-400">{it.slug}</span>
+                        )}
+                      </div>
 
-                    {/* Button Label EN/TH */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        value={it.linkLabel || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { linkLabel: e.target.value })
+                      {baseFieldRows.map((fr) => {
+                        const arVal = String(it[fr.arKey] || '');
+                        const enVal = String(it[fr.enKey] || '');
+                        const thVal = String(it[fr.thKey] || '');
+                        if (!fr.alwaysShow && !arVal.trim() && !enVal.trim() && !thVal.trim()) {
+                          return null;
                         }
-                        placeholder="نص الزر (AR)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={it.linkLabelEn || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { linkLabelEn: e.target.value })
-                        }
-                        placeholder="Button Label (EN)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={it.linkLabelTh || ''}
-                        onChange={(e) =>
-                          updateItemTranslationField(it.id, { linkLabelTh: e.target.value })
-                        }
-                        placeholder="ข้อความปุ่ม (TH)"
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                      />
+                        const isBusyField = translatingPortalKey === `item_${it.id}_${String(fr.arKey)}`;
+                        return (
+                          <div key={String(fr.arKey)} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-600">{fr.label}</span>
+                              <button
+                                type="button"
+                                disabled={!arVal.trim() || isBusyField}
+                                onClick={() => handleTranslateItemField(it, fr.arKey, fr.enKey, fr.thKey)}
+                                className="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                              >
+                                {isBusyField ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Sparkles className="w-3 h-3" />
+                                )}
+                                <span>ترجمة</span>
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                value={arVal}
+                                onChange={(e) =>
+                                  updateItemTranslationField(it.id, { [fr.arKey]: e.target.value } as any)
+                                }
+                                placeholder={`${fr.label} (AR)`}
+                                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                              />
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={enVal}
+                                onChange={(e) =>
+                                  updateItemTranslationField(it.id, { [fr.enKey]: e.target.value } as any)
+                                }
+                                placeholder={fr.enPh}
+                                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={thVal}
+                                onChange={(e) =>
+                                  updateItemTranslationField(it.id, { [fr.thKey]: e.target.value } as any)
+                                }
+                                placeholder={fr.thPh}
+                                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {it.section === 'programs' && Array.isArray(it.syllabus) && it.syllabus.length > 0 && (
+                        <div className="pt-2 border-t border-slate-200/70 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-extrabold text-slate-700">
+                              محاور البرنامج (سطر لكل محور)
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isSylBusy}
+                              onClick={() => handleTranslateItemSyllabus(it)}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                            >
+                              {isSylBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-3 h-3" />
+                              )}
+                              <span>ترجمة المحاور تلقائياً</span>
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            <textarea
+                              rows={3}
+                              value={(it.syllabus || []).join('\n')}
+                              onChange={(e) =>
+                                updateItemTranslationField(it.id, {
+                                  syllabus: e.target.value.split('\n'),
+                                })
+                              }
+                              placeholder="المحاور بالعربية (سطر لكل محور)"
+                              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                            />
+                            <textarea
+                              rows={3}
+                              dir="ltr"
+                              value={(it.syllabusEn || []).join('\n')}
+                              onChange={(e) =>
+                                updateItemTranslationField(it.id, {
+                                  syllabusEn: e.target.value.split('\n'),
+                                })
+                              }
+                              placeholder="Syllabus items (EN, one per line)"
+                              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                            />
+                            <textarea
+                              rows={3}
+                              value={(it.syllabusTh || []).join('\n')}
+                              onChange={(e) =>
+                                updateItemTranslationField(it.id, {
+                                  syllabusTh: e.target.value.split('\n'),
+                                })
+                              }
+                              placeholder="เนื้อหาหลักสูตร (TH, 1 บรรทัดต่อข้อ)"
+                              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
             </div>
           </div>
         </div>

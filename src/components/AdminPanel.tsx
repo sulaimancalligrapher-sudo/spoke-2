@@ -124,6 +124,7 @@ import {
   DEFAULT_DRIVE_AUDIO_FOLDER_ID,
   STUDENT_AUDIO_DRIVE_FOLDER_ID,
   fetchAllSubmissionsFromSheet,
+  HomeUiTextsMap,
 } from '../utils/googleSheets';
 import { speakArabicBrowser, playUniversalArabicStream, playCustomAudio, stopAllAudio, blobToBase64 } from '../utils/arabicAudio';
 import { normalizeMediaUrl, getDirectImageUrl, getDirectAudioUrl } from '../utils/mediaUrl';
@@ -193,6 +194,8 @@ interface AdminPanelProps {
   onUpdateHomeContentBlocks?: (blocks: HomeContentBlock[]) => void;
   homeNavbarControls?: HomeNavbarControls;
   onUpdateHomeNavbarControls?: (controls: HomeNavbarControls) => void;
+  homeUiTexts?: HomeUiTextsMap;
+  onUpdateHomeUiTexts?: (next: HomeUiTextsMap) => void;
   pdfSettings?: PdfReportSettings;
   onUpdatePdfSettings?: (next: PdfReportSettings) => void;
   homeLogoUrl?: string;
@@ -310,6 +313,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateHomeContentBlocks,
   homeNavbarControls,
   onUpdateHomeNavbarControls,
+  homeUiTexts,
+  onUpdateHomeUiTexts,
   pdfSettings,
   onUpdatePdfSettings,
   homeLogoUrl,
@@ -3136,6 +3141,8 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             onUpdateBlocks={(next) => onUpdateHomeContentBlocks?.(next)}
             navbarControls={homeNavbarControls}
             onUpdateNavbarControls={(next) => onUpdateHomeNavbarControls?.(next)}
+            homeUiTexts={homeUiTexts}
+            onUpdateHomeUiTexts={onUpdateHomeUiTexts}
             webhookUrl={sheetsConfig.webhookUrl}
             geminiApiKey={geminiApiKey}
             coursePrograms={
@@ -3143,6 +3150,8 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
                 courseSchedule || createEmptyCourseSchedule()
               ).programs
             }
+            courseSchedule={courseSchedule}
+            onUpdateCourseSchedule={onUpdateCourseSchedule}
           />
         )}
 

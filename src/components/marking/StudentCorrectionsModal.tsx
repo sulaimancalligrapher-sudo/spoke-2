@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { TeacherCorrectionRecord } from '../../types';
 import { dedupeMediaUrls, getAlternativeAudioUrls, getDirectImageUrl } from '../../utils/mediaUrl';
+import {
+  DEFAULT_TRANSLATIONS,
+  SupportedLang,
+  TranslationItem,
+  getTranslatedString,
+} from '../../utils/translations';
 import { CorrectionVideoPlayer } from './CorrectionVideoPlayer';
 
 interface StudentCorrectionsModalProps {
@@ -23,14 +29,9 @@ interface StudentCorrectionsModalProps {
   studentName: string;
   corrections: TeacherCorrectionRecord[];
   onRefresh: () => Promise<void> | void;
+  currentLang?: SupportedLang;
+  translations?: TranslationItem[];
 }
-
-const EXERCISE_LABELS: Record<TeacherCorrectionRecord['exerciseType'], string> = {
-  writing: 'تمرين الكتابة',
-  pronunciation: 'تمرين النطق',
-  video: 'فيديو تفاعلي',
-  dictation: 'تمرين الإملاء',
-};
 
 export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = ({
   isOpen,
@@ -39,10 +40,21 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
   studentName,
   corrections,
   onRefresh,
+  currentLang = 'ar',
+  translations,
 }) => {
   const [refreshing, setRefreshing] = useState(false);
+  const tr = (key: string, fallback: string) =>
+    getTranslatedString(key, currentLang, translations || DEFAULT_TRANSLATIONS, fallback);
 
   if (!isOpen) return null;
+
+  const exerciseLabels: Record<TeacherCorrectionRecord['exerciseType'], string> = {
+    writing: tr('corr_type_writing', 'تمرين الكتابة'),
+    pronunciation: tr('corr_type_pronunciation', 'تمرين النطق'),
+    video: tr('corr_type_video', 'فيديو تفاعلي'),
+    dictation: tr('corr_type_dictation', 'تمرين الإملاء'),
+  };
 
   const handleRefreshClick = async () => {
     setRefreshing(true);
@@ -58,9 +70,10 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      dir={currentLang === 'ar' ? 'rtl' : 'ltr'}
       className="fixed inset-0 z-[110] bg-slate-950/70 backdrop-blur-xs overflow-y-auto flex items-start sm:items-center justify-center p-2.5 sm:p-5 font-cairo"
     >
-      <div className="my-auto bg-slate-50 rounded-3xl max-w-3xl lg:max-w-4xl w-full max-h-[calc(100dvh-16px)] sm:max-h-[88dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden text-right">
+      <div className="my-auto bg-slate-50 rounded-3xl max-w-3xl lg:max-w-4xl w-full max-h-[calc(100dvh-16px)] sm:max-h-[88dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden text-start">
         {/* Header */}
         <header className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
@@ -69,10 +82,11 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
             </div>
             <div>
               <h2 className="text-base font-extrabold text-slate-900">
-                تصحيحات وملاحظات المعلم
+                {tr('corr_modal_title', 'تصحيحات وملاحظات المعلم')}
               </h2>
               <div className="text-xs text-slate-500 font-semibold">
-                {studentName} {studentId ? `· #${studentId}` : ''} · {corrections.length} تصحيح
+                {studentName} {studentId ? `· #${studentId}` : ''} · {corrections.length}{' '}
+                {tr('corr_count_suffix', 'تصحيح')}
               </div>
             </div>
           </div>
@@ -85,14 +99,14 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>تحديث</span>
+              <span>{tr('corr_refresh_btn', 'تحديث')}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
               className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-              title="إغلاق"
+              title={tr('corr_close_btn', 'إغلاق')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -105,10 +119,13 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
             <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
               <MessageSquare className="w-8 h-8 text-slate-400 mx-auto" />
               <div className="text-sm font-extrabold text-slate-800">
-                لا توجد تصحيحات محفوظة من المعلم بعد
+                {tr('corr_empty_title', 'لا توجد تصحيحات محفوظة من المعلم بعد')}
               </div>
               <p className="text-xs text-slate-500">
-                عند قيام المعلم بتصحيح واجباتك وإرسال الملاحظات أو الفيديو، ستظهر جميعها هنا مع إشعار تيليغرام.
+                {tr(
+                  'corr_empty_desc',
+                  'عند قيام المعلم بتصحيح واجباتك وإرسال الملاحظات أو الفيديو، ستظهر جميعها هنا مع إشعار تيليغرام.'
+                )}
               </p>
             </div>
           ) : (
@@ -145,11 +162,13 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                         {c.lessonSubject} — {c.itemTitle}
                       </div>
                       <div className="text-[11px] text-slate-500 font-semibold flex flex-wrap items-center gap-2 mt-0.5">
-                        <span>{EXERCISE_LABELS[c.exerciseType] || c.exerciseType}</span>
+                        <span>{exerciseLabels[c.exerciseType] || c.exerciseType}</span>
                         {c.teacherName && (
                           <>
                             <span>·</span>
-                            <span>المعلم: {c.teacherName}</span>
+                            <span>
+                              {tr('corr_teacher_prefix', 'المعلم:')} {c.teacherName}
+                            </span>
                           </>
                         )}
                         {c.updatedAt && (
@@ -186,10 +205,10 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                         <span>
                           {c.ratingLabel ||
                             (c.status === 'corrected'
-                              ? 'مصحّح'
+                              ? tr('corr_status_corrected', 'مصحّح')
                               : c.status === 'retry'
-                              ? 'مطلوب إعادة المحاولة'
-                              : 'قيد المراجعة')}
+                              ? tr('corr_status_retry', 'مطلوب إعادة المحاولة')
+                              : tr('corr_status_pending', 'قيد المراجعة'))}
                         </span>
                       </span>
                     </div>
@@ -201,10 +220,10 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                       <span className="text-4xl leading-none select-none">{c.stickerSymbol}</span>
                       <div>
                         <div className="text-sm font-extrabold text-slate-900">
-                          {c.stickerLabel || 'تقييم المعلم'}
+                          {c.stickerLabel || tr('corr_sticker_default_title', 'تقييم المعلم')}
                         </div>
                         <div className="text-[11px] font-semibold text-amber-900">
-                          ملصق خاص من المعلم على هذا الواجب
+                          {tr('corr_sticker_subtitle', 'ملصق خاص من المعلم على هذا الواجب')}
                         </div>
                       </div>
                     </div>
@@ -223,8 +242,8 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                         <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
                         <span>
                           {allImages.length > 1
-                            ? `صور تصحيح المعلم (${allImages.length}):`
-                            : 'صورة تصحيح المعلم:'}
+                            ? `${tr('corr_img_multi', 'صور تصحيح المعلم')} (${allImages.length}):`
+                            : tr('corr_img_single', 'صورة تصحيح المعلم:')}
                         </span>
                       </div>
                       <div
@@ -239,7 +258,7 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                           >
                             <img
                               src={getDirectImageUrl(imgUrl)}
-                              alt={`تصحيح المعلم ${idx + 1}`}
+                              alt={`${tr('corr_img_single', 'صورة تصحيح المعلم')} ${idx + 1}`}
                               className="w-full max-h-72 object-contain"
                             />
                             <div className="px-3 py-1.5 bg-white border-t border-slate-100 flex justify-end">
@@ -249,7 +268,7 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                                 rel="noopener noreferrer"
                                 className="text-[11px] font-bold text-emerald-700 underline inline-flex items-center gap-1"
                               >
-                                <span>فتح بحجم كامل</span>
+                                <span>{tr('corr_open_full', 'فتح بحجم كامل')}</span>
                                 <ExternalLink className="w-3 h-3" />
                               </a>
                             </div>
@@ -266,8 +285,8 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                         <Volume2 className="w-3.5 h-3.5" />
                         <span>
                           {allAudios.length > 1
-                            ? `ملاحظات المعلم الصوتية (${allAudios.length}):`
-                            : 'ملاحظة المعلم الصوتية:'}
+                            ? `${tr('corr_audio_multi', 'ملاحظات المعلم الصوتية')} (${allAudios.length}):`
+                            : tr('corr_audio_single', 'ملاحظة المعلم الصوتية:')}
                         </span>
                       </div>
                       <div className="space-y-1.5">
@@ -296,8 +315,8 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                         <Video className="w-3.5 h-3.5 text-indigo-600" />
                         <span>
                           {allVideos.length > 1
-                            ? `فيديوهات الشرح والتصحيح (${allVideos.length}):`
-                            : 'فيديو الشرح والتصحيح:'}
+                            ? `${tr('corr_video_multi', 'فيديوهات الشرح والتصحيح')} (${allVideos.length}):`
+                            : tr('corr_video_single', 'فيديو الشرح والتصحيح:')}
                         </span>
                       </div>
                       <div
@@ -311,7 +330,11 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                           <CorrectionVideoPlayer
                             key={`${vidUrl}-${idx}`}
                             url={vidUrl}
-                            label={allVideos.length > 1 ? `فيديو التصحيح #${idx + 1}` : 'فيديو التصحيح'}
+                            label={
+                              allVideos.length > 1
+                                ? `${tr('corr_video_label', 'فيديو التصحيح')} #${idx + 1}`
+                                : tr('corr_video_label', 'فيديو التصحيح')
+                            }
                             hideExternalLink
                           />
                         ))}

@@ -29,6 +29,7 @@ import {
   Search,
   Loader2,
   RotateCcw,
+  Building2,
 } from 'lucide-react';
 import { HomeBlockType, HomeContentBlock, HomeNavbarControls, HomeSlideItem } from '../types';
 import {
@@ -52,7 +53,13 @@ import {
   translateBatchWithAI,
   translateSingleWithAI,
 } from '../utils/translations';
-import { CourseProgram, PROGRAM_COLOR_META } from '../utils/courseSchedule';
+import {
+  CourseClassroom,
+  CourseProgram,
+  CourseScheduleData,
+  PROGRAM_COLOR_META,
+  saveCourseScheduleToSheets,
+} from '../utils/courseSchedule';
 import { getDirectImageUrl } from '../utils/mediaUrl';
 import { getPlayableVideoInfo } from '../video/videoSheets';
 
@@ -298,8 +305,12 @@ export const HomeContentShowcase: React.FC<{
   activeProgramId?: string;
   programsList?: CourseProgram[];
   lang?: SupportedLang;
-}> = ({ blocks, activeProgramId, lang = 'ar' }) => {
-  const uiTexts = useMemo(() => extractHomeUiTexts(blocks), [blocks]);
+  uiTexts?: HomeUiTextsMap;
+}> = ({ blocks, activeProgramId, lang = 'ar', uiTexts: externalUiTexts }) => {
+  const uiTexts = useMemo(
+    () => externalUiTexts || extractHomeUiTexts(blocks),
+    [externalUiTexts, blocks]
+  );
 
   const activeBlocks = useMemo(
     () =>
@@ -528,8 +539,12 @@ interface HomeContentAdminManagerProps {
   onUpdateBlocks: (next: HomeContentBlock[]) => void;
   navbarControls?: HomeNavbarControls;
   onUpdateNavbarControls?: (next: HomeNavbarControls) => void;
+  homeUiTexts?: HomeUiTextsMap;
+  onUpdateHomeUiTexts?: (next: HomeUiTextsMap) => void;
   webhookUrl: string;
   coursePrograms?: CourseProgram[];
+  courseSchedule?: CourseScheduleData;
+  onUpdateCourseSchedule?: (next: CourseScheduleData) => void;
   geminiApiKey?: string;
 }
 
@@ -538,21 +553,42 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
   onUpdateBlocks,
   navbarControls = DEFAULT_HOME_NAVBAR_CONTROLS,
   onUpdateNavbarControls,
+  homeUiTexts: externalHomeUiTexts,
+  onUpdateHomeUiTexts,
   webhookUrl,
   coursePrograms = [],
+  courseSchedule,
+  onUpdateCourseSchedule,
   geminiApiKey,
 }) => {
   const userBlocks = useMemo(() => stripSystemHomeBlocks(blocks), [blocks]);
   const [innerTab, setInnerTab] = useState<'content' | 'translations'>('content');
-  const [homeUiTexts, setHomeUiTexts] = useState<HomeUiTextsMap>(() => getLocalHomeUiTexts());
+  const [homeUiTexts, setHomeUiTexts] = useState<HomeUiTextsMap>(
+    () => externalHomeUiTexts || getLocalHomeUiTexts()
+  );
   const [trFilter, setTrFilter] = useState<'all' | 'missing' | 'variable' | 'static'>('all');
+  const [staticGroupFilter, setStaticGroupFilter] = useState<string>('all');
   const [trSearch, setTrSearch] = useState('');
   const [translatingKey, setTranslatingKey] = useState<string | null>(null);
   const [batchTranslating, setBatchTranslating] = useState(false);
+  const [scheduleDirty, setScheduleDirty] = useState(false);
+
+  const programsList: CourseProgram[] = useMemo(
+    () => (courseSchedule?.programs && courseSchedule.programs.length > 0 ? courseSchedule.programs : coursePrograms),
+    [courseSchedule, coursePrograms]
+  );
+  const classroomsList: CourseClassroom[] = useMemo(
+    () => courseSchedule?.classrooms || [],
+    [courseSchedule]
+  );
 
   useEffect(() => {
-    setHomeUiTexts(extractHomeUiTexts(blocks));
-  }, [blocks]);
+    if (externalHomeUiTexts) {
+      setHomeUiTexts(externalHomeUiTexts);
+    } else {
+      setHomeUiTexts(extractHomeUiTexts(blocks));
+    }
+  }, [externalHomeUiTexts, blocks]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [blockType, setBlockType] = useState<HomeBlockType>('announcement');
@@ -750,13 +786,26 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
     setStatusBanner(null);
     try {
       saveLocalHomeUiTexts(homeUiTexts);
+      onUpdateHomeUiTexts?.(homeUiTexts);
       const payloadBlocks = mergeHomeNavbarControlsIntoBlocks(userBlocks, navbarControls, homeUiTexts);
       const res = await saveHomeContentToSheets(webhookUrl, payloadBlocks);
       if (res.needsScriptUpdate) setScriptSupported(false);
       else if (res.cloudSaved) setScriptSupported(true);
+
+      let schedMsg = '';
+      if (scheduleDirty && courseSchedule && webhookUrl?.trim().startsWith('http')) {
+        try {
+          const schedRes = await saveCourseScheduleToSheets(webhookUrl, courseSchedule);
+          if (schedRes.success) {
+            setScheduleDirty(false);
+            schedMsg = ' (تمت مزامنة ترجمات البرامج والفصول أيضاً)';
+          }
+        } catch {}
+      }
+
       setStatusBanner({
         type: res.cloudSaved ? 'success' : res.needsScriptUpdate ? 'warn' : 'error',
-        message: res.message,
+        message: `${res.message}${schedMsg}`,
       });
     } finally {
       setIsSaving(false);
@@ -788,6 +837,8 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
         onUpdateBlocks(cleanBlocks);
         onUpdateNavbarControls?.(extractedControls);
         setHomeUiTexts(extractedUi);
+        saveLocalHomeUiTexts(extractedUi);
+        onUpdateHomeUiTexts?.(extractedUi);
         setStatusBanner({
           type: 'success',
           message: `تم جلب ${cleanBlocks.length} عناصر وإعدادات الشريط العلوي من ورقة «محتوى_الرئيسية» بنجاح!`,
@@ -853,8 +904,70 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
         },
       };
       saveLocalHomeUiTexts(next);
+      onUpdateHomeUiTexts?.(next);
       return next;
     });
+  };
+
+  const updateProgramTrField = (
+    programId: string,
+    patch: Partial<Pick<CourseProgram, 'name' | 'nameTh' | 'nameEn' | 'welcomeTitle' | 'welcomeTitleTh' | 'welcomeTitleEn' | 'welcomeMessage' | 'welcomeMessageTh' | 'welcomeMessageEn'>>
+  ) => {
+    if (!courseSchedule || !onUpdateCourseSchedule) return;
+    const nextProgs = (courseSchedule.programs || []).map((p) =>
+      p.id === programId ? { ...p, ...patch } : p
+    );
+    onUpdateCourseSchedule({ ...courseSchedule, programs: nextProgs });
+    setScheduleDirty(true);
+  };
+
+  const updateClassroomTrField = (
+    classroomId: string,
+    patch: Partial<Pick<CourseClassroom, 'name' | 'nameTh' | 'nameEn'>>
+  ) => {
+    if (!courseSchedule || !onUpdateCourseSchedule) return;
+    const nextCls = (courseSchedule.classrooms || []).map((c) =>
+      c.id === classroomId ? { ...c, ...patch } : c
+    );
+    onUpdateCourseSchedule({ ...courseSchedule, classrooms: nextCls });
+    setScheduleDirty(true);
+  };
+
+  const handleTranslateProgramField = async (
+    progId: string,
+    sourceText: string,
+    thField: 'nameTh' | 'welcomeTitleTh' | 'welcomeMessageTh',
+    enField: 'nameEn' | 'welcomeTitleEn' | 'welcomeMessageEn'
+  ) => {
+    if (!sourceText.trim() || !courseSchedule || !onUpdateCourseSchedule) return;
+    const key = `prog_${progId}_${thField}`;
+    setTranslatingKey(key);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      const prog = (courseSchedule.programs || []).find((p) => p.id === progId);
+      updateProgramTrField(progId, {
+        [thField]: res.th || prog?.[thField] || '',
+        [enField]: res.en || prog?.[enField] || '',
+      } as any);
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
+
+  const handleTranslateClassroomName = async (clsId: string, sourceText: string) => {
+    if (!sourceText.trim() || !courseSchedule || !onUpdateCourseSchedule) return;
+    const key = `cls_${clsId}_name`;
+    setTranslatingKey(key);
+    try {
+      const res = await translateSingleWithAI(sourceText, geminiApiKey);
+      const cls = (courseSchedule.classrooms || []).find((c) => c.id === clsId);
+      updateClassroomTrField(clsId, {
+        nameTh: res.th || cls?.nameTh || '',
+        nameEn: res.en || cls?.nameEn || '',
+      });
+    } finally {
+      setTranslatingKey(null);
+    }
   };
 
   const missingHomeTrCount = useMemo(() => {
@@ -868,12 +981,22 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
         if (sl.caption?.trim() && (!sl.captionTh?.trim() || !sl.captionEn?.trim())) missing++;
       });
     });
+    if (courseSchedule && onUpdateCourseSchedule) {
+      programsList.forEach((p) => {
+        if (p.name?.trim() && (!p.nameTh?.trim() || !p.nameEn?.trim())) missing++;
+        if (p.welcomeTitle?.trim() && (!p.welcomeTitleTh?.trim() || !p.welcomeTitleEn?.trim())) missing++;
+        if (p.welcomeMessage?.trim() && (!p.welcomeMessageTh?.trim() || !p.welcomeMessageEn?.trim())) missing++;
+      });
+      classroomsList.forEach((c) => {
+        if (c.name?.trim() && (!c.nameTh?.trim() || !c.nameEn?.trim())) missing++;
+      });
+    }
     HOME_UI_TEXT_METADATA.forEach((m) => {
       const e = homeUiTexts[m.key];
       if (e?.ar?.trim() && (!e.th?.trim() || !e.en?.trim())) missing++;
     });
     return missing;
-  }, [userBlocks, homeUiTexts]);
+  }, [userBlocks, homeUiTexts, programsList, classroomsList, courseSchedule, onUpdateCourseSchedule]);
 
   const handleTranslateBlockField = async (
     blockId: string,
@@ -946,6 +1069,7 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
           },
         };
         saveLocalHomeUiTexts(next);
+        onUpdateHomeUiTexts?.(next);
         return next;
       });
     } finally {
@@ -974,6 +1098,24 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
         }
       });
     });
+    if (courseSchedule && onUpdateCourseSchedule) {
+      programsList.forEach((p) => {
+        if (p.name?.trim() && (!p.nameTh?.trim() || !p.nameEn?.trim())) {
+          queue.push({ id: `prog::${p.id}::name`, text: p.name.trim() });
+        }
+        if (p.welcomeTitle?.trim() && (!p.welcomeTitleTh?.trim() || !p.welcomeTitleEn?.trim())) {
+          queue.push({ id: `prog::${p.id}::welcomeTitle`, text: p.welcomeTitle.trim() });
+        }
+        if (p.welcomeMessage?.trim() && (!p.welcomeMessageTh?.trim() || !p.welcomeMessageEn?.trim())) {
+          queue.push({ id: `prog::${p.id}::welcomeMessage`, text: p.welcomeMessage.trim() });
+        }
+      });
+      classroomsList.forEach((c) => {
+        if (c.name?.trim() && (!c.nameTh?.trim() || !c.nameEn?.trim())) {
+          queue.push({ id: `cls::${c.id}::name`, text: c.name.trim() });
+        }
+      });
+    }
     HOME_UI_TEXT_METADATA.forEach((m) => {
       const e = homeUiTexts[m.key];
       if (e?.ar?.trim() && (!e.th?.trim() || !e.en?.trim())) {
@@ -1029,6 +1171,38 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
       });
       onUpdateBlocks(nextBlocks);
 
+      if (courseSchedule && onUpdateCourseSchedule) {
+        let changedSched = false;
+        const nextProgs = (courseSchedule.programs || []).map((p) => {
+          const nTr = results[`prog::${p.id}::name`];
+          const wtTr = results[`prog::${p.id}::welcomeTitle`];
+          const wmTr = results[`prog::${p.id}::welcomeMessage`];
+          if (nTr || wtTr || wmTr) changedSched = true;
+          return {
+            ...p,
+            nameTh: p.nameTh?.trim() || nTr?.th || '',
+            nameEn: p.nameEn?.trim() || nTr?.en || '',
+            welcomeTitleTh: p.welcomeTitleTh?.trim() || wtTr?.th || '',
+            welcomeTitleEn: p.welcomeTitleEn?.trim() || wtTr?.en || '',
+            welcomeMessageTh: p.welcomeMessageTh?.trim() || wmTr?.th || '',
+            welcomeMessageEn: p.welcomeMessageEn?.trim() || wmTr?.en || '',
+          };
+        });
+        const nextCls = (courseSchedule.classrooms || []).map((c) => {
+          const cTr = results[`cls::${c.id}::name`];
+          if (cTr) changedSched = true;
+          return {
+            ...c,
+            nameTh: c.nameTh?.trim() || cTr?.th || '',
+            nameEn: c.nameEn?.trim() || cTr?.en || '',
+          };
+        });
+        if (changedSched) {
+          onUpdateCourseSchedule({ ...courseSchedule, programs: nextProgs, classrooms: nextCls });
+          setScheduleDirty(true);
+        }
+      }
+
       setHomeUiTexts((prev) => {
         const next = { ...prev };
         HOME_UI_TEXT_METADATA.forEach((m) => {
@@ -1042,6 +1216,7 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
           }
         });
         saveLocalHomeUiTexts(next);
+        onUpdateHomeUiTexts?.(next);
         return next;
       });
 
@@ -1297,9 +1472,10 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
                   onClick={() => {
                     saveLocalHomeUiTexts(DEFAULT_HOME_UI_TEXTS);
                     setHomeUiTexts(DEFAULT_HOME_UI_TEXTS);
+                    onUpdateHomeUiTexts?.(DEFAULT_HOME_UI_TEXTS);
                     setStatusBanner({
                       type: 'success',
-                      message: 'تمت استعادة النصوص الثابتة الافتراضية لبطاقات الرئيسية.',
+                      message: 'تمت استعادة النصوص الثابتة الافتراضية لبطاقة الترحيب وبطاقات الرئيسية.',
                     });
                   }}
                   className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -1315,8 +1491,8 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
                 [
                   { id: 'all', label: 'عرض الكل' },
                   { id: 'missing', label: `ناقص ترجمة (${missingHomeTrCount})` },
-                  { id: 'variable', label: `النصوص المتغيرة (${userBlocks.length})` },
-                  { id: 'static', label: `النصوص الثابتة للواجهة (${HOME_UI_TEXT_METADATA.length})` },
+                  { id: 'variable', label: `النصوص المتغيرة والترحيب (${userBlocks.length + programsList.length})` },
+                  { id: 'static', label: `بطاقة الترحيب والأزرار الثابتة (${HOME_UI_TEXT_METADATA.length})` },
                 ] as const
               ).map((f) => (
                 <button
@@ -1334,6 +1510,146 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
               ))}
             </div>
           </div>
+
+          {/* 0. Variable Program/Classroom Names & Welcome Card Messages */}
+          {courseSchedule && onUpdateCourseSchedule && (trFilter === 'all' || trFilter === 'missing' || trFilter === 'variable') && programsList.length > 0 && (
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    ترجمة نصوص البرامج والفصول ورسائل الترحيب (بطاقة الترحيب)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    أسماء البرامج والفصول وعناوين ورسائل الترحيب المتغيرة التي تظهر داخل بطاقة الترحيب لكل مشترك.
+                  </p>
+                </div>
+                {scheduleDirty && (
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-extrabold">
+                    تعديلات غير محفوظة — اضغط حفظ
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                {programsList
+                  .filter((p) => {
+                    const q = trSearch.trim().toLowerCase();
+                    const clsForProg = classroomsList.filter((c) => c.programId === p.id);
+                    const hasMissing =
+                      (p.name?.trim() && (!p.nameTh?.trim() || !p.nameEn?.trim())) ||
+                      (p.welcomeTitle?.trim() && (!p.welcomeTitleTh?.trim() || !p.welcomeTitleEn?.trim())) ||
+                      (p.welcomeMessage?.trim() && (!p.welcomeMessageTh?.trim() || !p.welcomeMessageEn?.trim())) ||
+                      clsForProg.some((c) => c.name?.trim() && (!c.nameTh?.trim() || !c.nameEn?.trim()));
+                    if (trFilter === 'missing' && !hasMissing) return false;
+                    if (!q) return true;
+                    return [
+                      p.name, p.nameTh, p.nameEn,
+                      p.welcomeTitle, p.welcomeTitleTh, p.welcomeTitleEn,
+                      p.welcomeMessage, p.welcomeMessageTh, p.welcomeMessageEn,
+                      ...clsForProg.flatMap((c) => [c.name, c.nameTh, c.nameEn]),
+                    ]
+                      .filter(Boolean)
+                      .some((v) => String(v).toLowerCase().includes(q));
+                  })
+                  .map((prog) => {
+                    const pCol = PROGRAM_COLOR_META[prog.color || 'emerald'];
+                    const progClassrooms = classroomsList.filter((c) => c.programId === prog.id);
+                    const progFields: {
+                      label: string;
+                      arKey: 'name' | 'welcomeTitle' | 'welcomeMessage';
+                      thKey: 'nameTh' | 'welcomeTitleTh' | 'welcomeMessageTh';
+                      enKey: 'nameEn' | 'welcomeTitleEn' | 'welcomeMessageEn';
+                      multiline?: boolean;
+                    }[] = [
+                      { label: 'اسم البرنامج', arKey: 'name', thKey: 'nameTh', enKey: 'nameEn' },
+                      { label: 'عنوان رسالة الترحيب', arKey: 'welcomeTitle', thKey: 'welcomeTitleTh', enKey: 'welcomeTitleEn' },
+                      { label: 'نص رسالة الترحيب', arKey: 'welcomeMessage', thKey: 'welcomeMessageTh', enKey: 'welcomeMessageEn', multiline: true },
+                    ];
+
+                    return (
+                      <div
+                        key={prog.id}
+                        className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 space-y-3"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={`w-2.5 h-2.5 rounded-full ${pCol.dotBg}`} />
+                          <span className="text-xs font-extrabold text-slate-900">{prog.name}</span>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          {progFields.map((pf) => {
+                            const arVal = prog[pf.arKey] || '';
+                            const thVal = prog[pf.thKey] || '';
+                            const enVal = prog[pf.enKey] || '';
+                            const busyKey = `prog_${prog.id}_${pf.thKey}`;
+                            const isBusy = translatingKey === busyKey;
+                            return (
+                              <div key={pf.arKey} className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-extrabold text-slate-700">{pf.label}</span>
+                                  <button
+                                    type="button"
+                                    disabled={!arVal.trim() || isBusy}
+                                    onClick={() => handleTranslateProgramField(prog.id, arVal, pf.thKey, pf.enKey)}
+                                    className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                  >
+                                    {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <AiSparkles className="w-3 h-3" />}
+                                    <span>ترجمة تلقائية</span>
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                  {pf.multiline ? (
+                                    <>
+                                      <textarea rows={2} value={arVal} onChange={(e) => updateProgramTrField(prog.id, { [pf.arKey]: e.target.value })} placeholder="العربية (AR)" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                      <textarea rows={2} dir="ltr" value={thVal} onChange={(e) => updateProgramTrField(prog.id, { [pf.thKey]: e.target.value })} placeholder="คำแปลภาษาไทย..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                      <textarea rows={2} dir="ltr" value={enVal} onChange={(e) => updateProgramTrField(prog.id, { [pf.enKey]: e.target.value })} placeholder="English translation..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      <input type="text" value={arVal} onChange={(e) => updateProgramTrField(prog.id, { [pf.arKey]: e.target.value })} placeholder="العربية (AR)" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold" />
+                                      <input type="text" dir="ltr" value={thVal} onChange={(e) => updateProgramTrField(prog.id, { [pf.thKey]: e.target.value })} placeholder="คำแปลภาษาไทย..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                      <input type="text" dir="ltr" value={enVal} onChange={(e) => updateProgramTrField(prog.id, { [pf.enKey]: e.target.value })} placeholder="English translation..." className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {progClassrooms.map((cls) => {
+                            const clsBusy = translatingKey === `cls_${cls.id}_name`;
+                            return (
+                              <div key={cls.id} className="p-3 rounded-xl bg-teal-50/50 border border-teal-200/80 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-extrabold text-teal-900 inline-flex items-center gap-1.5">
+                                    <Building2 className="w-3.5 h-3.5" />
+                                    <span>اسم الفصل: {cls.name}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={!cls.name?.trim() || clsBusy}
+                                    onClick={() => handleTranslateClassroomName(cls.id, cls.name)}
+                                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                  >
+                                    {clsBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <AiSparkles className="w-3 h-3" />}
+                                    <span>ترجمة تلقائية</span>
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                  <input type="text" value={cls.name || ''} onChange={(e) => updateClassroomTrField(cls.id, { name: e.target.value })} placeholder="اسم الفصل (AR)" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold" />
+                                  <input type="text" dir="ltr" value={cls.nameTh || ''} onChange={(e) => updateClassroomTrField(cls.id, { nameTh: e.target.value })} placeholder="ชื่อห้องเรียน (TH)" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                  <input type="text" dir="ltr" value={cls.nameEn || ''} onChange={(e) => updateClassroomTrField(cls.id, { nameEn: e.target.value })} placeholder="Classroom Name (EN)" className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           {/* 1. Variable Blocks Translations */}
           {(trFilter === 'all' || trFilter === 'missing' || trFilter === 'variable') && (
@@ -1587,29 +1903,51 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
             </div>
           )}
 
-          {/* 2. Static Home Showcase UI Translations */}
+          {/* 2. Static Home Showcase & Welcome Card UI Translations */}
           {(trFilter === 'all' || trFilter === 'missing' || trFilter === 'static') && (
             <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">
-                    النصوص الثابتة لبطاقات الصفحة الرئيسية
+                    نصوص بطاقة الترحيب وأزرار الواجهة الثابتة
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    تسميات أزرار الفتح والتنقل والشرائح الظاهرة للطلاب داخل بطاقات المحتوى.
+                    جميع نصوص بطاقة الترحيب العلوية وأزرارها، بالإضافة إلى تسميات بطاقات المحتوى الرئيسية.
                   </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: 'الكل' },
+                    { id: 'بطاقة الترحيب', label: 'بطاقة الترحيب' },
+                    { id: 'أزرار بطاقة الترحيب', label: 'أزرار بطاقة الترحيب' },
+                    { id: 'بطاقات المحتوى', label: 'بطاقات المحتوى' },
+                  ].map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => setStaticGroupFilter(g.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer border ${
+                        staticGroupFilter === g.id
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
               <div className="space-y-2.5">
                 {HOME_UI_TEXT_METADATA.filter((meta) => {
+                  if (staticGroupFilter !== 'all' && meta.group !== staticGroupFilter) return false;
                   const e = homeUiTexts[meta.key];
                   if (trFilter === 'missing' && e?.ar?.trim() && e.th?.trim() && e.en?.trim()) {
                     return false;
                   }
                   const q = trSearch.trim().toLowerCase();
                   if (!q) return true;
-                  return [meta.labelAr, meta.key, e?.ar, e?.th, e?.en]
+                  return [meta.labelAr, meta.group, meta.key, e?.ar, e?.th, e?.en]
                     .filter(Boolean)
                     .some((v) => String(v).toLowerCase().includes(q));
                 }).map((meta) => {
@@ -1621,9 +1959,16 @@ export const HomeContentAdminManager: React.FC<HomeContentAdminManagerProps> = (
                       className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-extrabold text-slate-900">{meta.labelAr}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{meta.key}</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {meta.group && (
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
+                              {meta.group}
+                            </span>
+                          )}
+                          <div>
+                            <div className="text-xs font-extrabold text-slate-900">{meta.labelAr}</div>
+                            <div className="text-[10px] text-slate-400 font-mono">{meta.key}</div>
+                          </div>
                         </div>
                         <button
                           type="button"

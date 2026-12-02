@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   Globe,
   LogIn,
@@ -27,7 +28,7 @@ import {
 } from '../../utils/storeSheets';
 import { getDirectImageUrl } from '../../utils/mediaUrl';
 import { getSavedPortalBotUsername } from '../../utils/portalSheets';
-import type { SupportedLang } from '../../utils/translations';
+import { LANGUAGE_OPTIONS, type SupportedLang } from '../../utils/translations';
 import {
   getLocalizedStoreProductName,
   getLocalizedStoreSetting,
@@ -88,11 +89,24 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   const [selectedProgram, setSelectedProgram] = useState<PortalContentItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(initialToast || null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setCart(getLocalStoreCart());
   }, []);
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [langMenuOpen]);
 
   React.useEffect(() => {
     if (!initialToast) return;
@@ -254,8 +268,8 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             </button>
           </div>
 
-          {/* Zone 2: Store Nav */}
-          <nav className="hidden md:flex items-center gap-5 text-sm font-bold text-slate-600">
+          {/* Zone 2: Store Nav (Desktop lg+) */}
+          <nav className="hidden lg:flex items-center gap-5 text-sm font-bold text-slate-600">
             <button
               type="button"
               onClick={() => {
@@ -283,34 +297,61 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             </button>
           </nav>
 
-          {/* Zone 3: Language Switcher + Student Login + Cart Button */}
+          {/* Zone 3: Language Icon Dropdown (lg+) + Student Login (lg+) + Cart Button + Responsive Menu (<lg) */}
           <div className="flex items-center gap-2 shrink-0">
-            <div
-              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-extrabold"
-              role="group"
-              aria-label="Language"
-            >
-              <Globe className="w-3.5 h-3.5 text-slate-400 mx-1 hidden sm:block" />
-              {(['ar', 'th', 'en'] as const).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => handleChangeLang(code)}
-                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                    activeLang === code
-                      ? 'bg-emerald-800 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+            {/* Desktop Icon-Only Language Dropdown */}
+            <div className="relative hidden lg:inline-block" ref={langMenuRef}>
+              <button
+                type="button"
+                onClick={() => setLangMenuOpen((v) => !v)}
+                aria-label="Language"
+                title={
+                  LANGUAGE_OPTIONS.find((opt) => opt.code === activeLang)?.nativeName || 'Language'
+                }
+                aria-expanded={langMenuOpen}
+                className="w-10 h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <Globe className="w-4 h-4 text-emerald-800" />
+              </button>
+
+              {langMenuOpen && (
+                <div
+                  className={`absolute ${
+                    activeLang === 'ar' ? 'left-0' : 'right-0'
+                  } mt-1.5 w-40 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1 z-50`}
                 >
-                  {code === 'ar' ? 'AR' : code === 'th' ? 'TH' : 'EN'}
-                </button>
-              ))}
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const isSelected = opt.code === activeLang;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => {
+                          handleChangeLang(opt.code);
+                          setLangMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-emerald-50 text-emerald-950 font-extrabold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-base leading-none">{opt.flag}</span>
+                          <span>{opt.nativeName}</span>
+                        </div>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <button
               type="button"
               onClick={onOpenStudentLogin}
-              className="hidden sm:inline-flex px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold items-center gap-1.5 cursor-pointer"
+              className="hidden lg:inline-flex px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold items-center gap-1.5 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 text-emerald-700" />
               <span>{tUi('nav_student_portal')}</span>
@@ -334,7 +375,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-700 cursor-pointer"
+              className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-700 cursor-pointer"
               aria-label={tUi('menu_label')}
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -342,45 +383,86 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           </div>
         </div>
 
-        {/* Mobile Drawer */}
+        {/* Mobile & Tablet Drawer (<lg): Sections + Student Portal + Language Selector */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-2">
+          <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('store');
+                    window.location.hash = '#store';
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                    activeView === 'store'
+                      ? 'bg-emerald-800 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {tUi('nav_store')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('orders');
+                    window.location.hash = '#store-orders';
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    activeView === 'orders'
+                      ? 'bg-emerald-800 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <PackageSearch className="w-3.5 h-3.5" />
+                  <span>{tUi('nav_orders')}</span>
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
-                  setActiveView('store');
                   setMobileMenuOpen(false);
+                  onOpenStudentLogin();
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                  activeView === 'store' ? 'bg-emerald-800 text-white' : 'bg-slate-100 text-slate-700'
-                }`}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {tUi('nav_store')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveView('orders');
-                  setMobileMenuOpen(false);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                  activeView === 'orders' ? 'bg-emerald-800 text-white' : 'bg-slate-100 text-slate-700'
-                }`}
-              >
-                {tUi('nav_orders')}
+                <LogIn className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{tUi('nav_student_portal')}</span>
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenStudentLogin();
-              }}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
-            >
-              {tUi('nav_student_portal')}
-            </button>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                <Globe className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Language</span>
+              </span>
+              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                {LANGUAGE_OPTIONS.map((opt) => {
+                  const isSelected = opt.code === activeLang;
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => {
+                        handleChangeLang(opt.code);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-emerald-800 text-white'
+                          : 'text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      <span>{opt.flag}</span>
+                      <span>{opt.nativeName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </header>

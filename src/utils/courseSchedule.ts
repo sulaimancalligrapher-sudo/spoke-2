@@ -203,11 +203,34 @@ export interface CourseProgram {
   nameEn?: string;
   description?: string;
   welcomeTitle?: string;
+  welcomeTitleTh?: string;
+  welcomeTitleEn?: string;
   welcomeMessage?: string;
+  welcomeMessageTh?: string;
+  welcomeMessageEn?: string;
   color?: ProgramColorKey;
   isDefault?: boolean;
   settings: CourseScheduleSettings;
   createdAt?: string;
+}
+
+export function getLocalizedProgramWelcome(
+  prog: Pick<CourseProgram, 'welcomeTitle' | 'welcomeTitleTh' | 'welcomeTitleEn' | 'welcomeMessage' | 'welcomeMessageTh' | 'welcomeMessageEn'>,
+  lang: SupportedLang
+): { title: string; message: string } {
+  const title =
+    lang === 'th'
+      ? (prog.welcomeTitleTh || prog.welcomeTitle || '').trim()
+      : lang === 'en'
+      ? (prog.welcomeTitleEn || prog.welcomeTitle || '').trim()
+      : (prog.welcomeTitle || '').trim();
+  const message =
+    lang === 'th'
+      ? (prog.welcomeMessageTh || prog.welcomeMessage || '').trim()
+      : lang === 'en'
+      ? (prog.welcomeMessageEn || prog.welcomeMessage || '').trim()
+      : (prog.welcomeMessage || '').trim();
+  return { title, message };
 }
 
 export interface CourseScheduleData {
@@ -845,7 +868,11 @@ export function normalizeCourseScheduleData(raw: any): CourseScheduleData {
         nameEn: p.nameEn ? String(p.nameEn) : '',
         description: p.description !== undefined && p.description !== null ? String(p.description) : '',
         welcomeTitle: p.welcomeTitle !== undefined && p.welcomeTitle !== null ? String(p.welcomeTitle) : '',
+        welcomeTitleTh: p.welcomeTitleTh ? String(p.welcomeTitleTh) : '',
+        welcomeTitleEn: p.welcomeTitleEn ? String(p.welcomeTitleEn) : '',
         welcomeMessage: p.welcomeMessage !== undefined && p.welcomeMessage !== null ? String(p.welcomeMessage) : '',
+        welcomeMessageTh: p.welcomeMessageTh ? String(p.welcomeMessageTh) : '',
+        welcomeMessageEn: p.welcomeMessageEn ? String(p.welcomeMessageEn) : '',
         color,
         isDefault: Boolean(p.isDefault),
         settings: {

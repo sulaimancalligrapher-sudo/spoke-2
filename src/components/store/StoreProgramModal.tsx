@@ -182,11 +182,11 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                 <span>{progBadge}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatLabels[program.format || 'online_live']}</span>
-                {program.instructor && (
+                {getLocalizedItemField(program, 'instructor', lang) && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {tUi('instructor_prefix')} {program.instructor}
+                      {tUi('instructor_prefix')} {getLocalizedItemField(program, 'instructor', lang)}
                     </span>
                   </>
                 )}

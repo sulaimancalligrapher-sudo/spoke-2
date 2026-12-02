@@ -185,7 +185,15 @@ export const TranslationManager: React.FC<TranslationManagerProps> = ({
             inferredCategory = 'writing';
           } else if (item.id.startsWith('catch_') || item.id.startsWith('stats_catch_') || item.id === 'stats_tab_catch') {
             inferredCategory = 'catch';
-          } else if (item.id.startsWith('video_') || item.id === 'nav_video_btn') {
+          } else if (
+            item.id.startsWith('video_') ||
+            item.id === 'nav_video_btn' ||
+            item.id === 'stats_tab_video' ||
+            item.id.startsWith('stats_video_') ||
+            item.id.startsWith('stats_status_') ||
+            item.id === 'stats_close_btn' ||
+            item.id.startsWith('corr_')
+          ) {
             inferredCategory = 'video';
           } else if (item.id.startsWith('schedule_') || item.id.startsWith('attendance_') || item.id === 'nav_schedule_btn') {
             inferredCategory = 'schedule';

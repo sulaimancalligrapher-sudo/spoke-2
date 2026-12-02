@@ -1331,17 +1331,65 @@ export interface HomeUiTextEntry {
 
 export type HomeUiTextsMap = Record<string, HomeUiTextEntry>;
 
-export const HOME_UI_TEXT_METADATA: { key: string; labelAr: string }[] = [
-  { key: 'open_link', labelAr: 'نص زر الرابط الافتراضي (للمصادر والروابط)' },
-  { key: 'details_btn', labelAr: 'نص زر التفاصيل الافتراضي (للإعلانات)' },
-  { key: 'watch_open_link', labelAr: 'نص زر مشاهدة / فتح الرابط (للفيديو)' },
-  { key: 'intro_video_title', labelAr: 'عنوان افتراضي للفيديو التعريفي' },
-  { key: 'prev_slide', labelAr: 'وصف زر الشريحة السابقة' },
-  { key: 'next_slide', labelAr: 'وصف زر الشريحة التالية' },
-  { key: 'slide_alt_fallback', labelAr: 'النص البديل لصورة العرض' },
+export const HOME_UI_TEXT_METADATA: { key: string; labelAr: string; group?: string }[] = [
+  // بطاقة الترحيب والحضور العلوية
+  { key: 'welcome_greeting_student', labelAr: 'كلمة الترحيب قبل اسم الطالب (مثال: مرحباً)', group: 'بطاقة الترحيب' },
+  { key: 'welcome_greeting_guest', labelAr: 'عبارة الترحيب للزائر (قبل تسجيل الدخول)', group: 'بطاقة الترحيب' },
+  { key: 'welcome_stage1_badge', labelAr: 'شارة المرحلة التمهيدية في البطاقة', group: 'بطاقة الترحيب' },
+  { key: 'welcome_check_upgrade_btn', labelAr: 'زر «تحقق من الترقية» (للمرحلة التمهيدية)', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_program_ended', labelAr: 'تنبيه انتهاء البرنامج وإخفاء الجدول', group: 'بطاقة الترحيب' },
+  { key: 'welcome_live_inperson', labelAr: 'تنبيه الحضور المباشر في الفصل', group: 'بطاقة الترحيب' },
+  { key: 'welcome_live_online', labelAr: 'تنبيه حصة البث المباشر', group: 'بطاقة الترحيب' },
+  { key: 'welcome_enter_live_btn', labelAr: 'زر «دخول البث» المباشر', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_login_checkin_btn', labelAr: 'زر «دخول وتأكيد الحضور» (غير المسجل)', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_checked_in_badge', labelAr: 'شارة «تم تأكيد الحضور ✓»', group: 'بطاقة الترحيب' },
+  { key: 'welcome_checkin_btn', labelAr: 'زر «تأكيد الحضور»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_checkin_late_btn', labelAr: 'زر «تأكيد الحضور (متأخر)»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_checkin_saving', labelAr: 'نص زر «جاري التأكيد...»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_today_lessons_btn', labelAr: 'زر «درس اليوم»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_schedule_btn', labelAr: 'زر «الجدول»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_teacher_corrections_btn', labelAr: 'زر «تصحيحات المعلم»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_telegram_link_btn', labelAr: 'زر «ربط تيليغرام»', group: 'أزرار بطاقة الترحيب' },
+  { key: 'welcome_lessons_count_suffix', labelAr: 'كلمة عدد الدروس (مثال: دروس)', group: 'بطاقة الترحيب' },
+  { key: 'welcome_no_lessons_today', labelAr: 'رسالة عدم وجود دروس مجدولة لليوم', group: 'بطاقة الترحيب' },
+  { key: 'welcome_att_present', labelAr: 'حالة الحضور: حاضر', group: 'بطاقة الترحيب' },
+  { key: 'welcome_att_late', labelAr: 'حالة الحضور: متأخر', group: 'بطاقة الترحيب' },
+  { key: 'welcome_att_very_late', labelAr: 'حالة الحضور: متأخر جداً', group: 'بطاقة الترحيب' },
+  { key: 'welcome_att_absent', labelAr: 'حالة الحضور: غائب', group: 'بطاقة الترحيب' },
+  // أزرار وتسميات بطاقات المحتوى الإضافية
+  { key: 'open_link', labelAr: 'نص زر الرابط الافتراضي (للمصادر والروابط)', group: 'بطاقات المحتوى' },
+  { key: 'details_btn', labelAr: 'نص زر التفاصيل الافتراضي (للإعلانات)', group: 'بطاقات المحتوى' },
+  { key: 'watch_open_link', labelAr: 'نص زر مشاهدة / فتح الرابط (للفيديو)', group: 'بطاقات المحتوى' },
+  { key: 'intro_video_title', labelAr: 'عنوان افتراضي للفيديو التعريفي', group: 'بطاقات المحتوى' },
+  { key: 'prev_slide', labelAr: 'وصف زر الشريحة السابقة', group: 'بطاقات المحتوى' },
+  { key: 'next_slide', labelAr: 'وصف زر الشريحة التالية', group: 'بطاقات المحتوى' },
+  { key: 'slide_alt_fallback', labelAr: 'النص البديل لصورة العرض', group: 'بطاقات المحتوى' },
 ];
 
 export const DEFAULT_HOME_UI_TEXTS: HomeUiTextsMap = {
+  welcome_greeting_student: { ar: 'مرحباً', th: 'สวัสดี', en: 'Welcome,' },
+  welcome_greeting_guest: { ar: 'مرحباً بك', th: 'ยินดีต้อนรับ', en: 'Welcome' },
+  welcome_stage1_badge: { ar: 'مرحلة تمهيدية', th: 'ขั้นแนะนำเบื้องต้น', en: 'Introductory Stage' },
+  welcome_check_upgrade_btn: { ar: 'تحقق من الترقية', th: 'ตรวจสอบการอัปเกรด', en: 'Check Promotion' },
+  welcome_program_ended: { ar: 'تم إنهاء البرنامج وإخفاء الجدول والدروس', th: 'สิ้นสุดหลักสูตรแล้ว และซ่อนตารางเรียนและบทเรียน', en: 'Program ended; schedule and lessons are archived' },
+  welcome_live_inperson: { ar: 'حضور مباشر في الفصل', th: 'เข้าเรียนแบบพบผู้สอนในห้องเรียน', en: 'In-Person Classroom Session' },
+  welcome_live_online: { ar: 'حصة بث مباشر', th: 'คาบเรียนถ่ายทอดสด', en: 'Live Broadcast Class' },
+  welcome_enter_live_btn: { ar: 'دخول البث', th: 'เข้าห้องเรียนสด', en: 'Join Live Class' },
+  welcome_login_checkin_btn: { ar: 'دخول وتأكيد الحضور', th: 'เข้าสู่ระบบและเช็คชื่อ', en: 'Log In & Check In' },
+  welcome_checked_in_badge: { ar: 'تم تأكيد الحضور ✓', th: 'เช็คชื่อเข้าเรียนแล้ว ✓', en: 'Attendance Confirmed ✓' },
+  welcome_checkin_btn: { ar: 'تأكيد الحضور', th: 'ยืนยันการเข้าเรียน', en: 'Check In' },
+  welcome_checkin_late_btn: { ar: 'تأكيد الحضور (متأخر)', th: 'ยืนยันการเข้าเรียน (สาย)', en: 'Check In (Late)' },
+  welcome_checkin_saving: { ar: 'جاري التأكيد...', th: 'กำลังบันทึก...', en: 'Confirming...' },
+  welcome_today_lessons_btn: { ar: 'درس اليوم', th: 'บทเรียนวันนี้', en: "Today's Lesson" },
+  welcome_schedule_btn: { ar: 'الجدول', th: 'ตารางเรียน', en: 'Schedule' },
+  welcome_teacher_corrections_btn: { ar: 'تصحيحات المعلم', th: 'การตรวจงานจากครู', en: 'Teacher Corrections' },
+  welcome_telegram_link_btn: { ar: 'ربط تيليغرام', th: 'เชื่อมต่อ Telegram', en: 'Link Telegram' },
+  welcome_lessons_count_suffix: { ar: 'دروس', th: 'บทเรียน', en: 'lessons' },
+  welcome_no_lessons_today: { ar: 'لا توجد دروس مجدولة لهذا اليوم.', th: 'ไม่มีบทเรียนในตารางสำหรับวันนี้', en: 'No scheduled lessons for today.' },
+  welcome_att_present: { ar: 'حاضر', th: 'มาเรียน', en: 'Present' },
+  welcome_att_late: { ar: 'متأخر', th: 'มาสาย', en: 'Late' },
+  welcome_att_very_late: { ar: 'متأخر جداً', th: 'สายมาก', en: 'Very Late' },
+  welcome_att_absent: { ar: 'غائب', th: 'ขาดเรียน', en: 'Absent' },
   open_link: { ar: 'فتح الرابط', th: 'เปิดลิงก์', en: 'Open Link' },
   details_btn: { ar: 'التفاصيل', th: 'รายละเอียด', en: 'Details' },
   watch_open_link: { ar: 'مشاهدة / فتح الرابط', th: 'รับชม / เปิดลิงก์', en: 'Watch / Open Link' },
@@ -1350,6 +1398,18 @@ export const DEFAULT_HOME_UI_TEXTS: HomeUiTextsMap = {
   next_slide: { ar: 'الشريحة التالية', th: 'สไลด์ถัดไป', en: 'Next slide' },
   slide_alt_fallback: { ar: 'صورة العرض', th: 'ภาพสไลด์', en: 'Slide image' },
 };
+
+export function getHomeUiText(
+  uiTexts: HomeUiTextsMap | undefined,
+  key: string,
+  lang: 'ar' | 'th' | 'en' = 'ar'
+): string {
+  const entry = (uiTexts && uiTexts[key]) || DEFAULT_HOME_UI_TEXTS[key];
+  if (!entry) return '';
+  if (lang === 'th') return (entry.th || entry.ar || '').trim();
+  if (lang === 'en') return (entry.en || entry.ar || '').trim();
+  return (entry.ar || '').trim();
+}
 
 export const DEFAULT_HOME_NAVBAR_CONTROLS: HomeNavbarControls = {
   showLessons: false, // مخفي افتراضياً

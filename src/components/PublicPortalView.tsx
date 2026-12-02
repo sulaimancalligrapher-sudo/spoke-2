@@ -85,10 +85,10 @@ interface PublicPortalViewProps {
   highlightedProgramSlug?: string;
 }
 
-const HOME_PROGRAM_FORMAT_LABELS: Record<StoreTrainingFormat, string> = {
-  online_live: 'عن بُعد مباشر',
-  in_person: 'حضوري',
-  recorded: 'مسجل',
+const PROGRAM_FORMAT_UI_KEYS: Record<StoreTrainingFormat, string> = {
+  online_live: 'program_format_online_live',
+  in_person: 'program_format_in_person',
+  recorded: 'program_format_recorded',
 };
 
 const BrandSocialSvg: React.FC<{ iconKey: PortalSocialIconKey; iconUrl?: string; label: string }> = ({
@@ -764,18 +764,18 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
         const badgeText = getLocalizedItemField(prog, 'badgeText', currentLang);
         const metaPrimary = getLocalizedItemField(prog, 'metaPrimary', currentLang);
         const metaSecondary = getLocalizedItemField(prog, 'metaSecondary', currentLang);
+        const duration = getLocalizedItemField(prog, 'duration', currentLang);
         const priceNum = Math.max(0, Number(prog.price) || 0);
         const isFree = priceNum <= 0;
-        const formatLabel = prog.format ? HOME_PROGRAM_FORMAT_LABELS[prog.format] : '';
+        const formatLabel = prog.format
+          ? getPortalUiText(settings, PROGRAM_FORMAT_UI_KEYS[prog.format], currentLang)
+          : '';
         const seatsLeft =
           prog.seatsLeft !== undefined ? Number(prog.seatsLeft) : undefined;
+        const freeLabel = getPortalUiText(settings, 'program_free_label', currentLang);
         const buttonLabel =
           getLocalizedItemField(prog, 'linkLabel', currentLang) ||
-          (currentLang === 'en'
-            ? 'Program Details & Enroll'
-            : currentLang === 'th'
-            ? 'รายละเอียดและสมัครเรียน'
-            : 'التفاصيل والتسجيل');
+          getPortalUiText(settings, 'program_details_enroll_btn', currentLang);
 
         return (
           <article
@@ -807,7 +807,10 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                       isFirstStage ? 'text-amber-300' : 'text-emerald-800'
                     }`}
                   >
-                    {badgeText || (isFirstStage ? 'المرحلة ١' : 'برنامج تدريبي')}
+                    {badgeText ||
+                      (isFirstStage
+                        ? getPortalUiText(settings, 'program_badge_stage1', currentLang)
+                        : getPortalUiText(settings, 'program_badge_default', currentLang))}
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-lg text-xs font-extrabold tabular-nums ${
@@ -820,7 +823,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                         : 'bg-emerald-800 text-white'
                     }`}
                   >
-                    {isFree ? 'مجاني' : `${priceNum} ${currency}`}
+                    {isFree ? freeLabel : `${priceNum} ${currency}`}
                   </span>
                 </div>
 
@@ -844,24 +847,26 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                   {description}
                 </p>
 
-                {(formatLabel || prog.duration || seatsLeft !== undefined) && (
+                {(formatLabel || duration || seatsLeft !== undefined) && (
                   <div
                     className={`flex flex-wrap items-center gap-3 pt-1 text-[11px] font-bold ${
                       isFirstStage ? 'text-emerald-200/80' : 'text-slate-500'
                     }`}
                   >
                     {formatLabel && <span>{formatLabel}</span>}
-                    {(prog.duration || metaPrimary) && (
+                    {(duration || metaPrimary) && (
                       <span className="inline-flex items-center gap-1">
                         <ClockIcon className="w-3 h-3" />
-                        <span>{prog.duration || metaPrimary}</span>
+                        <span>{duration || metaPrimary}</span>
                       </span>
                     )}
                     {seatsLeft !== undefined && (
                       <span className="inline-flex items-center gap-1 tabular-nums">
                         <Users className="w-3 h-3" />
                         <span>
-                          {seatsLeft <= 0 ? 'مكتمل' : `متبقي ${seatsLeft} مقعد`}
+                          {seatsLeft <= 0
+                            ? getPortalUiText(settings, 'program_sold_out_label', currentLang)
+                            : `${getPortalUiText(settings, 'program_seats_left_prefix', currentLang)} ${seatsLeft} ${getPortalUiText(settings, 'program_seats_left_suffix', currentLang)}`}
                         </span>
                       </span>
                     )}
@@ -871,7 +876,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
             </div>
 
             <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-4 border-t border-current/10 space-y-3">
-              {!prog.duration && (metaPrimary || metaSecondary) && (
+              {!duration && (metaPrimary || metaSecondary) && (
                 <div
                   className={`text-xs font-medium flex items-center gap-2 ${
                     isFirstStage ? 'text-emerald-100/75' : 'text-slate-500'
@@ -981,7 +986,9 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                             {title}
                           </div>
                           <div className="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">
-                            {priceNum <= 0 ? 'مجاني' : `${priceNum} ${currency}`}
+                            {priceNum <= 0
+                              ? getPortalUiText(settings, 'program_free_label', currentLang)
+                              : `${priceNum} ${currency}`}
                           </div>
                         </div>
                       </button>
@@ -2045,14 +2052,26 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 }
                 return (
                   <div className="w-full h-full flex flex-col items-center justify-center text-white p-6 gap-3 text-center">
-                    <p className="text-xs text-slate-300">يمكن فتح هذا الفيديو في نافذة خارجية:</p>
+                    <p className="text-xs text-slate-300">
+                      {currentLang === 'en'
+                        ? 'This video can be opened in an external window:'
+                        : currentLang === 'th'
+                        ? 'สามารถเปิดวิดีโอนี้ในหน้าต่างภายนอกได้:'
+                        : 'يمكن فتح هذا الفيديو في نافذة خارجية:'}
+                    </p>
                     <a
                       href={sanitizeExternalUrl(rawUrl)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-xs font-bold inline-flex items-center gap-1.5"
                     >
-                      <span>فتح رابط الفيديو</span>
+                      <span>
+                        {currentLang === 'en'
+                          ? 'Open Video Link'
+                          : currentLang === 'th'
+                          ? 'เปิดลิงก์วิดีโอ'
+                          : 'فتح رابط الفيديو'}
+                      </span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
