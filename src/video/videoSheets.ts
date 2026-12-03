@@ -109,6 +109,9 @@ export type TelegramTemplateKey =
   | 'student_stage_transfer'
   | 'student_program_approved'
   | 'student_video_correction'
+  | 'student_marking_image'
+  | 'student_marking_audio'
+  | 'student_marking_full'
   | 'student_class_reminder'
   | 'student_attendance_early'
   | 'student_attendance_ontime'
@@ -219,6 +222,71 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     ],
     defaultText:
       '<b>تم تصحيح واجبك في درس: {lessonTitle}</b>\nدرجة الصورة: {imageScore}\nملاحظة المعلم: {imageNotes}\nدرجة الصوت: {audioScore}\nالتوجيه الصوتي: {audioNotes}',
+  },
+  {
+    key: 'student_marking_image',
+    audience: 'student',
+    labelAr: 'تصحيح واجب الصورة (بوابة التصحيح)',
+    descriptionAr: 'تُرسل للطالب عند حفظ تصحيح السبورة أو إضافة توضيحات مصورة/فيديو (فردي أو جماعي).',
+    defaultEnabled: true,
+    variables: [
+      { token: '{statusBadge}', label: 'حالة التصحيح' },
+      { token: '{stickerHeader}', label: 'الملصق التشجيعي' },
+      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{lessonTitle}', label: 'الدرس' },
+      { token: '{imageScore}', label: 'درجة الصورة' },
+      { token: '{imageNotes}', label: 'ملاحظة الصورة' },
+      { token: '{attachmentsNotice}', label: 'تنبيه المرفقات' },
+      { token: '{retryNotice}', label: 'تنبيه إعادة المحاولة' },
+      { token: '{teacherName}', label: 'اسم المعلم' },
+      { token: '{portalLink}', label: 'رابط الصفحة الرئيسية' },
+    ],
+    defaultText:
+      '<b>{statusBadge}</b> {stickerHeader}\nالطالب: <b>{studentName}</b>\nالدرس: <b>{lessonTitle}</b>\n🖼️ درجة الصورة: <b>{imageScore}</b>\n📝 ملاحظة المعلم: {imageNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 المعلم: {teacherName}\n{portalLink}',
+  },
+  {
+    key: 'student_marking_audio',
+    audience: 'student',
+    labelAr: 'تصحيح واجب الصوت (بوابة التصحيح)',
+    descriptionAr: 'تُرسل للطالب عند حفظ التقييم والتوجيه الصوتي (فردي أو جماعي).',
+    defaultEnabled: true,
+    variables: [
+      { token: '{statusBadge}', label: 'حالة التصحيح' },
+      { token: '{stickerHeader}', label: 'الملصق التشجيعي' },
+      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{lessonTitle}', label: 'الدرس' },
+      { token: '{audioScore}', label: 'درجة الصوت' },
+      { token: '{audioNotes}', label: 'ملاحظة الصوت' },
+      { token: '{attachmentsNotice}', label: 'تنبيه المرفقات' },
+      { token: '{retryNotice}', label: 'تنبيه إعادة المحاولة' },
+      { token: '{teacherName}', label: 'اسم المعلم' },
+      { token: '{portalLink}', label: 'رابط الصفحة الرئيسية' },
+    ],
+    defaultText:
+      '<b>{statusBadge}</b> {stickerHeader}\nالطالب: <b>{studentName}</b>\nالدرس: <b>{lessonTitle}</b>\n🎙️ درجة الصوت: <b>{audioScore}</b>\n📝 ملاحظة المعلم: {audioNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 المعلم: {teacherName}\n{portalLink}',
+  },
+  {
+    key: 'student_marking_full',
+    audience: 'student',
+    labelAr: 'التصحيح الشامل (صورة + صوت معاً)',
+    descriptionAr: 'تُرسل للطالب عند الحفظ الشامل للصورة والصوت معاً أو التصحيح الجماعي المشترك.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{statusBadge}', label: 'حالة التصحيح' },
+      { token: '{stickerHeader}', label: 'الملصق التشجيعي' },
+      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{lessonTitle}', label: 'الدرس' },
+      { token: '{imageScore}', label: 'درجة الصورة' },
+      { token: '{imageNotes}', label: 'ملاحظة الصورة' },
+      { token: '{audioScore}', label: 'درجة الصوت' },
+      { token: '{audioNotes}', label: 'ملاحظة الصوت' },
+      { token: '{attachmentsNotice}', label: 'تنبيه المرفقات' },
+      { token: '{retryNotice}', label: 'تنبيه إعادة المحاولة' },
+      { token: '{teacherName}', label: 'اسم المعلم' },
+      { token: '{portalLink}', label: 'رابط الصفحة الرئيسية' },
+    ],
+    defaultText:
+      '<b>{statusBadge}</b> {stickerHeader}\nالطالب: <b>{studentName}</b>\nالدرس: <b>{lessonTitle}</b>\n🖼️ درجة الصورة: <b>{imageScore}</b>\n📝 ملاحظة الصورة: {imageNotes}\n🎙️ درجة الصوت: <b>{audioScore}</b>\n📝 ملاحظة الصوت: {audioNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 المعلم: {teacherName}\n{portalLink}',
   },
   {
     key: 'student_class_reminder',
@@ -469,6 +537,18 @@ export const DEFAULT_STUDENT_TG_TRANSLATIONS: Partial<
   student_video_correction: {
     th: '<b>ตรวจการบ้านบทเรียน: {lessonTitle} เรียบร้อยแล้ว</b>\nคะแนนภาพ: {imageScore}\nหมายเหตุจากครู: {imageNotes}\nคะแนนเสียง: {audioScore}\nคำแนะนำเสียง: {audioNotes}',
     en: '<b>Your homework has been graded: {lessonTitle}</b>\nImage score: {imageScore}\nTeacher notes: {imageNotes}\nAudio score: {audioScore}\nAudio feedback: {audioNotes}',
+  },
+  student_marking_image: {
+    th: '<b>{statusBadge}</b> {stickerHeader}\nผู้เรียน: <b>{studentName}</b>\nบทเรียน: <b>{lessonTitle}</b>\n🖼️ คะแนนภาพ: <b>{imageScore}</b>\n📝 หมายเหตุจากครู: {imageNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 ครูผู้สอน: {teacherName}\n{portalLink}',
+    en: '<b>{statusBadge}</b> {stickerHeader}\nStudent: <b>{studentName}</b>\nLesson: <b>{lessonTitle}</b>\n🖼️ Image score: <b>{imageScore}</b>\n📝 Teacher note: {imageNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 Teacher: {teacherName}\n{portalLink}',
+  },
+  student_marking_audio: {
+    th: '<b>{statusBadge}</b> {stickerHeader}\nผู้เรียน: <b>{studentName}</b>\nบทเรียน: <b>{lessonTitle}</b>\n🎙️ คะแนนเสียง: <b>{audioScore}</b>\n📝 หมายเหตุจากครู: {audioNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 ครูผู้สอน: {teacherName}\n{portalLink}',
+    en: '<b>{statusBadge}</b> {stickerHeader}\nStudent: <b>{studentName}</b>\nLesson: <b>{lessonTitle}</b>\n🎙️ Audio score: <b>{audioScore}</b>\n📝 Teacher note: {audioNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 Teacher: {teacherName}\n{portalLink}',
+  },
+  student_marking_full: {
+    th: '<b>{statusBadge}</b> {stickerHeader}\nผู้เรียน: <b>{studentName}</b>\nบทเรียน: <b>{lessonTitle}</b>\n🖼️ คะแนนภาพ: <b>{imageScore}</b>\n📝 หมายเหตุภาพ: {imageNotes}\n🎙️ คะแนนเสียง: <b>{audioScore}</b>\n📝 หมายเหตุเสียง: {audioNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 ครูผู้สอน: {teacherName}\n{portalLink}',
+    en: '<b>{statusBadge}</b> {stickerHeader}\nStudent: <b>{studentName}</b>\nLesson: <b>{lessonTitle}</b>\n🖼️ Image score: <b>{imageScore}</b>\n📝 Image note: {imageNotes}\n🎙️ Audio score: <b>{audioScore}</b>\n📝 Audio note: {audioNotes}\n{attachmentsNotice}\n{retryNotice}\n👨‍🏫 Teacher: {teacherName}\n{portalLink}',
   },
   student_class_reminder: {
     th: '⏰ <b>แจ้งเตือนเวลาเรียน</b>\nสวัสดีคุณ {studentName} คาบเรียน <b>{sessionTitle}</b> ({programName}) จะเริ่มเวลา <b>{scheduledTime}</b> วันที่ {date}\nกรุณาเข้าสู่ระบบเพื่อยืนยันการเข้าเรียน',

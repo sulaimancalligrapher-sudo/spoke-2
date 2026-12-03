@@ -54,6 +54,7 @@ import { VideoLesson } from '../../video/videoSheets';
 import { CourseScheduleData, normalizeCourseScheduleData } from '../../utils/courseSchedule';
 import {
   buildMarkingShareUrl,
+  DEFAULT_LESSON_TG_MEDIA_PREFS,
   DEFAULT_MARKING_CONFIG,
   DEFAULT_MARKING_PRESETS,
   DEFAULT_MARKING_STICKERS,
@@ -63,6 +64,9 @@ import {
   formatPresetInsertText,
   getLocalMarkingConfig,
   getStickerLabelForLanguage,
+  LessonTelegramMediaPrefs,
+  loadLessonTelegramMediaPrefs,
+  saveLessonTelegramMediaPrefs,
   saveMarkingCorrectionToSheets,
   translateMarkingText,
 } from '../../utils/markingSheets';
@@ -212,6 +216,9 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
 
   const [fAllowRetry, setFAllowRetry] = useState<boolean>(false);
   const [fSendTelegram, setFSendTelegram] = useState<boolean>(true);
+  const [fTgMediaPrefs, setFTgMediaPrefs] = useState<LessonTelegramMediaPrefs>({
+    ...DEFAULT_LESSON_TG_MEDIA_PREFS,
+  });
   const [targetLang, setTargetLang] = useState<MarkingTargetLang>(() => {
     try {
       const saved = localStorage.getItem('faseeh_marking_target_lang_v1');
@@ -557,6 +564,8 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
     setFExtraVideoUrls(dedupedVids.slice(1));
     setFAllowRetry(Boolean(c?.allowRetry));
     setFSendTelegram(markingConfig.notifyStudentOnCorrection !== false);
+    const lessonPrefKey = activeSubmission.itemTitle || activeSubmission.lessonSubject || '';
+    setFTgMediaPrefs(loadLessonTelegramMediaPrefs(lessonPrefKey));
     setHasBoardAnnotations(false);
     setHasPendingVideoRecording(false);
     videoRecorderRef.current?.resetPending();
@@ -945,6 +954,9 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
         teacherVideos: uniqueVideos,
         allowRetry: fAllowRetry || fImgStatus === 'retry',
         sendTelegram: fSendTelegram,
+        telegramIncludeExtraImages: fTgMediaPrefs.includeExtraImages,
+        telegramIncludeVideo: fTgMediaPrefs.includeVideo,
+        portalBaseUrl: markingConfig.portalBaseUrl,
         teacherName,
       });
 
@@ -1049,6 +1061,8 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
         audioLinks: fSavedAudioLinks,
         allowRetry: fAllowRetry || fAudioStatus === 'retry',
         sendTelegram: fSendTelegram,
+        telegramIncludeAudio: fTgMediaPrefs.includeAudio,
+        portalBaseUrl: markingConfig.portalBaseUrl,
         teacherName,
       });
 
@@ -1934,6 +1948,26 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                       activeSubmission.correction?.imageStatus ||
                         activeSubmission.correction?.correctedImageUrl
                     ),
+                    sendTelegram: fSendTelegram,
+                    onChangeSendTelegram: setFSendTelegram,
+                    telegramIncludeExtraImages: fTgMediaPrefs.includeExtraImages,
+                    onChangeTelegramIncludeExtraImages: (val) => {
+                      const next = { ...fTgMediaPrefs, includeExtraImages: val };
+                      setFTgMediaPrefs(next);
+                      saveLessonTelegramMediaPrefs(
+                        activeSubmission.itemTitle || activeSubmission.lessonSubject,
+                        next
+                      );
+                    },
+                    telegramIncludeVideo: fTgMediaPrefs.includeVideo,
+                    onChangeTelegramIncludeVideo: (val) => {
+                      const next = { ...fTgMediaPrefs, includeVideo: val };
+                      setFTgMediaPrefs(next);
+                      saveLessonTelegramMediaPrefs(
+                        activeSubmission.itemTitle || activeSubmission.lessonSubject,
+                        next
+                      );
+                    },
                     onTriggerVideo: () => setVideoModalTrigger((c) => c + 1),
                     onTriggerPhoto: () => setPhotoModalTrigger((c) => c + 1),
                     onTriggerUploadImage: () => extraImageUploadInputRef.current?.click(),
@@ -2315,6 +2349,28 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                     </button>
                   </div>
 
+                  <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-extrabold text-sky-950">
+                      مرفق الصوت في تيليغرام لهذا الدرس (افتراضياً للمنصة فقط):
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={fTgMediaPrefs.includeAudio}
+                        onChange={(e) => {
+                          const next = { ...fTgMediaPrefs, includeAudio: e.target.checked };
+                          setFTgMediaPrefs(next);
+                          saveLessonTelegramMediaPrefs(
+                            activeSubmission.itemTitle || activeSubmission.lessonSubject,
+                            next
+                          );
+                        }}
+                        className="accent-indigo-600"
+                      />
+                      <span>إرفاق الصوتيات في تيليغرام</span>
+                    </label>
+                  </div>
+
                   {fSavedTeacherAudios.length > 0 && (
                     <div className="p-2.5 rounded-xl bg-white border border-indigo-200 space-y-2">
                       <div className="text-[11px] font-bold text-indigo-900">
@@ -2625,6 +2681,28 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
                     <Send className="w-3.5 h-3.5 text-sky-600" />
                     <span>إشعار الطالب عبر تيليغرام</span>
                   </label>
+
+                  {fSendTelegram && (
+                    <label
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+                      title="عند عدم التحديد يُحفظ الصوت في صفحة الطالب فقط مع تذكير في تيليغرام"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={fTgMediaPrefs.includeAudio}
+                        onChange={(e) => {
+                          const next = { ...fTgMediaPrefs, includeAudio: e.target.checked };
+                          setFTgMediaPrefs(next);
+                          saveLessonTelegramMediaPrefs(
+                            activeSubmission.itemTitle || activeSubmission.lessonSubject,
+                            next
+                          );
+                        }}
+                        className="accent-indigo-600"
+                      />
+                      <span>إرفاق الصوتيات في تيليغرام</span>
+                    </label>
+                  )}
                 </div>
 
                 {(() => {

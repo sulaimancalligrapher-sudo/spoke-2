@@ -545,6 +545,7 @@ export const VideoCorrectionModal: React.FC<VideoCorrectionModalProps> = ({
                                 url={vidUrl}
                                 label={`فيديو التوضيح ${entry.teacherVideos.length > 1 ? vIdx + 1 : ''}`}
                                 hideExternalLink
+                                hideDriveSwitch
                               />
                             ))}
                           </div>

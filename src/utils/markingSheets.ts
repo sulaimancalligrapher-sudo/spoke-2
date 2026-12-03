@@ -19,6 +19,64 @@ import { DEFAULT_WATERMARK_SETTINGS } from './markingCanvasUtils';
 
 const STORAGE_KEY_MARKING_CONFIG = 'faseeh_marking_config_v1';
 const STORAGE_KEY_MARKING_CORRECTIONS_PREFIX = 'faseeh_marking_corrs_v1_';
+const STORAGE_KEY_LESSON_TG_MEDIA_PREFS = 'faseeh_marking_tg_media_prefs_v1';
+
+export interface LessonTelegramMediaPrefs {
+  includeExtraImages: boolean;
+  includeVideo: boolean;
+  includeAudio: boolean;
+}
+
+export const DEFAULT_LESSON_TG_MEDIA_PREFS: LessonTelegramMediaPrefs = {
+  includeExtraImages: false,
+  includeVideo: false,
+  includeAudio: false,
+};
+
+function normalizeLessonPrefKey(lessonKey?: string): string {
+  return String(lessonKey || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function loadLessonTelegramMediaPrefs(lessonKey?: string): LessonTelegramMediaPrefs {
+  const cleanKey = normalizeLessonPrefKey(lessonKey);
+  if (!cleanKey) return { ...DEFAULT_LESSON_TG_MEDIA_PREFS };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_LESSON_TG_MEDIA_PREFS);
+    if (!raw) return { ...DEFAULT_LESSON_TG_MEDIA_PREFS };
+    const parsed = JSON.parse(raw);
+    const entry = parsed && typeof parsed === 'object' ? parsed[cleanKey] : null;
+    if (entry && typeof entry === 'object') {
+      return {
+        includeExtraImages: entry.includeExtraImages === true,
+        includeVideo: entry.includeVideo === true,
+        includeAudio: entry.includeAudio === true,
+      };
+    }
+  } catch {}
+  return { ...DEFAULT_LESSON_TG_MEDIA_PREFS };
+}
+
+export function saveLessonTelegramMediaPrefs(
+  lessonKey: string | undefined,
+  prefs: LessonTelegramMediaPrefs
+): void {
+  const cleanKey = normalizeLessonPrefKey(lessonKey);
+  if (!cleanKey) return;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_LESSON_TG_MEDIA_PREFS);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const next = parsed && typeof parsed === 'object' ? parsed : {};
+    next[cleanKey] = {
+      includeExtraImages: Boolean(prefs.includeExtraImages),
+      includeVideo: Boolean(prefs.includeVideo),
+      includeAudio: Boolean(prefs.includeAudio),
+    };
+    localStorage.setItem(STORAGE_KEY_LESSON_TG_MEDIA_PREFS, JSON.stringify(next));
+  } catch {}
+}
 
 export const DEFAULT_MARKING_PRESETS: MarkingPresetText[] = [
   {
@@ -918,6 +976,10 @@ export async function saveMarkingCorrectionToSheets(
     audioLinks?: string[];
     allowRetry?: boolean;
     sendTelegram?: boolean;
+    telegramIncludeExtraImages?: boolean;
+    telegramIncludeVideo?: boolean;
+    telegramIncludeAudio?: boolean;
+    portalBaseUrl?: string;
     teacherName?: string;
   }
 ): Promise<{
@@ -927,10 +989,15 @@ export async function saveMarkingCorrectionToSheets(
   error?: string;
 }> {
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  const fallbackPortalUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
   const res = await callGoogleSheetsPost(url, {
     action: 'save_marking_correction',
     teacherName: payload.teacherName || 'المعلم',
-    correction: payload,
+    correction: {
+      ...payload,
+      portalBaseUrl: payload.portalBaseUrl || fallbackPortalUrl,
+    },
   });
   const raw: any = res;
   const d: any = res.data || raw;
@@ -970,6 +1037,10 @@ export async function saveMarkingBatchToSheets(
     sharedImageStickerLabel?: string;
     sharedAudioStickerSymbol?: string;
     sharedAudioStickerLabel?: string;
+    portalBaseUrl?: string;
+    telegramIncludeExtraImages?: boolean;
+    telegramIncludeVideo?: boolean;
+    telegramIncludeAudio?: boolean;
     items: Array<{
       submissionKey: string;
       exerciseType: UnifiedMarkingSubmission['exerciseType'];
@@ -1002,6 +1073,10 @@ export async function saveMarkingBatchToSheets(
       stickerLabel?: string;
       allowRetry?: boolean;
       sendTelegram?: boolean;
+      telegramIncludeExtraImages?: boolean;
+      telegramIncludeVideo?: boolean;
+      telegramIncludeAudio?: boolean;
+      portalBaseUrl?: string;
     }>;
   }
 ): Promise<{
@@ -1012,9 +1087,12 @@ export async function saveMarkingBatchToSheets(
   error?: string;
 }> {
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  const fallbackPortalUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
   const res = await callGoogleSheetsPost(url, {
     action: 'save_marking_batch',
     ...payload,
+    portalBaseUrl: payload.portalBaseUrl || fallbackPortalUrl,
   });
   const raw: any = res;
   const d: any = res.data || raw;

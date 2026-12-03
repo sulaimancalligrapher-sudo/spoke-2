@@ -40,12 +40,16 @@ import { AudioRecorderModal } from './AudioRecorderModal';
 import {
   clearMarkingBatchToSheets,
   clearMarkingCorrectionToSheets,
+  DEFAULT_LESSON_TG_MEDIA_PREFS,
   DEFAULT_MARKING_PRESETS,
   DEFAULT_MARKING_STICKERS,
   extractArabicForTranslation,
   formatBilingualNote,
   formatPresetInsertText,
   getStickerLabelForLanguage,
+  LessonTelegramMediaPrefs,
+  loadLessonTelegramMediaPrefs,
+  saveLessonTelegramMediaPrefs,
   saveMarkingBatchToSheets,
   saveMarkingCorrectionToSheets,
   translateMarkingText,
@@ -162,6 +166,9 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
 
   const [bAllowRetry, setBAllowRetry] = useState(false);
   const [bSendTelegram, setBSendTelegram] = useState(true);
+  const [bTgMediaPrefs, setBTgMediaPrefs] = useState<LessonTelegramMediaPrefs>({
+    ...DEFAULT_LESSON_TG_MEDIA_PREFS,
+  });
   const [bSaving, setBSaving] = useState(false);
   const [bFeedback, setBFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -222,6 +229,12 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
       setCustomSelectedKeys(new Set(lessonSubmissions.map((s) => s.submissionKey)));
     }
   }, [isOpen, selectedLesson, lessonSubmissions.length]);
+
+  useEffect(() => {
+    if (isOpen && selectedLesson) {
+      setBTgMediaPrefs(loadLessonTelegramMediaPrefs(selectedLesson));
+    }
+  }, [isOpen, selectedLesson]);
 
   const targetRecipients = useMemo(() => {
     if (audienceMode === 'corrected_only') {
@@ -496,6 +509,10 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
           primaryTab === 'audio'
             ? bAudioStickerLabel || bImgStickerLabel || undefined
             : bImgStickerLabel || bAudioStickerLabel || undefined,
+        portalBaseUrl: markingConfig.portalBaseUrl,
+        telegramIncludeExtraImages: bTgMediaPrefs.includeExtraImages,
+        telegramIncludeVideo: bTgMediaPrefs.includeVideo,
+        telegramIncludeAudio: bTgMediaPrefs.includeAudio,
         items: targetRecipients.map((p) => {
           const existingImgScore = p.correction?.imageScore ?? p.correction?.score;
           const parsedImgScore =
@@ -556,6 +573,10 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
               preservedImgStatus === 'retry' ||
               preservedAudStatus === 'retry',
             sendTelegram: bSendTelegram,
+            telegramIncludeExtraImages: bTgMediaPrefs.includeExtraImages,
+            telegramIncludeVideo: bTgMediaPrefs.includeVideo,
+            telegramIncludeAudio: bTgMediaPrefs.includeAudio,
+            portalBaseUrl: markingConfig.portalBaseUrl,
           };
         }),
       });
@@ -1303,6 +1324,48 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                     </div>
                   </div>
 
+                  {bSendTelegram && (
+                    <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-extrabold text-sky-950">
+                        مرفقات تيليغرام لهذا الدرس (افتراضياً لا تُرسل المرفقات ليدخل الطالب للمنصة):
+                      </span>
+                      <div className="flex flex-wrap items-center gap-3 font-bold text-slate-800">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bTgMediaPrefs.includeExtraImages}
+                            onChange={(e) => {
+                              const next = {
+                                ...bTgMediaPrefs,
+                                includeExtraImages: e.target.checked,
+                              };
+                              setBTgMediaPrefs(next);
+                              saveLessonTelegramMediaPrefs(selectedLesson, next);
+                            }}
+                            className="accent-emerald-600"
+                          />
+                          <span>إرفاق الصور في تيليغرام</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bTgMediaPrefs.includeVideo}
+                            onChange={(e) => {
+                              const next = {
+                                ...bTgMediaPrefs,
+                                includeVideo: e.target.checked,
+                              };
+                              setBTgMediaPrefs(next);
+                              saveLessonTelegramMediaPrefs(selectedLesson, next);
+                            }}
+                            className="accent-indigo-600"
+                          />
+                          <span>إرفاق الفيديو في تيليغرام</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
                   {bImgNotesOpen && (
                     <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 animate-in fade-in duration-150">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1625,6 +1688,30 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                       </label>
                     </div>
                   </div>
+
+                  {bSendTelegram && (
+                    <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-extrabold text-sky-950">
+                        مرفق الصوت في تيليغرام لهذا الدرس (افتراضياً للمنصة فقط):
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 font-bold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={bTgMediaPrefs.includeAudio}
+                          onChange={(e) => {
+                            const next = {
+                              ...bTgMediaPrefs,
+                              includeAudio: e.target.checked,
+                            };
+                            setBTgMediaPrefs(next);
+                            saveLessonTelegramMediaPrefs(selectedLesson, next);
+                          }}
+                          className="accent-indigo-600"
+                        />
+                        <span>إرفاق الصوتيات في تيليغرام</span>
+                      </label>
+                    </div>
+                  )}
 
                   {bAudioNotesOpen && (
                     <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 animate-in fade-in duration-150">

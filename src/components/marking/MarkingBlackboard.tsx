@@ -93,6 +93,12 @@ export interface BlackboardImageGradingProps {
   extraAttachmentsPreview?: React.ReactNode;
   hasChanges?: boolean;
   alreadySaved?: boolean;
+  sendTelegram?: boolean;
+  onChangeSendTelegram?: (val: boolean) => void;
+  telegramIncludeExtraImages?: boolean;
+  onChangeTelegramIncludeExtraImages?: (val: boolean) => void;
+  telegramIncludeVideo?: boolean;
+  onChangeTelegramIncludeVideo?: (val: boolean) => void;
 }
 
 export interface MarkingBlackboardHandle {
@@ -1852,47 +1858,97 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
                 />
               </button>
 
-              {/* 6. زر إرسال تصحيح الصورة */}
-              {(() => {
-                const canSendImage = imageGrading.hasChanges !== false;
-                const isDisabled = imageGrading.saving || !canSendImage;
-                return (
-                  <button
-                    type="button"
-                    disabled={isDisabled}
-                    onClick={imageGrading.onSubmit}
-                    title={
-                      !canSendImage
-                        ? 'أجرِ أي تعديل أو إضافة في الصورة أو الدرجة أو الملاحظات لتفعيل زر الإرسال'
-                        : 'حفظ وإرسال تصحيح الصورة'
-                    }
-                    className={`px-5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 mr-auto transition-all ${
-                      imageGrading.saving
-                        ? 'bg-emerald-600/70 text-white cursor-wait opacity-75'
-                        : !canSendImage
-                        ? imageGrading.alreadySaved
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200 cursor-not-allowed opacity-90'
-                          : 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer'
-                    }`}
+              {/* 6. مفاتيح سريعة لإرسال المرفقات في تيليغرام + زر إرسال تصحيح الصورة */}
+              <div className="flex flex-wrap items-center gap-2 mr-auto">
+                {imageGrading.onChangeSendTelegram && (
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={imageGrading.sendTelegram !== false}
+                      onChange={(e) => imageGrading.onChangeSendTelegram?.(e.target.checked)}
+                      className="accent-sky-600"
+                    />
+                    <Send className="w-3 h-3 text-sky-600" />
+                    <span>إشعار تيليغرام</span>
+                  </label>
+                )}
+
+                {imageGrading.sendTelegram !== false &&
+                  imageGrading.onChangeTelegramIncludeExtraImages && (
+                    <label
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer whitespace-nowrap"
+                      title="صورة السبورة تُرسل تلقائياً؛ هذا الخيار خاص بالصور التوضيحية الإضافية"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(imageGrading.telegramIncludeExtraImages)}
+                        onChange={(e) =>
+                          imageGrading.onChangeTelegramIncludeExtraImages?.(e.target.checked)
+                        }
+                        className="accent-emerald-600"
+                      />
+                      <span>إرفاق الصور في تيليغرام</span>
+                    </label>
+                  )}
+
+                {imageGrading.sendTelegram !== false && imageGrading.onChangeTelegramIncludeVideo && (
+                  <label
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer whitespace-nowrap"
+                    title="عند عدم التحديد يُحفظ الفيديو في صفحة الطالب فقط مع تذكير في تيليغرام"
                   >
-                    {imageGrading.saving ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : !canSendImage && imageGrading.alreadySaved ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                    <span>
-                      {imageGrading.saving
-                        ? 'جاري الحفظ...'
-                        : !canSendImage && imageGrading.alreadySaved
-                        ? 'تم حفظ تصحيح الصورة ✓'
-                        : 'إرسال تصحيح الصورة'}
-                    </span>
-                  </button>
-                );
-              })()}
+                    <input
+                      type="checkbox"
+                      checked={Boolean(imageGrading.telegramIncludeVideo)}
+                      onChange={(e) =>
+                        imageGrading.onChangeTelegramIncludeVideo?.(e.target.checked)
+                      }
+                      className="accent-indigo-600"
+                    />
+                    <span>إرفاق الفيديو في تيليغرام</span>
+                  </label>
+                )}
+
+                {(() => {
+                  const canSendImage = imageGrading.hasChanges !== false;
+                  const isDisabled = imageGrading.saving || !canSendImage;
+                  return (
+                    <button
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={imageGrading.onSubmit}
+                      title={
+                        !canSendImage
+                          ? 'أجرِ أي تعديل أو إضافة في الصورة أو الدرجة أو الملاحظات لتفعيل زر الإرسال'
+                          : 'حفظ وإرسال تصحيح الصورة'
+                      }
+                      className={`px-5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all ${
+                        imageGrading.saving
+                          ? 'bg-emerald-600/70 text-white cursor-wait opacity-75'
+                          : !canSendImage
+                          ? imageGrading.alreadySaved
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200 cursor-not-allowed opacity-90'
+                            : 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer'
+                      }`}
+                    >
+                      {imageGrading.saving ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : !canSendImage && imageGrading.alreadySaved ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span>
+                        {imageGrading.saving
+                          ? 'جاري الحفظ...'
+                          : !canSendImage && imageGrading.alreadySaved
+                          ? 'تم حفظ تصحيح الصورة ✓'
+                          : 'إرسال تصحيح الصورة'}
+                      </span>
+                    </button>
+                  );
+                })()}
+              </div>
             </div>
 
             {/* Notes Panel (Board Presets + Student Notes Field) */}
@@ -2044,6 +2100,43 @@ export const MarkingBlackboard = forwardRef<MarkingBlackboardHandle, MarkingBlac
                 </div>
 
                 {imageGrading.extraAttachmentsPreview}
+
+                {(imageGrading.onChangeTelegramIncludeExtraImages ||
+                  imageGrading.onChangeTelegramIncludeVideo) && (
+                  <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-extrabold text-sky-950">
+                      مرفقات تيليغرام لهذا الدرس (السبورة تُرسل تلقائياً، والمرفقات افتراضياً للمنصة فقط):
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 font-bold text-slate-800">
+                      {imageGrading.onChangeTelegramIncludeExtraImages && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(imageGrading.telegramIncludeExtraImages)}
+                            onChange={(e) =>
+                              imageGrading.onChangeTelegramIncludeExtraImages?.(e.target.checked)
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>إرفاق الصور في تيليغرام</span>
+                        </label>
+                      )}
+                      {imageGrading.onChangeTelegramIncludeVideo && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(imageGrading.telegramIncludeVideo)}
+                            onChange={(e) =>
+                              imageGrading.onChangeTelegramIncludeVideo?.(e.target.checked)
+                            }
+                            className="accent-indigo-600"
+                          />
+                          <span>إرفاق الفيديو في تيليغرام</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

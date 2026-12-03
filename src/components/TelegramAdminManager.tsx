@@ -209,10 +209,19 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
         date: getTodayLocalISO(),
         statusLabel: 'حاضر مبكراً (-6 د)',
         lessonTitle: 'تطبيق عملي — سورة الفاتحة',
-        imageScore: '9.5 / 10',
+        statusBadge: '✅ تم التصحيح والاعتماد',
+        stickerHeader: '⭐ ممتاز!',
+        imageScore: '9.5 / 10 (ممتاز)',
         imageNotes: 'كتابة متقنة، انتبه لامتداد الألف.',
-        audioScore: '10 / 10',
+        audioScore: '10 / 10 (ممتاز)',
         audioNotes: 'نطق واضح ومخارج سليمة.',
+        attachmentsNotice: '🎬 يوجد فيديو شرح توضيحي في صفحتك بالمنصة\n🎙️ توجد ملاحظة صوتية من المعلم في صفحتك بالمنصة',
+        retryNotice: '',
+        teacherName: 'المعلم أحمد',
+        portalLink:
+          typeof window !== 'undefined'
+            ? `🔗 <a href="${window.location.origin}${window.location.pathname}">الدخول المباشر إلى الصفحة الرئيسية لمراجعة التصحيح</a>`
+            : '🔗 الدخول المباشر إلى الصفحة الرئيسية لمراجعة التصحيح',
         orderId: 'ORD-1042',
         customerName: 'سليمان التجريبي',
         phone: '+66812345678',

@@ -336,6 +336,7 @@ export const StudentCorrectionsModal: React.FC<StudentCorrectionsModalProps> = (
                                 : tr('corr_video_label', 'فيديو التصحيح')
                             }
                             hideExternalLink
+                            hideDriveSwitch
                           />
                         ))}
                       </div>

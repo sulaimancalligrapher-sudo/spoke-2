@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbzOuhonFE0WQOg-cVbsK4HhbN4pJ3fIkABIlFvjebLB2jBGNetHXDUWImAMNmm3yCSkAQ/exec';
+  'https://script.google.com/macros/s/AKfycbyN_j2nDOwzzxYfR2uz23hxuEFYyTmRPLKeaAgXzXWuUvdEkVvZxRI0P4yTnp-uv7rP9Q/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -4796,6 +4796,9 @@ var DEFAULT_TG_TEMPLATES_GS = {
   student_stage_transfer: "<b>تهانينا يا {studentName}!</b>\\nتم قبولك وتحويل حسابك إلى: <b>{programName}</b>.\\nيمكنك الآن الدخول إلى صفحتك الخاصة لبدء التدريب.",
   student_program_approved: "<b>تهانينا يا {studentName}!</b>\\nتمت الموافقة على طلبك ونقلك إلى برنامج: <b>{programName}</b> (ID: <code>{studentId}</code>).\\nيمكنك الدخول الآن إلى صفحتك الخاصة لبدء البرنامج.",
   student_video_correction: "<b>تم تصحيح واجبك في درس: {lessonTitle}</b>\\nدرجة الصورة: {imageScore}\\nملاحظة المعلم: {imageNotes}\\nدرجة الصوت: {audioScore}\\nالتوجيه الصوتي: {audioNotes}",
+  student_marking_image: "<b>{statusBadge}</b> {stickerHeader}\\nالطالب: <b>{studentName}</b>\\nالدرس: <b>{lessonTitle}</b>\\n🖼️ درجة الصورة: <b>{imageScore}</b>\\n📝 ملاحظة المعلم: {imageNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 المعلم: {teacherName}\\n{portalLink}",
+  student_marking_audio: "<b>{statusBadge}</b> {stickerHeader}\\nالطالب: <b>{studentName}</b>\\nالدرس: <b>{lessonTitle}</b>\\n🎙️ درجة الصوت: <b>{audioScore}</b>\\n📝 ملاحظة المعلم: {audioNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 المعلم: {teacherName}\\n{portalLink}",
+  student_marking_full: "<b>{statusBadge}</b> {stickerHeader}\\nالطالب: <b>{studentName}</b>\\nالدرس: <b>{lessonTitle}</b>\\n🖼️ درجة الصورة: <b>{imageScore}</b>\\n📝 ملاحظة الصورة: {imageNotes}\\n🎙️ درجة الصوت: <b>{audioScore}</b>\\n📝 ملاحظة الصوت: {audioNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 المعلم: {teacherName}\\n{portalLink}",
   student_class_reminder: "⏰ <b>تذكير بموعد الحصة</b>\\nمرحباً يا {studentName}، حصة <b>{sessionTitle}</b> ({programName}) تبدأ الساعة <b>{scheduledTime}</b> بتاريخ {date}.\\nنرجو الدخول وتأكيد الحضور عبر صفحتك الخاصة.",
   student_attendance_early: "🌟 <b>أحسنت يا {studentName}! حضور مبكر</b>\\nتم تسجيل حضورك في <b>{sessionTitle}</b> الساعة <code>{time}</code> (قبل الموعد بـ {minutesDelta} دقيقة).",
   student_attendance_ontime: "✅ <b>تم تسجيل حضورك في الموعد</b>\\nالطالب: {studentName}\\nالحصة: <b>{sessionTitle}</b>\\nوقت التسجيل: <code>{time}</code>",
@@ -4881,6 +4884,9 @@ var DEFAULT_TG_TEMPLATES_TH_GS = {
   student_stage_transfer: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคุณได้รับการอนุมัติและย้ายเข้าสู่หลักสูตร: <b>{programName}</b> เรียบร้อยแล้ว\\nสามารถเข้าสู่หน้าส่วนตัวเพื่อเริ่มฝึกฝนได้ทันที",
   student_program_approved: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคำขอเข้าร่วมหลักสูตรของคุณได้รับการอนุมัติแล้ว: <b>{programName}</b> (ID: <code>{studentId}</code>)\\nเข้าสู่ระบบเพื่อเริ่มเรียนได้ทันที",
   student_video_correction: "<b>ตรวจการบ้านบทเรียน: {lessonTitle} เรียบร้อยแล้ว</b>\\nคะแนนภาพ: {imageScore}\\nหมายเหตุจากครู: {imageNotes}\\nคะแนนเสียง: {audioScore}\\nคำแนะนำเสียง: {audioNotes}",
+  student_marking_image: "<b>{statusBadge}</b> {stickerHeader}\\nผู้เรียน: <b>{studentName}</b>\\nบทเรียน: <b>{lessonTitle}</b>\\n🖼️ คะแนนภาพ: <b>{imageScore}</b>\\n📝 หมายเหตุจากครู: {imageNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 ครูผู้สอน: {teacherName}\\n{portalLink}",
+  student_marking_audio: "<b>{statusBadge}</b> {stickerHeader}\\nผู้เรียน: <b>{studentName}</b>\\nบทเรียน: <b>{lessonTitle}</b>\\n🎙️ คะแนนเสียง: <b>{audioScore}</b>\\n📝 หมายเหตุจากครู: {audioNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 ครูผู้สอน: {teacherName}\\n{portalLink}",
+  student_marking_full: "<b>{statusBadge}</b> {stickerHeader}\\nผู้เรียน: <b>{studentName}</b>\\nบทเรียน: <b>{lessonTitle}</b>\\n🖼️ คะแนนภาพ: <b>{imageScore}</b>\\n📝 หมายเหตุภาพ: {imageNotes}\\n🎙️ คะแนนเสียง: <b>{audioScore}</b>\\n📝 หมายเหตุเสียง: {audioNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 ครูผู้สอน: {teacherName}\\n{portalLink}",
   student_class_reminder: "⏰ <b>แจ้งเตือนเวลาเรียน</b>\\nสวัสดีคุณ {studentName} คาบเรียน <b>{sessionTitle}</b> ({programName}) จะเริ่มเวลา <b>{scheduledTime}</b> วันที่ {date}\\nกรุณาเข้าสู่ระบบเพื่อยืนยันการเข้าเรียน",
   student_attendance_early: "🌟 <b>ยอดเยี่ยมคุณ {studentName}! เข้าเรียนก่อนเวลา</b>\\nบันทึกการเข้าเรียน <b>{sessionTitle}</b> เวลา <code>{time}</code> (ก่อนเวลา {minutesDelta} นาที)",
   student_attendance_ontime: "✅ <b>บันทึกการเข้าเรียนตรงเวลา</b>\\nผู้เรียน: {studentName}\\nคาบเรียน: <b>{sessionTitle}</b>\\nเวลาที่บันทึก: <code>{time}</code>",
@@ -4896,6 +4902,9 @@ var DEFAULT_TG_TEMPLATES_EN_GS = {
   student_stage_transfer: "<b>Congratulations, {studentName}!</b>\\nYou have been approved and transferred to: <b>{programName}</b>.\\nYou can now sign in to your page and start training.",
   student_program_approved: "<b>Congratulations, {studentName}!</b>\\nYour enrollment request has been approved for: <b>{programName}</b> (ID: <code>{studentId}</code>).\\nYou can now access your program.",
   student_video_correction: "<b>Your homework has been graded: {lessonTitle}</b>\\nImage score: {imageScore}\\nTeacher notes: {imageNotes}\\nAudio score: {audioScore}\\nAudio feedback: {audioNotes}",
+  student_marking_image: "<b>{statusBadge}</b> {stickerHeader}\\nStudent: <b>{studentName}</b>\\nLesson: <b>{lessonTitle}</b>\\n🖼️ Image score: <b>{imageScore}</b>\\n📝 Teacher note: {imageNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 Teacher: {teacherName}\\n{portalLink}",
+  student_marking_audio: "<b>{statusBadge}</b> {stickerHeader}\\nStudent: <b>{studentName}</b>\\nLesson: <b>{lessonTitle}</b>\\n🎙️ Audio score: <b>{audioScore}</b>\\n📝 Teacher note: {audioNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 Teacher: {teacherName}\\n{portalLink}",
+  student_marking_full: "<b>{statusBadge}</b> {stickerHeader}\\nStudent: <b>{studentName}</b>\\nLesson: <b>{lessonTitle}</b>\\n🖼️ Image score: <b>{imageScore}</b>\\n📝 Image note: {imageNotes}\\n🎙️ Audio score: <b>{audioScore}</b>\\n📝 Audio note: {audioNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 Teacher: {teacherName}\\n{portalLink}",
   student_class_reminder: "⏰ <b>Class Reminder</b>\\nHello {studentName}, session <b>{sessionTitle}</b> ({programName}) starts at <b>{scheduledTime}</b> on {date}.\\nPlease sign in and confirm attendance.",
   student_attendance_early: "🌟 <b>Great job, {studentName}! Early Attendance</b>\\nRecorded attendance for <b>{sessionTitle}</b> at <code>{time}</code> ({minutesDelta} min early).",
   student_attendance_ontime: "✅ <b>On-Time Attendance Recorded</b>\\nStudent: {studentName}\\nSession: <b>{sessionTitle}</b>\\nCheck-in time: <code>{time}</code>",
@@ -5864,43 +5873,132 @@ function upsertMarkingCorrectionGS(ss, item, defaultTeacherName) {
 
   var tgSent = false;
   var mCfg = readMarkingConfigGS(ss);
+  var tgCfgMark = readTelegramConfigGS(ss);
   if (item.sendTelegram !== false && mCfg.notifyStudentOnCorrection !== false) {
     var stuChatId = findStudentTelegramChatIdGS(ss, sId, sName);
     if (stuChatId) {
-      var modeLabel = saveMode === "image_only" ? "تصحيح واجب الصورة"
-        : saveMode === "audio_only" ? "تصحيح واجب الصوت"
-        : saveMode === "append_image" ? "ملاحظات/ملفات إضافية (الصورة)"
-        : saveMode === "append_audio" ? "ملاحظات/ملفات إضافية (الصوت)"
-        : saveMode === "append_both" ? "توضيحات وملفات إضافية (صورة وفيديو وصوت)"
-        : "التصحيح والاعتماد";
-      var statusBadge = stStatus === "retry" ? "🔄 مطلوب إعادة المحاولة" : ("✅ تم " + modeLabel);
-      var msgLines = [
-        "<b>" + statusBadge + "</b>" + (stickerHeader ? ("   " + stickerHeader) : ""),
-        "الطالب: <b>" + (sName || "طالبنا الكريم") + "</b>",
-        "الدرس: <b>" + (lSubj || "—") + "</b>" + (iTitle ? (" — " + iTitle) : "")
-      ];
-      if ((saveMode === "image_only" || saveMode === "full") && finalImgScore !== "") {
-        msgLines.push("🖼️ درجة الصورة: <b>" + finalImgScore + "</b>" + (finalImgRating ? (" (" + finalImgRating + ")") : ""));
+      var stuLang = getStudentPreferredLangGS(ss, sId, sName);
+      var includeExtraImgs = item.telegramIncludeExtraImages === true;
+      var includeVid = item.telegramIncludeVideo === true;
+      var includeAud = item.telegramIncludeAudio === true;
+
+      var isAppendMode = (saveMode === "append_image" || saveMode === "append_audio" || saveMode === "append_both");
+      var localizedStatusBadge = stStatus === "retry"
+        ? (stuLang === "th" ? "🔄 กรุณาส่งงานใหม่อีกครั้ง" : stuLang === "en" ? "🔄 Retry Requested" : "🔄 مطلوب إعادة المحاولة")
+        : isAppendMode
+          ? (stuLang === "th" ? "📌 คำอธิบายและสื่อเพิ่มเติมจากครู" : stuLang === "en" ? "📌 New Teacher Feedback & Materials" : "📌 توضيحات ومرفقات جديدة من المعلم")
+          : (stuLang === "th" ? "✅ ตรวจการบ้านเรียบร้อยแล้ว" : stuLang === "en" ? "✅ Homework Graded & Approved" : "✅ تم التصحيح والاعتماد");
+
+      var tplKey = (saveMode === "image_only" || saveMode === "append_image")
+        ? "student_marking_image"
+        : (saveMode === "audio_only" || saveMode === "append_audio")
+          ? "student_marking_audio"
+          : "student_marking_full";
+
+      var hasExtraImagesOrLinks = (addImgs.length > 0 || imgLinks.length > 0);
+      var hasTeacherVids = (tVideos.length > 0);
+      var hasTeacherAuds = (tAudios.length > 0 || audLinks.length > 0);
+      var attNoticeLines = [];
+      if (hasExtraImagesOrLinks && (saveMode === "image_only" || saveMode === "append_image" || saveMode === "append_both" || saveMode === "full")) {
+        attNoticeLines.push(
+          stuLang === "th"
+            ? "🖼️ มีภาพ/ลิงก์อธิบายเพิ่มเติมในหน้าบทเรียนของคุณ"
+            : stuLang === "en"
+              ? "🖼️ Clarifying images/links are available on your lesson page"
+              : ("🖼️ توجد صور/روابط توضيحية في صفحتك" + (includeExtraImgs ? " (مُرفقة هنا أيضاً)" : " (افتح المنصة للمشاهدة)"))
+        );
       }
-      if ((saveMode === "audio_only" || saveMode === "full") && finalAudScore !== "") {
-        msgLines.push("🎙️ درجة الصوت: <b>" + finalAudScore + "</b>" + (finalAudRating ? (" (" + finalAudRating + ")") : ""));
+      if (hasTeacherVids && (saveMode === "image_only" || saveMode === "append_image" || saveMode === "append_both" || saveMode === "full")) {
+        attNoticeLines.push(
+          stuLang === "th"
+            ? "🎬 มีวิดีโออธิบายเพิ่มเติม (" + tVideos.length + ") ในหน้าบทเรียนของคุณ"
+            : stuLang === "en"
+              ? "🎬 Explanation video (" + tVideos.length + ") is available on your page"
+              : ("🎬 يوجد فيديو شرح توضيحي (" + tVideos.length + ") في صفحتك بالمنصة" + (includeVid ? " (مُرفق هنا)" : ""))
+        );
       }
-      if (saveMode === "image_only" && finalImgNotes) msgLines.push("📝 ملاحظة الصورة: " + finalImgNotes);
-      else if (saveMode === "audio_only" && finalAudNotes) msgLines.push("📝 ملاحظة الصوت: " + finalAudNotes);
-      else if (notesStr) msgLines.push("📝 ملاحظة المعلم: " + notesStr);
-      if ((saveMode === "append_image" || saveMode === "append_both") && imgLinks.length > 0) msgLines.push("🔗 روابط مرفقة (صورة): " + imgLinks.slice(-3).join(" | "));
-      if ((saveMode === "append_audio" || saveMode === "append_both") && audLinks.length > 0) msgLines.push("🔗 روابط مرفقة (صوت): " + audLinks.slice(-3).join(" | "));
-      if (item.allowRetry) msgLines.push("🔓 تم فتح محاولة إضافية لك في المنصة.");
-      msgLines.push("👨‍🏫 المعلم: " + tName);
-      var tgVideos = (saveMode === "image_only" || saveMode === "append_image" || saveMode === "audio_only" || saveMode === "append_audio" || saveMode === "append_both" || saveMode === "full") ? (incTVids.length > 0 ? incTVids : (saveMode === "full" ? tVideos : [])) : [];
-      var tgPhotos = [];
-      if (saveMode === "image_only" || saveMode === "append_image" || saveMode === "append_both" || saveMode === "full") {
-        if (incCorrImg) tgPhotos.push(incCorrImg);
-        else if (saveMode === "full" && corrImg) tgPhotos.push(corrImg);
-        tgPhotos = mergeUniqueStrArrayGS(tgPhotos, incAddImgs);
+      if (hasTeacherAuds && (saveMode === "audio_only" || saveMode === "append_audio" || saveMode === "append_both" || saveMode === "full")) {
+        attNoticeLines.push(
+          stuLang === "th"
+            ? "🎙️ มีข้อความเสียงจากครูในหน้าบทเรียนของคุณ"
+            : stuLang === "en"
+              ? "🎙️ Teacher audio feedback is available on your page"
+              : ("🎙️ توجد ملاحظة صوتية من المعلم في صفحتك بالمنصة" + (includeAud ? " (مُرفقة هنا)" : ""))
+        );
       }
-      var tgAudios = (saveMode === "audio_only" || saveMode === "append_audio" || saveMode === "append_both" || saveMode === "full") ? (incTAuds.length > 0 ? incTAuds : (saveMode === "full" ? tAudios : [])) : [];
-      tgSent = sendTelegramRichCorrectionGS(ss, stuChatId, msgLines.join("\\n"), tgVideos, tgPhotos, tgAudios).ok;
+      if ((saveMode === "append_image" || saveMode === "append_both") && imgLinks.length > 0) {
+        attNoticeLines.push("🔗 " + imgLinks.slice(-3).join(" | "));
+      }
+      if ((saveMode === "append_audio" || saveMode === "append_both") && audLinks.length > 0) {
+        attNoticeLines.push("🔗 " + audLinks.slice(-3).join(" | "));
+      }
+
+      var localizedRetry = item.allowRetry
+        ? (stuLang === "th" ? "🔓 ครูเปิดโอกาสให้คุณส่งงานเพิ่มเติมในระบบแล้ว" : stuLang === "en" ? "🔓 An additional attempt has been unlocked for you on the platform." : "🔓 تم فتح محاولة إضافية لك في المنصة.")
+        : "";
+
+      var homeLinkRaw = String(mCfg.portalBaseUrl || item.portalBaseUrl || "").trim().replace(/#.*$/, "");
+      var localizedPortalLink = (homeLinkRaw.indexOf("http") === 0)
+        ? (stuLang === "th"
+            ? ("🔗 <a href=\\"" + homeLinkRaw + "\\">เข้าสู่หน้าหลักเพื่อตรวจสอบผลการตรวจทันที</a>")
+            : stuLang === "en"
+              ? ("🔗 <a href=\\"" + homeLinkRaw + "\\">Open the platform home page to review feedback</a>")
+              : ("🔗 <a href=\\"" + homeLinkRaw + "\\">الدخول المباشر إلى الصفحة الرئيسية لمراجعة التصحيح</a>"))
+        : "";
+
+      var lessonDisplay = (lSubj || "—") + (iTitle ? (" — " + iTitle) : "");
+      var imgScoreStr = finalImgScore !== "" ? (String(finalImgScore) + (finalImgRating ? (" (" + finalImgRating + ")") : "")) : "—";
+      var audScoreStr = finalAudScore !== "" ? (String(finalAudScore) + (finalAudRating ? (" (" + finalAudRating + ")") : "")) : "—";
+      var imgNotesDisplay = finalImgNotes || (stuLang === "th" ? "ไม่มีหมายเหตุ" : stuLang === "en" ? "No notes" : "لا توجد ملاحظات");
+      var audNotesDisplay = finalAudNotes || (stuLang === "th" ? "ไม่มีหมายเหตุ" : stuLang === "en" ? "No notes" : "لا توجد ملاحظات");
+
+      var tplRendered = renderTelegramTemplateGS(ss, tgCfgMark, tplKey, {
+        statusBadge: localizedStatusBadge,
+        stickerHeader: stickerHeader,
+        studentId: sId,
+        studentName: sName || (stuLang === "th" ? "ผู้เรียน" : stuLang === "en" ? "Student" : "طالبنا الكريم"),
+        lessonTitle: lessonDisplay,
+        imageScore: imgScoreStr,
+        imageRating: finalImgRating || "—",
+        imageNotes: imgNotesDisplay,
+        audioScore: audScoreStr,
+        audioRating: finalAudRating || "—",
+        audioNotes: audNotesDisplay,
+        attachmentsNotice: attNoticeLines.join("\\n"),
+        retryNotice: localizedRetry,
+        teacherName: tName,
+        portalLink: localizedPortalLink
+      }, true, stuLang);
+
+      if (tplRendered.enabled) {
+        var finalCaptionText = String(tplRendered.text || "")
+          .replace(/[ \\t]+\\n/g, "\\n")
+          .replace(/(\\n[ \\t]*){2,}/g, "\\n")
+          .trim();
+
+        var tgVideos = [];
+        if (includeVid && (saveMode === "image_only" || saveMode === "append_image" || saveMode === "audio_only" || saveMode === "append_audio" || saveMode === "append_both" || saveMode === "full")) {
+          tgVideos = incTVids.length > 0 ? incTVids : (saveMode === "full" ? tVideos : []);
+        }
+
+        var tgPhotos = [];
+        if (saveMode === "image_only" || saveMode === "append_image" || saveMode === "append_both" || saveMode === "full") {
+          // Blackboard annotated image always sends automatically when present
+          if (incCorrImg) tgPhotos.push(incCorrImg);
+          else if ((saveMode === "full" || saveMode === "image_only") && corrImg) tgPhotos.push(corrImg);
+          // Additional clarifying photos send ONLY when explicitly enabled
+          if (includeExtraImgs) {
+            tgPhotos = mergeUniqueStrArrayGS(tgPhotos, incAddImgs);
+          }
+        }
+
+        var tgAudios = [];
+        if (includeAud && (saveMode === "audio_only" || saveMode === "append_audio" || saveMode === "append_both" || saveMode === "full")) {
+          tgAudios = incTAuds.length > 0 ? incTAuds : (saveMode === "full" ? tAudios : []);
+        }
+
+        tgSent = sendTelegramRichCorrectionGS(ss, stuChatId, finalCaptionText, tgVideos, tgPhotos, tgAudios).ok;
+      }
     }
   }
 
@@ -10179,6 +10277,10 @@ function doPost(e) {
         if (!bItem.imageStickerLabel && data.sharedImageStickerLabel) bItem.imageStickerLabel = data.sharedImageStickerLabel;
         if (!bItem.audioStickerSymbol && data.sharedAudioStickerSymbol) bItem.audioStickerSymbol = data.sharedAudioStickerSymbol;
         if (!bItem.audioStickerLabel && data.sharedAudioStickerLabel) bItem.audioStickerLabel = data.sharedAudioStickerLabel;
+        if (bItem.telegramIncludeExtraImages === undefined && data.telegramIncludeExtraImages !== undefined) bItem.telegramIncludeExtraImages = data.telegramIncludeExtraImages;
+        if (bItem.telegramIncludeVideo === undefined && data.telegramIncludeVideo !== undefined) bItem.telegramIncludeVideo = data.telegramIncludeVideo;
+        if (bItem.telegramIncludeAudio === undefined && data.telegramIncludeAudio !== undefined) bItem.telegramIncludeAudio = data.telegramIncludeAudio;
+        if (!bItem.portalBaseUrl && data.portalBaseUrl) bItem.portalBaseUrl = data.portalBaseUrl;
 
         var bSaved = upsertMarkingCorrectionGS(ss, bItem, data.teacherName || "المعلم");
         if (bSaved.telegramNotified) tgSentCount++;
