@@ -86,6 +86,7 @@ export const DEFAULT_MARKING_STICKERS: MarkingSticker[] = [
 
 export const DEFAULT_MARKING_CONFIG: MarkingConfig = {
   videoStorageProvider: 'drive',
+  driveRecordQuality: 'standard',
   cloudinaryCloudName: '',
   cloudinaryUploadPreset: '',
   cloudinaryFolder: 'faseeh_marking',
@@ -352,7 +353,8 @@ export function toProxiedCanvasImageUrl(rawUrl: string): string {
 export async function uploadVideoToCloudinary(
   blob: Blob,
   config: MarkingConfig,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  customFileName?: string
 ): Promise<{ success: boolean; url?: string; mp4Url?: string; error?: string }> {
   const cloudName = (config.cloudinaryCloudName || '').trim();
   const uploadPreset = (config.cloudinaryUploadPreset || '').trim();
@@ -369,7 +371,14 @@ export async function uploadVideoToCloudinary(
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
     const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
-    formData.append('file', blob, `correction_${Date.now()}.${ext}`);
+    const sanitizedBase = (customFileName || '')
+      .replace(/[/\\?%*:|"<>]/g, '_')
+      .replace(/\.(mp4|webm|mov)$/i, '')
+      .trim();
+    const finalFileName = sanitizedBase
+      ? `${sanitizedBase}_${Date.now()}.${ext}`
+      : `correction_${Date.now()}.${ext}`;
+    formData.append('file', blob, finalFileName);
     formData.append('upload_preset', uploadPreset);
     if (folder) {
       formData.append('folder', folder);

@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyRenst1FYmqhtXc9ze004m7YDKw9xHwj7PzoqVJeVjwYOxMhYwT3WwU5FRzMcX8EAasQ/exec';
+  'https://script.google.com/macros/s/AKfycbzOuhonFE0WQOg-cVbsK4HhbN4pJ3fIkABIlFvjebLB2jBGNetHXDUWImAMNmm3yCSkAQ/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -5159,6 +5159,7 @@ function getMarkingConfigSheet(ss) {
     sheet.appendRow(["المفتاح", "القيمة", "ملخص مرئي وروابط الصور (للقراءة)"]);
     sheet.getRange(1, 1, 1, 3).setBackground("#0f172a").setFontColor("#ffffff").setFontWeight("bold");
     sheet.appendRow(["videoStorageProvider", "drive", ""]);
+    sheet.appendRow(["driveRecordQuality", "standard", "جودة تسجيل Google Drive (fhd / high / standard)"]);
     sheet.appendRow(["cloudinaryCloudName", "", ""]);
     sheet.appendRow(["cloudinaryUploadPreset", "", ""]);
     sheet.appendRow(["cloudinaryFolder", "faseeh_marking", ""]);
@@ -5179,6 +5180,7 @@ function readMarkingConfigGS(ss) {
   var rows = sheet.getDataRange().getValues();
   var cfg = {
     videoStorageProvider: "drive",
+    driveRecordQuality: "standard",
     cloudinaryCloudName: "",
     cloudinaryUploadPreset: "",
     cloudinaryFolder: "faseeh_marking",
@@ -5196,6 +5198,7 @@ function readMarkingConfigGS(ss) {
     var k = String(rows[i][0] || "").trim();
     var v = String(rows[i][1] || "").trim();
     if (k === "videoStorageProvider") cfg.videoStorageProvider = (v === "cloudinary" ? "cloudinary" : "drive");
+    else if (k === "driveRecordQuality" && (v === "standard" || v === "high" || v === "fhd")) cfg.driveRecordQuality = v;
     else if (k === "cloudinaryCloudName") cfg.cloudinaryCloudName = v;
     else if (k === "cloudinaryUploadPreset") cfg.cloudinaryUploadPreset = v;
     else if (k === "cloudinaryFolder" && v) cfg.cloudinaryFolder = v;
@@ -5225,6 +5228,7 @@ function writeMarkingConfigGS(ss, cfg) {
     sheet.getRange(2, 1, sheet.getLastRow() - 1, clearCols).clearContent();
   }
   var providerVal = (String(cfg.videoStorageProvider || "").trim() === "cloudinary") ? "cloudinary" : "drive";
+  var driveQualityVal = (cfg.driveRecordQuality === "standard" || cfg.driveRecordQuality === "high" || cfg.driveRecordQuality === "fhd") ? cfg.driveRecordQuality : "standard";
   var recQualityVal = (cfg.cloudinaryRecordQuality === "standard" || cfg.cloudinaryRecordQuality === "high" || cfg.cloudinaryRecordQuality === "fhd") ? cfg.cloudinaryRecordQuality : "fhd";
   var playQualityVal = (cfg.cloudinaryPlaybackQuality === "good" || cfg.cloudinaryPlaybackQuality === "best") ? cfg.cloudinaryPlaybackQuality : "best";
   var presetsArr = Array.isArray(cfg.presetTexts) ? cfg.presetTexts : [];
@@ -5247,6 +5251,7 @@ function writeMarkingConfigGS(ss, cfg) {
 
   var rows = [
     ["videoStorageProvider", providerVal, "مزود حفظ الفيديو (drive أو cloudinary)"],
+    ["driveRecordQuality", driveQualityVal, "جودة تسجيل Google Drive (fhd / high / standard)"],
     ["cloudinaryCloudName", String(cfg.cloudinaryCloudName || "").trim(), ""],
     ["cloudinaryUploadPreset", String(cfg.cloudinaryUploadPreset || "").trim(), ""],
     ["cloudinaryFolder", String(cfg.cloudinaryFolder || "faseeh_marking").trim(), ""],

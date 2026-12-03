@@ -30,6 +30,14 @@ export interface MarkingVideoRecorderHandle {
   resetPending: () => void;
 }
 
+export interface MarkingVideoMetadata {
+  programName?: string;
+  lessonTitle?: string;
+  studentName?: string;
+  studentId?: string;
+  isBatch?: boolean;
+}
+
 interface MarkingVideoRecorderProps {
   markingConfig: MarkingConfig;
   webhookUrl: string;
@@ -44,10 +52,27 @@ interface MarkingVideoRecorderProps {
   /** When true, hides the inline box and only renders the modal when triggered */
   hideInlineTrigger?: boolean;
   onPendingChange?: (hasPending: boolean) => void;
+  videoMetadata?: MarkingVideoMetadata;
 }
 
-const MAX_VIDEO_SECONDS = 240; // 4 Minutes max per clip
-const MAX_VIDEO_BYTES = 80 * 1024 * 1024; // 80 MB safety cap
+const CLOUDINARY_MAX_BYTES = 80 * 1024 * 1024; // 80 MB safety cap
+const DRIVE_MAX_BYTES = 18 * 1024 * 1024; // 18 MB safety cap via Apps Script
+
+const DURATION_LIMITS_SECONDS: Record<
+  'drive' | 'cloudinary',
+  Record<CloudinaryVideoQuality, number>
+> = {
+  drive: {
+    standard: 52, // ~17 MB @ 2.5 Mbps
+    high: 26,     // ~16.6 MB @ 5 Mbps
+    fhd: 16,      // ~16.2 MB @ 8 Mbps
+  },
+  cloudinary: {
+    standard: 240, // 4:00 min @ 2.5 Mbps
+    high: 120,     // 2:00 min @ 5 Mbps
+    fhd: 75,       // 1:15 min @ 8 Mbps
+  },
+};
 
 const QUALITY_PROFILES: Record<
   CloudinaryVideoQuality,
@@ -75,6 +100,37 @@ const QUALITY_PROFILES: Record<
     videoBitsPerSecond: 2_500_000,
   },
 };
+
+function getMaxDurationSeconds(
+  provider: 'drive' | 'cloudinary',
+  quality: CloudinaryVideoQuality
+): number {
+  return DURATION_LIMITS_SECONDS[provider]?.[quality] || (provider === 'cloudinary' ? 75 : 52);
+}
+
+function buildContextualVideoName(meta?: MarkingVideoMetadata): string {
+  if (!meta) return '';
+  const parts: string[] = [];
+  const prog = (meta.programName || '').trim();
+  const lesson = (meta.lessonTitle || '').trim();
+  const stuName = (meta.studentName || '').trim();
+  const stuId = (meta.studentId || '').trim();
+
+  if (prog) parts.push(prog);
+  if (lesson && lesson !== prog) parts.push(lesson);
+  if (meta.isBatch) {
+    parts.push('تصحيح جماعي');
+  } else if (stuName || stuId) {
+    parts.push(stuName && stuId ? `${stuName} (#${stuId})` : stuName || `#${stuId}`);
+  }
+
+  return parts
+    .join(' - ')
+    .replace(/[/\\?%*:|"<>]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
 
 function createSafeVideoRecorder(
   stream: MediaStream,
@@ -144,9 +200,17 @@ export const MarkingVideoRecorder = React.forwardRef<
       openTrigger,
       hideInlineTrigger = false,
       onPendingChange,
+      videoMetadata,
     },
     ref
   ) => {
+  const activeProvider: 'drive' | 'cloudinary' =
+    markingConfig.videoStorageProvider === 'cloudinary' ? 'cloudinary' : 'drive';
+  const configuredQuality: CloudinaryVideoQuality =
+    activeProvider === 'cloudinary'
+      ? markingConfig.cloudinaryRecordQuality || 'fhd'
+      : markingConfig.driveRecordQuality || 'standard';
+
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
@@ -154,14 +218,20 @@ export const MarkingVideoRecorder = React.forwardRef<
   const [selectedMicId, setSelectedMicId] = useState<string>('');
   const [orientation, setOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
-  const [recordQuality, setRecordQuality] = useState<CloudinaryVideoQuality>(
-    markingConfig.cloudinaryRecordQuality || 'fhd'
-  );
+  const [recordQuality, setRecordQuality] = useState<CloudinaryVideoQuality>(configuredQuality);
+
+  const activeMaxSeconds = getMaxDurationSeconds(activeProvider, recordQuality);
+  const activeMaxBytes =
+    activeProvider === 'cloudinary' ? CLOUDINARY_MAX_BYTES : DRIVE_MAX_BYTES;
+  const activeMaxMbLabel = activeProvider === 'cloudinary' ? '80 MB' : '18 MB';
+  const contextualVideoName = buildContextualVideoName(videoMetadata);
 
   const [streamReady, setStreamReady] = useState<boolean>(false);
   const [startingCamera, setStartingCamera] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
-  const [countdown, setCountdown] = useState<number>(MAX_VIDEO_SECONDS);
+  const [countdown, setCountdown] = useState<number>(() =>
+    getMaxDurationSeconds(activeProvider, configuredQuality)
+  );
 
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -183,10 +253,16 @@ export const MarkingVideoRecorder = React.forwardRef<
   }, [existingVideoUrl]);
 
   useEffect(() => {
-    if (markingConfig.cloudinaryRecordQuality) {
-      setRecordQuality(markingConfig.cloudinaryRecordQuality);
+    if (!isRecording) {
+      setRecordQuality(configuredQuality);
     }
-  }, [markingConfig.cloudinaryRecordQuality]);
+  }, [configuredQuality, isRecording]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setCountdown(getMaxDurationSeconds(activeProvider, recordQuality));
+    }
+  }, [activeProvider, recordQuality, isRecording]);
 
   useEffect(() => {
     onPendingChange?.(Boolean(recordedBlob && !uploadedUrl));
@@ -286,10 +362,7 @@ export const MarkingVideoRecorder = React.forwardRef<
       const targetOrient = overrideOrientation ?? orientation;
       const targetFacing = overrideFacing ?? facingMode;
       const isVert = targetOrient === 'vertical';
-      const isCloudProvider = (markingConfig.videoStorageProvider || 'drive') === 'cloudinary';
-      const effectiveQ: CloudinaryVideoQuality = isCloudProvider
-        ? overrideQuality ?? recordQuality
-        : 'standard';
+      const effectiveQ: CloudinaryVideoQuality = overrideQuality ?? recordQuality;
       const qProfile = QUALITY_PROFILES[effectiveQ];
       const idealW = isVert ? qProfile.height : qProfile.width;
       const idealH = isVert ? qProfile.width : qProfile.height;
@@ -448,10 +521,7 @@ export const MarkingVideoRecorder = React.forwardRef<
     await new Promise((r) => window.setTimeout(r, 250));
 
     try {
-      const activeBitrate =
-        (markingConfig.videoStorageProvider || 'drive') === 'cloudinary'
-          ? QUALITY_PROFILES[recordQuality].videoBitsPerSecond
-          : QUALITY_PROFILES.standard.videoBitsPerSecond;
+      const activeBitrate = QUALITY_PROFILES[recordQuality].videoBitsPerSecond;
       const mr = createSafeVideoRecorder(stream, activeBitrate);
 
       chunksRef.current = [];
@@ -461,10 +531,14 @@ export const MarkingVideoRecorder = React.forwardRef<
         if (ev.data && ev.data.size > 0) {
           chunksRef.current.push(ev.data);
           totalBytes += ev.data.size;
-          if (totalBytes >= MAX_VIDEO_BYTES && mr.state === 'recording') {
+          if (totalBytes >= activeMaxBytes && mr.state === 'recording') {
             playTimerBeep(1100, 0.35, 2);
             stopRecording();
-            setErrorMsg('تم إيقاف التسجيل تلقائياً عند الحد الأقصى الحجمي (80 MB) لضمان سرعة الرفع.');
+            setErrorMsg(
+              `تم إيقاف التسجيل تلقائياً عند الحد الأقصى الحجمي (${activeMaxMbLabel}) لـ ${
+                activeProvider === 'cloudinary' ? 'Cloudinary' : 'Google Drive'
+              }.`
+            );
           }
         }
       };
@@ -500,18 +574,19 @@ export const MarkingVideoRecorder = React.forwardRef<
         mr.start();
       }
 
+      const maxSecs = activeMaxSeconds;
       setIsRecording(true);
-      setCountdown(MAX_VIDEO_SECONDS);
+      setCountdown(maxSecs);
 
       if (timerRef.current) window.clearInterval(timerRef.current);
-      let rem = MAX_VIDEO_SECONDS;
+      let rem = maxSecs;
       timerRef.current = window.setInterval(() => {
         rem -= 1;
         setCountdown(rem);
 
-        if (rem === 30) playTimerBeep(650, 0.22, 1);
-        else if (rem === 20) playTimerBeep(750, 0.18, 2);
-        else if (rem === 10) playTimerBeep(900, 0.16, 2);
+        if (rem === 30 && maxSecs > 40) playTimerBeep(650, 0.22, 1);
+        else if (rem === 20 && maxSecs > 25) playTimerBeep(750, 0.18, 2);
+        else if (rem === 10 && maxSecs > 14) playTimerBeep(900, 0.16, 2);
         else if (rem <= 5 && rem > 0) playTimerBeep(1050, 0.12, 1);
 
         if (rem <= 0) {
@@ -533,8 +608,12 @@ export const MarkingVideoRecorder = React.forwardRef<
     if (!file) return;
 
     setErrorMsg(null);
-    if (file.size > MAX_VIDEO_BYTES) {
-      setErrorMsg('حجم الفيديو المختار يتجاوز 80 MB. يرجى اختيار مقطع أقصر.');
+    if (file.size > activeMaxBytes) {
+      setErrorMsg(
+        `حجم الفيديو المختار يتجاوز الحد المسموح لـ ${
+          activeProvider === 'cloudinary' ? 'Cloudinary (80 MB)' : 'Google Drive (18 MB)'
+        }. يرجى اختيار مقطع أقصر أو التبديل إلى Cloudinary.`
+      );
       return;
     }
 
@@ -571,8 +650,11 @@ export const MarkingVideoRecorder = React.forwardRef<
             setUploading(false);
             return null;
           }
-          const res = await uploadVideoToCloudinary(blobToUpload, markingConfig, (pct) =>
-            setUploadProgress(pct)
+          const res = await uploadVideoToCloudinary(
+            blobToUpload,
+            markingConfig,
+            (pct) => setUploadProgress(pct),
+            contextualVideoName || undefined
           );
           if (res.success && (res.mp4Url || res.url)) {
             const finalUrl = res.mp4Url || res.url || '';
@@ -593,7 +675,7 @@ export const MarkingVideoRecorder = React.forwardRef<
           return null;
         }
 
-        if (blobToUpload.size > 18 * 1024 * 1024) {
+        if (blobToUpload.size > DRIVE_MAX_BYTES) {
           setErrorMsg(
             'حجم الفيديو كبير للرفع المباشر إلى Google Drive (الحد 18 MB). يمكنك تقليل مدة التسجيل أو التبديل إلى Cloudinary من إعدادات التصحيح.'
           );
@@ -614,7 +696,7 @@ export const MarkingVideoRecorder = React.forwardRef<
           mediaType: 'video',
           mimeType: resolvedMime,
           base64Data: b64,
-          fileName: `camera_correction_${Date.now()}`,
+          fileName: contextualVideoName || `camera_correction_${Date.now()}`,
         });
         if (driveRes.success && driveRes.url) {
           setUploadProgress(100);
@@ -669,7 +751,6 @@ export const MarkingVideoRecorder = React.forwardRef<
     [recordedBlob, resetPending, uploadVideoBlob]
   );
 
-  const activeProvider = markingConfig.videoStorageProvider || 'drive';
   const hasCloudinary =
     Boolean(markingConfig.cloudinaryCloudName?.trim()) &&
     Boolean(markingConfig.cloudinaryUploadPreset?.trim());
@@ -796,10 +877,15 @@ export const MarkingVideoRecorder = React.forwardRef<
                 <p className="text-[11px] text-slate-500 font-semibold truncate">
                   {usingCloudinary
                     ? hasCloudinary
-                      ? `الحفظ في Cloudinary (${markingConfig.cloudinaryCloudName}) · حد أقصى 4 دقائق`
+                      ? `Cloudinary (${markingConfig.cloudinaryCloudName}) · المدة المتاحة: ${fmtTime(activeMaxSeconds)} (${activeMaxMbLabel})`
                       : 'الحفظ في Cloudinary — تأكد من إدخال Cloud Name و Upload Preset'
-                    : 'الحفظ في Google Drive (مجلد المعلم) · حد حتى 18 MB'}
+                    : `Google Drive (مجلد المعلم) · المدة المتاحة: ${fmtTime(activeMaxSeconds)} (حد ${activeMaxMbLabel})`}
                 </p>
+                {contextualVideoName && (
+                  <p className="text-[10px] text-indigo-700 font-bold truncate">
+                    اسم الملف: {contextualVideoName}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -815,7 +901,7 @@ export const MarkingVideoRecorder = React.forwardRef<
 
             {/* Scrollable Body */}
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3">
-              {/* Orientation + Quality (Cloudinary) + Flip Controls */}
+              {/* Orientation + Quality (Dynamic Duration for Both Drive & Cloudinary) + Flip Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
                 <div className="flex items-center gap-1">
                   <button
@@ -852,9 +938,14 @@ export const MarkingVideoRecorder = React.forwardRef<
                   </button>
                 </div>
 
-                {usingCloudinary && (
-                  <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-sky-200">
-                    {(['fhd', 'high', 'standard'] as CloudinaryVideoQuality[]).map((qKey) => (
+                <div
+                  className={`flex items-center gap-1 bg-white p-0.5 rounded-lg border ${
+                    usingCloudinary ? 'border-sky-200' : 'border-emerald-200'
+                  }`}
+                >
+                  {(['fhd', 'high', 'standard'] as CloudinaryVideoQuality[]).map((qKey) => {
+                    const qSecs = getMaxDurationSeconds(activeProvider, qKey);
+                    return (
                       <button
                         key={qKey}
                         type="button"
@@ -871,18 +962,21 @@ export const MarkingVideoRecorder = React.forwardRef<
                             );
                           }
                         }}
-                        title={QUALITY_PROFILES[qKey].label}
-                        className={`px-2 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition-colors ${
+                        title={`${QUALITY_PROFILES[qKey].label} · الحد الأقصى ${fmtTime(qSecs)}`}
+                        className={`px-2 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition-colors inline-flex items-center gap-1 ${
                           recordQuality === qKey
-                            ? 'bg-sky-600 text-white'
+                            ? usingCloudinary
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-emerald-600 text-white'
                             : 'text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        {QUALITY_PROFILES[qKey].shortLabel}
+                        <span>{QUALITY_PROFILES[qKey].shortLabel}</span>
+                        <span className="opacity-80 font-mono tabular-nums">({fmtTime(qSecs)})</span>
                       </button>
-                    ))}
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
 
                 <button
                   type="button"
@@ -1005,7 +1099,11 @@ export const MarkingVideoRecorder = React.forwardRef<
                     className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Video className="w-4 h-4" />
-                    <span>{recordedBlob ? 'تسجيل فيديو جديد' : 'بدء تسجيل الفيديو'}</span>
+                    <span>
+                      {recordedBlob
+                        ? `تسجيل فيديو جديد (${fmtTime(activeMaxSeconds)})`
+                        : `بدء تسجيل الفيديو (الحد ${fmtTime(activeMaxSeconds)})`}
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -1093,7 +1191,9 @@ export const MarkingVideoRecorder = React.forwardRef<
                           <>
                             <UploadCloud className="w-4 h-4" />
                             <span>
-                              {hasCloudinary ? 'رفع وإرفاق الفيديو (Cloudinary)' : 'رفع الفيديو إلى Drive'}
+                              {usingCloudinary
+                                ? 'رفع وإرفاق الفيديو (Cloudinary)'
+                                : 'رفع الفيديو إلى Drive'}
                             </span>
                           </>
                         )}

@@ -1039,6 +1039,7 @@ export type VideoStorageProvider = 'drive' | 'cloudinary';
 
 export interface MarkingConfig {
   videoStorageProvider?: VideoStorageProvider;
+  driveRecordQuality?: CloudinaryVideoQuality;
   cloudinaryCloudName: string;
   cloudinaryUploadPreset: string;
   cloudinaryFolder: string;

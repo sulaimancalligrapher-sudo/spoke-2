@@ -1787,6 +1787,12 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
           markingConfig={markingConfig}
           webhookUrl={webhookUrl}
           existingVideoUrl={fTeacherVideoUrl}
+          videoMetadata={{
+            programName: activeSubmission?.programName,
+            lessonTitle: activeSubmission?.itemTitle || activeSubmission?.lessonSubject,
+            studentName: activeSubmission?.studentName,
+            studentId: activeSubmission?.studentId,
+          }}
           onPendingChange={setHasPendingVideoRecording}
           onRemoveExistingVideo={() => setFTeacherVideoUrl('')}
           onVideoUploaded={(url) => {

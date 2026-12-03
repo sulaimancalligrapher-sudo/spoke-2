@@ -1202,6 +1202,11 @@ export const BatchCorrectionModal: React.FC<BatchCorrectionModalProps> = ({
                     title="تسجيل فيديو شرح للواجب المصوّر بالكاميرا / OBS"
                     autoClearAfterUpload
                     autoUploadOnStop
+                    videoMetadata={{
+                      programName: lessonSubmissions[0]?.programName,
+                      lessonTitle: selectedLesson || lessonSubmissions[0]?.itemTitle || 'تصحيح جماعي',
+                      isBatch: true,
+                    }}
                     onVideoUploaded={(url) =>
                       setBatchVideoUrls((prev) => dedupeMediaUrls([...prev, url]))
                     }

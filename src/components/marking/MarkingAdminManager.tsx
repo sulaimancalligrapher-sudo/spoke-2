@@ -476,29 +476,24 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
           onSubmit={handleSaveConfig}
           className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-6"
         >
-          {/* Video Storage Provider Switch + Cloudinary Credentials */}
+          {/* Video Storage Provider Switch + Separated Provider-Specific Settings */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <Cloud className="w-5 h-5 text-sky-600" />
+                {(config.videoStorageProvider || 'drive') === 'cloudinary' ? (
+                  <Cloud className="w-5 h-5 text-sky-600" />
+                ) : (
+                  <HardDrive className="w-5 h-5 text-emerald-600" />
+                )}
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">
-                    مكان حفظ فيديوهات التصحيح وإعدادات Cloudinary
+                    مكان حفظ فيديوهات التصحيح وإعداداته الخاصة
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    اختر مكان حفظ فيديوهات الشرح المرسلة من المعلم (Google Drive أو Cloudinary MP4)، وتُشغل كلاهما مباشرة داخل الصفحة
+                    اضغط على مزوّد التخزين المطلوب لفتح إعداداته الخاصة وإخفاء إعدادات المزوّد الآخر
                   </p>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setShowCloudinaryHelp((p) => !p)}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <HelpCircle className="w-3.5 h-3.5" />
-                <span>ملاحظة الإعداد</span>
-              </button>
             </div>
 
             {/* Explicit Provider Selector */}
@@ -524,7 +519,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
                         : 'text-slate-500'
                     }`}
                   >
-                    يحفظ في مجلد Drive ويُبث داخل الصفحة عبر الوسيط السريع بدون تنزيل إجباري
+                    يحفظ في مجلد Drive ويُبث داخل الصفحة بدون ضغط إضافي (حد 18 MB)
                   </div>
                 </div>
               </button>
@@ -556,104 +551,194 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
               </button>
             </div>
 
-            {showCloudinaryHelp && (
-              <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 text-xs text-sky-950 space-y-1 leading-relaxed">
-                <div>1- أدخل <strong>Cloud Name</strong> كما يظهر في لوحة Cloudinary.</div>
-                <div>2- أدخل <strong>Upload Preset</strong> وتأكد من أنه مضبوط على وضع <strong>Unsigned</strong> في Cloudinary Settings → Upload.</div>
-                <div>3- التبديل بين Google Drive و Cloudinary أعلاه يحدد مباشرة أين تُرفع فيديوهات المعلم الجديدة عند التصحيح الفردي أو الجماعي.</div>
+            {/* Panel 1: Google Drive Dedicated Settings */}
+            {(config.videoStorageProvider || 'drive') === 'drive' && (
+              <div className="p-4 sm:p-5 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-emerald-200/70">
+                  <div className="flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-extrabold text-emerald-950">
+                        إعدادات Google Drive الخاصة
+                      </h4>
+                      <p className="text-[11px] text-emerald-800 font-semibold">
+                        يُحفظ الفيديو تلقائياً باسم البرنامج والدرس والطالب داخل مجلد تصحيحات المعلم (الحد الأقصى 18 MB)
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1">
+                      جودة تسجيل الفيديو الافتراضية (Google Drive):
+                    </label>
+                    <select
+                      value={config.driveRecordQuality || 'standard'}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          driveRecordQuality: e.target.value as CloudinaryVideoQuality,
+                        }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-emerald-300 text-xs font-bold text-slate-900"
+                    >
+                      <option value="standard">
+                        قياسي HD 720p (2.5 Mbps · المدة المتاحة حتى 52 ثانية)
+                      </option>
+                      <option value="high">
+                        عالي HD+ 720p (5 Mbps · المدة المتاحة حتى 26 ثانية)
+                      </option>
+                      <option value="fhd">
+                        فائق Full HD 1080p (8 Mbps · المدة المتاحة حتى 16 ثانية)
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-white border border-emerald-200 text-[11px] text-slate-700 leading-relaxed space-y-1">
+                    <div className="font-extrabold text-emerald-900">
+                      ملاحظة مدة التسجيل في Drive:
+                    </div>
+                    <div>
+                      لأن الحد الأقصى لرفع الفيديو إلى Google Drive هو <strong>18 MB</strong>، يضبط العداد التنازلي مدة التصوير تلقائياً حسب الدقة المختارة (52 ثانية للقياسي · 26 ثانية للعالي · 16 ثانية للفائق).
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Cloud Name (اسم السحابة):
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={config.cloudinaryCloudName}
-                  onChange={(e) =>
-                    setConfig((prev) => ({ ...prev, cloudinaryCloudName: e.target.value }))
-                  }
-                  placeholder="مثال: dxxxxxxx"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold text-slate-900 text-left focus:outline-hidden focus:border-emerald-500"
-                />
-              </div>
+            {/* Panel 2: Cloudinary Dedicated Settings */}
+            {config.videoStorageProvider === 'cloudinary' && (
+              <div className="p-4 sm:p-5 rounded-2xl bg-sky-50/50 border border-sky-200 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-sky-200/70">
+                  <div className="flex items-center gap-2">
+                    <Cloud className="w-4 h-4 text-sky-700 shrink-0" />
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-extrabold text-sky-950">
+                        إعدادات Cloudinary الخاصة
+                      </h4>
+                      <p className="text-[11px] text-sky-800 font-semibold">
+                        اربط سحابة Cloudinary وحدد دقة التسجيل والبث (الحد الأقصى 80 MB مع عداد تلقائي حسب الدقة)
+                      </p>
+                    </div>
+                  </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Upload Preset (Unsigned):
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={config.cloudinaryUploadPreset}
-                  onChange={(e) =>
-                    setConfig((prev) => ({ ...prev, cloudinaryUploadPreset: e.target.value }))
-                  }
-                  placeholder="مثال: ml_default أو preset_name"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold text-slate-900 text-left focus:outline-hidden focus:border-emerald-500"
-                />
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCloudinaryHelp((p) => !p)}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>ملاحظة الإعداد</span>
+                  </button>
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Folder (مجلد الحفظ الاختياري):
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={config.cloudinaryFolder}
-                  onChange={(e) =>
-                    setConfig((prev) => ({ ...prev, cloudinaryFolder: e.target.value }))
-                  }
-                  placeholder="faseeh_marking"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold text-slate-900 text-left focus:outline-hidden focus:border-emerald-500"
-                />
-              </div>
-            </div>
+                {showCloudinaryHelp && (
+                  <div className="p-3.5 rounded-2xl bg-white border border-sky-200 text-xs text-sky-950 space-y-1 leading-relaxed">
+                    <div>1- أدخل <strong>Cloud Name</strong> كما يظهر في لوحة Cloudinary.</div>
+                    <div>2- أدخل <strong>Upload Preset</strong> وتأكد من أنه مضبوط على وضع <strong>Unsigned</strong> في Cloudinary Settings → Upload.</div>
+                    <div>3- التبديل بين Google Drive و Cloudinary أعلاه يحدد مباشرة أين تُرفع فيديوهات المعلم الجديدة عند التصحيح الفردي أو الجماعي.</div>
+                  </div>
+                )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  جودة تسجيل الفيديو الافتراضية (Cloudinary):
-                </label>
-                <select
-                  value={config.cloudinaryRecordQuality || 'fhd'}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      cloudinaryRecordQuality: e.target.value as CloudinaryVideoQuality,
-                    }))
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900"
-                >
-                  <option value="fhd">فائق Full HD 1080p (أعلى وضوح · 8 Mbps)</option>
-                  <option value="high">عالي HD+ (متوازن · 5 Mbps)</option>
-                  <option value="standard">قياسي HD 720p (مناسب للإنترنت الضعيف · 2.5 Mbps)</option>
-                </select>
-              </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Cloud Name (اسم السحابة):
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={config.cloudinaryCloudName}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, cloudinaryCloudName: e.target.value }))
+                      }
+                      placeholder="مثال: dxxxxxxx"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sky-200 text-xs font-mono font-bold text-slate-900 text-left focus:outline-hidden focus:border-sky-500"
+                    />
+                  </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  جودة عرض وبث الفيديو للطلاب (Cloudinary MP4):
-                </label>
-                <select
-                  value={config.cloudinaryPlaybackQuality || 'best'}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      cloudinaryPlaybackQuality: e.target.value as CloudinaryPlaybackQuality,
-                    }))
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900"
-                >
-                  <option value="best">أعلى وضوح بدون ضغط مفرط (q_auto:best)</option>
-                  <option value="good">جودة عالية سريعة التحميل (q_auto:good)</option>
-                </select>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Upload Preset (Unsigned):
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={config.cloudinaryUploadPreset}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, cloudinaryUploadPreset: e.target.value }))
+                      }
+                      placeholder="مثال: ml_default أو preset_name"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sky-200 text-xs font-mono font-bold text-slate-900 text-left focus:outline-hidden focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Folder (مجلد الحفظ الاختياري):
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={config.cloudinaryFolder}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, cloudinaryFolder: e.target.value }))
+                      }
+                      placeholder="faseeh_marking"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sky-200 text-xs font-mono font-bold text-slate-900 text-left focus:outline-hidden focus:border-sky-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      جودة تسجيل الفيديو الافتراضية (Cloudinary):
+                    </label>
+                    <select
+                      value={config.cloudinaryRecordQuality || 'fhd'}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          cloudinaryRecordQuality: e.target.value as CloudinaryVideoQuality,
+                        }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900"
+                    >
+                      <option value="fhd">
+                        فائق Full HD 1080p (8 Mbps · المدة المتاحة حتى 1:15 دقيقة)
+                      </option>
+                      <option value="high">
+                        عالي HD+ 720p (5 Mbps · المدة المتاحة حتى 2:00 دقيقتين)
+                      </option>
+                      <option value="standard">
+                        قياسي HD 720p (2.5 Mbps · المدة المتاحة حتى 4:00 دقائق)
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      جودة عرض وبث الفيديو للطلاب (Cloudinary MP4):
+                    </label>
+                    <select
+                      value={config.cloudinaryPlaybackQuality || 'best'}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          cloudinaryPlaybackQuality: e.target.value as CloudinaryPlaybackQuality,
+                        }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900"
+                    >
+                      <option value="best">أعلى وضوح بدون ضغط مفرط (q_auto:best)</option>
+                      <option value="good">جودة عالية سريعة التحميل (q_auto:good)</option>
+                    </select>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Preset Texts & Stickers Management (Separated Board vs Audio) */}
