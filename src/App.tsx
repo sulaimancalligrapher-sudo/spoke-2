@@ -63,6 +63,7 @@ import { UnifiedAccessModal } from './components/UnifiedAccessModal';
 import { ProgramRequestModal } from './components/ProgramRequestModal';
 import { MarkingWorkspace } from './components/marking/MarkingWorkspace';
 import { StudentCorrectionsModal } from './components/marking/StudentCorrectionsModal';
+import { StudentBagDownloadPortal } from './components/StudentBagDownloadPortal';
 import { fetchStudentMarkingCorrections } from './utils/markingSheets';
 import {
   fetchPortalDataFromSheets,
@@ -278,7 +279,7 @@ export default function App() {
   // Exercise Mode: 'pronunciation', 'matching', 'dictation', 'writing', 'catch', or 'video'
   const [appMode, setAppMode] = useState<'pronunciation' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video'>('pronunciation');
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5'
+    'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'archive' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5'
   >('lessons');
 
   // Exercise 4: Arabic Writing & AR Whiteboard State
@@ -443,6 +444,21 @@ export default function App() {
       return new URLSearchParams(window.location.search).get('sub') || undefined;
     } catch {
       return undefined;
+    }
+  });
+  const [bagRouteMode, setBagRouteMode] = useState<boolean>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const pg = (sp.get('page') || '').toLowerCase();
+      const h = (window.location.hash || '').toLowerCase();
+      return (
+        pg === 'archive-download' ||
+        pg === 'student-bag' ||
+        h === '#archive-download' ||
+        h === '#student-bag'
+      );
+    } catch {
+      return false;
     }
   });
   const [studentCorrections, setStudentCorrections] = useState<TeacherCorrectionRecord[]>([]);
@@ -1047,8 +1063,23 @@ export default function App() {
         path === '/admin';
 
       const searchParams = new URLSearchParams(window.location.search);
+      const pageParam = (searchParams.get('page') || '').toLowerCase();
+      const isBagRoute =
+        pageParam === 'archive-download' ||
+        pageParam === 'student-bag' ||
+        hash.toLowerCase() === '#archive-download' ||
+        hash.toLowerCase() === '#student-bag';
+      setBagRouteMode(isBagRoute);
+
+      if (isBagRoute) {
+        setMarkingRouteMode(false);
+        setIsAdminView(false);
+        setStoreRouteMode('none');
+        return;
+      }
+
       const isMarkingRoute =
-        searchParams.get('page')?.toLowerCase() === 'marking' ||
+        pageParam === 'marking' ||
         hash.toLowerCase() === '#marking' ||
         path === '/marking';
       setMarkingRouteMode(isMarkingRoute);
@@ -2713,7 +2744,7 @@ export default function App() {
 
   // Route to Admin or Student View with Authentication
   const handleOpenAdmin = (
-    targetTab: 'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5' = 'lessons'
+    targetTab: 'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'archive' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5' = 'lessons'
   ) => {
     setAdminInitialTab(targetTab);
     let sessionAuthed = false;
@@ -2947,6 +2978,24 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, [isAdminAuthenticated, currentStudent]);
+
+  // STANDALONE STUDENT ZIP BAG PORTAL (?page=archive-download or #archive-download)
+  if (bagRouteMode) {
+    return (
+      <StudentBagDownloadPortal
+        webhookUrl={sheetsConfig.webhookUrl}
+        platformTitle={homeConfig?.title}
+        homeLogoUrl={homeConfig?.logoUrl}
+        initialLang={currentLang}
+        onBackToHome={() => {
+          setBagRouteMode(false);
+          try {
+            window.history.replaceState(null, '', window.location.pathname);
+          } catch {}
+        }}
+      />
+    );
+  }
 
   // STANDALONE TEACHER MARKING PORTAL (?page=marking or #marking)
   if (markingRouteMode) {

@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyN_j2nDOwzzxYfR2uz23hxuEFYyTmRPLKeaAgXzXWuUvdEkVvZxRI0P4yTnp-uv7rP9Q/exec';
+  'https://script.google.com/macros/s/AKfycbwQ15Ic3QPpITK1GlWOMYY8PQBBhmWxuYuFa5nbHIPqS3A9_z9p9r-4Nd0VfWn6yKpO3g/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -4702,6 +4702,8 @@ var ATTENDANCE_SHEET_NAME = "سجل_الحضور";
 var HOME_CONTENT_SHEET_NAME = "محتوى_الرئيسية";
 var MARKING_CONFIG_SHEET_NAME = "إعدادات_التصحيح";
 var MARKING_CORRECTIONS_SHEET_NAME = "تصحيح_الواجبات";
+var ARCHIVE_RECORDS_SHEET_NAME = "أرشيف_السجلات";
+var ARCHIVE_CONFIG_SHEET_NAME = "إعدادات_الأرشيف";
 
 function getVideoQuestionsSheet(ss) {
   var sheet = ss.getSheetByName(VIDEO_QUESTIONS_SHEET_NAME);
@@ -6668,6 +6670,1335 @@ function parseRetryLimitSettingGS(rawStr) {
     if (!isNaN(n)) return { allowRetry: n > 0, maxRetries: Math.max(0, n) };
   }
   return { allowRetry: true, maxRetries: 3 };
+}
+
+// =========================================================================
+// دوال مساعدة لأرشفة وتصفية المجموعات والطلاب واسترجاعها وبوابة حقيبة الطالب (ZIP)
+// =========================================================================
+function getArchiveRecordsSheetGS(ss) {
+  var sheet = ss.getSheetByName(ARCHIVE_RECORDS_SHEET_NAME);
+  var headers = [
+    "معرف الدفعة", "تاريخ الأرشفة", "نوع العملية", "وضع التصفية", "نطاق التمرين",
+    "ID البرنامج", "اسم البرنامج", "ID الفصل", "اسم الفصل",
+    "ID المشترك", "اسم المشترك", "ملخص البيانات", "عدد السجلات",
+    "روابط الميديا JSON", "البيانات الخام JSON", "الجزء", "إجمالي الأجزاء", "الحالة"
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet(ARCHIVE_RECORDS_SHEET_NAME);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setBackground("#312e81").setFontColor("#ffffff").setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    sheet.setRightToLeft(true);
+  }
+  return sheet;
+}
+
+function getArchiveConfigSheetGS(ss) {
+  var sheet = ss.getSheetByName(ARCHIVE_CONFIG_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(ARCHIVE_CONFIG_SHEET_NAME);
+    sheet.appendRow(["المفتاح", "القيمة"]);
+    sheet.getRange(1, 1, 1, 2).setBackground("#1e293b").setFontColor("#ffffff").setFontWeight("bold");
+    sheet.appendRow(["bagPortalEnabled", "false"]);
+    sheet.appendRow(["bagAllowedScope", "archived_only"]);
+    sheet.appendRow(["bagAllowedCohortsJson", "[]"]);
+    sheet.appendRow(["bagAllowedIdsJson", "[]"]);
+    sheet.appendRow(["bagAllowVideos", "true"]);
+    sheet.appendRow(["bagUpdatedAt", ""]);
+  }
+  return sheet;
+}
+
+function readArchiveConfigGS(ss) {
+  var cfg = {
+    bagPortalEnabled: false,
+    bagAllowedScope: "archived_only",
+    bagAllowedCohorts: [],
+    bagAllowedIds: [],
+    bagAllowVideos: true,
+    bagUpdatedAt: ""
+  };
+  try {
+    var sheet = getArchiveConfigSheetGS(ss);
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      var k = String(rows[i][0] || "").trim();
+      var v = String(rows[i][1] || "").trim();
+      if (k === "bagPortalEnabled") cfg.bagPortalEnabled = (v.toLowerCase() === "true" || v === "1" || v === "نعم");
+      else if (k === "bagAllowedScope" && v) cfg.bagAllowedScope = v;
+      else if (k === "bagAllowedCohortsJson" && v) {
+        try {
+          var pc = JSON.parse(v);
+          if (Array.isArray(pc)) cfg.bagAllowedCohorts = pc;
+        } catch (e1) {}
+      } else if (k === "bagAllowedIdsJson" && v) {
+        try {
+          var pi = JSON.parse(v);
+          if (Array.isArray(pi)) cfg.bagAllowedIds = pi.map(function(x) { return normRegDigitsGS(x); }).filter(Boolean);
+        } catch (e2) {}
+      } else if (k === "bagAllowVideos") {
+        cfg.bagAllowVideos = !(v.toLowerCase() === "false" || v === "0" || v === "لا");
+      } else if (k === "bagUpdatedAt") {
+        cfg.bagUpdatedAt = v;
+      }
+    }
+  } catch (err) {}
+  return cfg;
+}
+
+function writeArchiveConfigGS(ss, cfg) {
+  var sheet = getArchiveConfigSheetGS(ss);
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).clearContent();
+  }
+  var nowStr = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Riyadh", "yyyy/MM/dd HH:mm");
+  var cohortsArr = Array.isArray(cfg.bagAllowedCohorts) ? cfg.bagAllowedCohorts : [];
+  var idsArr = Array.isArray(cfg.bagAllowedIds) ? cfg.bagAllowedIds.map(function(x) { return normRegDigitsGS(x); }).filter(Boolean) : [];
+  var rows = [
+    ["bagPortalEnabled", cfg.bagPortalEnabled ? "true" : "false"],
+    ["bagAllowedScope", String(cfg.bagAllowedScope || "archived_only")],
+    ["bagAllowedCohortsJson", JSON.stringify(cohortsArr)],
+    ["bagAllowedIdsJson", JSON.stringify(idsArr)],
+    ["bagAllowVideos", cfg.bagAllowVideos === false ? "false" : "true"],
+    ["bagUpdatedAt", nowStr]
+  ];
+  sheet.getRange(2, 1, rows.length, 2).setValues(rows);
+  return readArchiveConfigGS(ss);
+}
+
+function parseCloudinaryMetaGS(rawUrl) {
+  var s = String(rawUrl || "").trim();
+  if (!s || s.indexOf("res.cloudinary.com") === -1 || s.indexOf("/upload/") === -1) return null;
+  var cleanNoQuery = s.split("?")[0];
+  var upIdx = cleanNoQuery.indexOf("/upload/");
+  var beforeUp = cleanNoQuery.slice(0, upIdx);
+  var afterUp = cleanNoQuery.slice(upIdx + 8);
+  var rType = "video";
+  if (beforeUp.indexOf("/image") !== -1) rType = "image";
+  else if (beforeUp.indexOf("/raw") !== -1) rType = "raw";
+  var segs = afterUp.split("/").filter(function(x) { return Boolean(x); });
+  var publicParts = [];
+  var seenVersion = false;
+  for (var i = 0; i < segs.length; i++) {
+    var seg = segs[i];
+    if (!seenVersion && /^v[0-9]+$/.test(seg)) {
+      seenVersion = true;
+      continue;
+    }
+    if (!seenVersion && (seg.indexOf(",") !== -1 || /^(f_|q_|vc_|c_|w_|h_|ac_|so_|eo_)/.test(seg))) {
+      continue;
+    }
+    publicParts.push(seg);
+  }
+  if (publicParts.length === 0) return null;
+  var lastIdx = publicParts.length - 1;
+  if (rType !== "raw") {
+    publicParts[lastIdx] = publicParts[lastIdx].replace(/\\.[a-zA-Z0-9]{2,5}$/, "");
+  }
+  var pid = publicParts.join("/");
+  if (!pid) return null;
+  return { url: s, publicId: pid, resourceType: rType };
+}
+
+function collectMediaUrlsFromValueGS(val, outDriveMap, outCloudinaryMap, outOtherList) {
+  if (val === null || val === undefined) return;
+  var s = String(val || "").trim();
+  if (!s) return;
+  var matches = s.match(/https?:\\/\\/[^\\s"'\\]\\}\\)>,]+/g);
+  if (!matches || matches.length === 0) return;
+  for (var i = 0; i < matches.length; i++) {
+    var u = matches[i].replace(/\\\\+$/, "");
+    var dId = extractDriveFileIdGS(u);
+    if (dId) {
+      if (!outDriveMap[dId]) outDriveMap[dId] = u;
+      continue;
+    }
+    var cld = parseCloudinaryMetaGS(u);
+    if (cld) {
+      var cldKey = cld.resourceType + "::" + cld.publicId;
+      if (!outCloudinaryMap[cldKey]) outCloudinaryMap[cldKey] = cld;
+      continue;
+    }
+    if (outOtherList && outOtherList.indexOf(u) === -1) {
+      outOtherList.push(u);
+    }
+  }
+}
+
+function collectMediaFromRowsGS(rowsList) {
+  var driveMap = {};
+  var cldMap = {};
+  for (var r = 0; r < rowsList.length; r++) {
+    var row = rowsList[r];
+    if (!Array.isArray(row)) continue;
+    for (var c = 0; c < row.length; c++) {
+      collectMediaUrlsFromValueGS(row[c], driveMap, cldMap, null);
+    }
+  }
+  var driveIds = Object.keys(driveMap);
+  var driveUrls = driveIds.map(function(id) { return driveMap[id]; });
+  var cloudinaryItems = Object.keys(cldMap).map(function(k) { return cldMap[k]; });
+  return {
+    driveIds: driveIds,
+    driveUrls: driveUrls,
+    cloudinaryItems: cloudinaryItems
+  };
+}
+
+function normCohortTextGS(str) {
+  return normRegArabicGS(String(str || "").replace(/\\s+/g, " ").trim());
+}
+
+function buildScheduleLookupsGS(ss) {
+  var progById = {};
+  var progByName = {};
+  var clsById = {};
+  var clsByName = {};
+  try {
+    var cs = readCourseScheduleGS(ss);
+    var progs = Array.isArray(cs.programs) ? cs.programs : [];
+    var clss = Array.isArray(cs.classrooms) ? cs.classrooms : [];
+    for (var i = 0; i < progs.length; i++) {
+      var p = progs[i];
+      if (p.id) progById[String(p.id).trim()] = String(p.name || p.id).trim();
+      if (p.name) progByName[normCohortTextGS(p.name)] = String(p.id || p.name).trim();
+    }
+    for (var j = 0; j < clss.length; j++) {
+      var c = clss[j];
+      if (c.id) clsById[String(c.id).trim()] = c;
+      if (c.name) clsByName[normCohortTextGS(c.name)] = c;
+    }
+  } catch (e) {}
+  return { progById: progById, progByName: progByName, clsById: clsById, clsByName: clsByName };
+}
+
+function doesRegMatchCohortGS(reg, lookups, targetProgId, targetProgName, targetClsId, targetClsName) {
+  var regProgRaw = String(reg.programId || "").trim();
+  var regClsRaw = String(reg.classroomId || "").trim();
+
+  var resolvedProgId = lookups.progById[regProgRaw] ? regProgRaw : (lookups.progByName[normCohortTextGS(regProgRaw)] || regProgRaw);
+  var resolvedProgName = lookups.progById[regProgRaw] || regProgRaw;
+
+  var progMatch = false;
+  if (targetProgId && resolvedProgId === targetProgId) progMatch = true;
+  if (targetProgName && normCohortTextGS(resolvedProgName) === normCohortTextGS(targetProgName)) progMatch = true;
+  if (targetProgId && normCohortTextGS(regProgRaw) === normCohortTextGS(targetProgId)) progMatch = true;
+  if (!targetProgId && !targetProgName) progMatch = true;
+  if (!progMatch) return false;
+
+  if (!targetClsId || targetClsId === "__ALL__" || targetClsName === "__ALL__") {
+    return true;
+  }
+
+  var clsObj = lookups.clsById[regClsRaw] || lookups.clsByName[normCohortTextGS(regClsRaw)] || null;
+  var resolvedClsId = clsObj ? String(clsObj.id || regClsRaw).trim() : regClsRaw;
+  var resolvedClsName = clsObj ? String(clsObj.name || regClsRaw).trim() : regClsRaw;
+
+  if (targetClsId && resolvedClsId === targetClsId) return true;
+  if (targetClsName && normCohortTextGS(resolvedClsName) === normCohortTextGS(targetClsName)) return true;
+  if (targetClsId && normCohortTextGS(regClsRaw) === normCohortTextGS(targetClsId)) return true;
+  return false;
+}
+
+function resolveTargetStudentsForPurgeGS(ss, payload) {
+  var scopeType = String(payload.scopeType || "cohort").trim();
+  var allRegs = readAllRegistrantsGS(getIDRegistrantsSheet(ss));
+  var lookups = buildScheduleLookupsGS(ss);
+
+  var targetProgId = String(payload.programId || "").trim();
+  var targetProgName = String(payload.programName || "").trim() || lookups.progById[targetProgId] || targetProgId;
+  var targetClsId = String(payload.classroomId || "").trim();
+  var targetClsName = String(payload.classroomName || "").trim() || (lookups.clsById[targetClsId] ? lookups.clsById[targetClsId].name : targetClsId);
+
+  var students = [];
+  if (scopeType === "individual") {
+    var sid = normRegDigitsGS(payload.studentId || "");
+    var sname = String(payload.studentName || "").trim();
+    var matchedReg = null;
+    for (var i = 0; i < allRegs.length; i++) {
+      if (sid && allRegs[i].id === sid) {
+        matchedReg = allRegs[i];
+        break;
+      }
+      if (!sid && sname && normCohortTextGS(allRegs[i].name) === normCohortTextGS(sname)) {
+        matchedReg = allRegs[i];
+        break;
+      }
+    }
+    if (matchedReg) {
+      var pNm = lookups.progById[matchedReg.programId] || matchedReg.programId || targetProgName;
+      var cObj = lookups.clsById[matchedReg.classroomId];
+      var cNm = cObj ? cObj.name : (matchedReg.classroomId || targetClsName);
+      students.push({
+        id: matchedReg.id,
+        name: matchedReg.name,
+        programId: matchedReg.programId || targetProgId,
+        programName: pNm || "",
+        classroomId: matchedReg.classroomId || targetClsId,
+        classroomName: cNm || ""
+      });
+    } else if (sid) {
+      students.push({
+        id: sid,
+        name: sname || ("طالب " + sid),
+        programId: targetProgId,
+        programName: targetProgName,
+        classroomId: targetClsId,
+        classroomName: targetClsName
+      });
+    }
+  } else {
+    for (var j = 0; j < allRegs.length; j++) {
+      if (doesRegMatchCohortGS(allRegs[j], lookups, targetProgId, targetProgName, targetClsId, targetClsName)) {
+        var rpNm = lookups.progById[allRegs[j].programId] || allRegs[j].programId || targetProgName;
+        var rcObj = lookups.clsById[allRegs[j].classroomId];
+        var rcNm = rcObj ? rcObj.name : (allRegs[j].classroomId || targetClsName);
+        students.push({
+          id: allRegs[j].id,
+          name: allRegs[j].name,
+          programId: allRegs[j].programId || targetProgId,
+          programName: rpNm,
+          classroomId: allRegs[j].classroomId || targetClsId,
+          classroomName: rcNm
+        });
+      }
+    }
+  }
+  return {
+    students: students,
+    programId: targetProgId,
+    programName: targetProgName,
+    classroomId: targetClsId,
+    classroomName: targetClsName
+  };
+}
+
+function getSheetDescriptorsForPurgeGS(purgeMode, moduleKey) {
+  var allExerciseSheets = [
+    { name: "answers 1", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: "answers 2", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: "answers 3", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: WRITING_ANSWERS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: "اجابات صيد", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: -1, allowedTypes: null },
+    { name: VIDEO_ANSWERS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: VIDEO_CORRECTIONS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+    { name: MARKING_CORRECTIONS_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null },
+    { name: ATTENDANCE_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null }
+  ];
+  if (purgeMode === "full") {
+    return [
+      { name: "ID registrants", idCol: 0, nameCol: 1, typeCol: -1, allowedTypes: null },
+      { name: TELEGRAM_USERS_SHEET_NAME, idCol: 0, nameCol: 1, typeCol: -1, allowedTypes: null }
+    ].concat(allExerciseSheets);
+  }
+  if (purgeMode === "results_only") {
+    return allExerciseSheets;
+  }
+  var mk = String(moduleKey || "pronunciation").trim();
+  if (mk === "pronunciation") {
+    return [
+      { name: "answers 1", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: MARKING_CORRECTIONS_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: 1, allowedTypes: ["pronunciation"] },
+      { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: 2, allowedTypes: ["pronunciation"] }
+    ];
+  }
+  if (mk === "matching") {
+    return [
+      { name: "answers 2", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: 2, allowedTypes: ["matching"] }
+    ];
+  }
+  if (mk === "dictation") {
+    return [
+      { name: "answers 3", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: MARKING_CORRECTIONS_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: 1, allowedTypes: ["dictation"] },
+      { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: 2, allowedTypes: ["dictation"] }
+    ];
+  }
+  if (mk === "writing") {
+    return [
+      { name: WRITING_ANSWERS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: MARKING_CORRECTIONS_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: 1, allowedTypes: ["writing"] },
+      { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: 2, allowedTypes: ["writing"] }
+    ];
+  }
+  if (mk === "catch") {
+    return [
+      { name: "اجابات صيد", idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: 2, allowedTypes: ["catch"] }
+    ];
+  }
+  if (mk === "video") {
+    return [
+      { name: VIDEO_ANSWERS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: VIDEO_CORRECTIONS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
+      { name: MARKING_CORRECTIONS_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: 1, allowedTypes: ["video"] },
+      { name: "سجل_المحاولات", idCol: 0, nameCol: 1, typeCol: 2, allowedTypes: ["video"] }
+    ];
+  }
+  if (mk === "attendance") {
+    return [
+      { name: ATTENDANCE_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null }
+    ];
+  }
+  return [];
+}
+
+function collectMatchingRowsForPurgeGS(ss, targetStudents, purgeMode, moduleKey) {
+  var descriptors = getSheetDescriptorsForPurgeGS(purgeMode, moduleKey);
+  var studentById = {};
+  var studentIdsByNormName = {};
+  var byStudent = {};
+
+  for (var si = 0; si < targetStudents.length; si++) {
+    var st = targetStudents[si];
+    var sid = normRegDigitsGS(st.id);
+    if (!sid) continue;
+    studentById[sid] = st;
+    var nNm = normCohortTextGS(st.name);
+    if (nNm) {
+      if (!studentIdsByNormName[nNm]) studentIdsByNormName[nNm] = [];
+      studentIdsByNormName[nNm].push(sid);
+    }
+    byStudent[sid] = {
+      student: st,
+      sheets: {},
+      rawRowsForMedia: [],
+      totalRows: 0
+    };
+  }
+
+  var sheetBreakdown = [];
+  var totalMatchedRows = 0;
+  var allMatchedRawRows = [];
+  var deletionsBySheet = {};
+
+  for (var di = 0; di < descriptors.length; di++) {
+    var desc = descriptors[di];
+    var sh = ss.getSheetByName(desc.name);
+    if (!sh) {
+      sheetBreakdown.push({ sheetName: desc.name, count: 0 });
+      continue;
+    }
+    var lr = sh.getLastRow();
+    var lc = sh.getLastColumn();
+    if (lr <= 1 || lc < 1) {
+      sheetBreakdown.push({ sheetName: desc.name, count: 0 });
+      continue;
+    }
+    var headers = sh.getRange(1, 1, 1, lc).getValues()[0].map(function(h) { return String(h || "").trim(); });
+    var vals = sh.getRange(2, 1, lr - 1, lc).getValues();
+    var matchedHere = 0;
+    var rowNumsToDelete = [];
+
+    for (var r = 0; r < vals.length; r++) {
+      var row = vals[r];
+      var rowSid = desc.idCol >= 0 && desc.idCol < row.length ? normRegDigitsGS(row[desc.idCol]) : "";
+      var rowName = desc.nameCol >= 0 && desc.nameCol < row.length ? normCohortTextGS(row[desc.nameCol]) : "";
+      var matchedSid = "";
+
+      if (rowSid && studentById[rowSid]) {
+        matchedSid = rowSid;
+      } else if (!rowSid && rowName && studentIdsByNormName[rowName] && studentIdsByNormName[rowName].length === 1) {
+        matchedSid = studentIdsByNormName[rowName][0];
+      }
+      if (!matchedSid) continue;
+
+      if (desc.typeCol >= 0 && Array.isArray(desc.allowedTypes)) {
+        var rTypeVal = String(row[desc.typeCol] || "").trim().toLowerCase();
+        if (desc.allowedTypes.indexOf(rTypeVal) === -1) {
+          continue;
+        }
+      }
+
+      matchedHere++;
+      totalMatchedRows++;
+      var sheetRowNumber = r + 2;
+      rowNumsToDelete.push(sheetRowNumber);
+
+      var serialRow = row.map(function(cell) {
+        if (cell instanceof Date) {
+          return Utilities.formatDate(cell, ss.getSpreadsheetTimeZone() || "Asia/Riyadh", "yyyy-MM-dd HH:mm:ss");
+        }
+        return cell;
+      });
+      allMatchedRawRows.push(serialRow);
+
+      var sb = byStudent[matchedSid];
+      if (!sb.sheets[desc.name]) {
+        sb.sheets[desc.name] = { sheetName: desc.name, headers: headers, rows: [] };
+      }
+      sb.sheets[desc.name].rows.push(serialRow);
+      sb.rawRowsForMedia.push(serialRow);
+      sb.totalRows++;
+    }
+
+    sheetBreakdown.push({ sheetName: desc.name, count: matchedHere });
+    if (rowNumsToDelete.length > 0) {
+      deletionsBySheet[desc.name] = rowNumsToDelete;
+    }
+  }
+
+  var mediaSummary = collectMediaFromRowsGS(allMatchedRawRows);
+  return {
+    students: targetStudents,
+    byStudent: byStudent,
+    sheetBreakdown: sheetBreakdown,
+    totalMatchedRows: totalMatchedRows,
+    deletionsBySheet: deletionsBySheet,
+    mediaSummary: mediaSummary
+  };
+}
+
+function previewPurgeScopeGS(ss, payload) {
+  var resolved = resolveTargetStudentsForPurgeGS(ss, payload);
+  var purgeMode = String(payload.purgeMode || "results_only").trim();
+  var moduleKey = String(payload.moduleKey || "pronunciation").trim();
+  var collected = collectMatchingRowsForPurgeGS(ss, resolved.students, purgeMode, moduleKey);
+  return {
+    success: true,
+    archiveHandled: true,
+    scopeType: String(payload.scopeType || "cohort"),
+    programId: resolved.programId,
+    programName: resolved.programName,
+    classroomId: resolved.classroomId,
+    classroomName: resolved.classroomName,
+    purgeMode: purgeMode,
+    moduleKey: moduleKey,
+    studentsCount: resolved.students.length,
+    students: resolved.students,
+    totalMatchedRows: collected.totalMatchedRows,
+    sheetBreakdown: collected.sheetBreakdown,
+    driveFilesCount: collected.mediaSummary.driveIds.length,
+    cloudinaryFilesCount: collected.mediaSummary.cloudinaryItems.length
+  };
+}
+
+function deleteSheetRowsDescendingGS(sheet, rowNumbers) {
+  if (!sheet || !Array.isArray(rowNumbers) || rowNumbers.length === 0) return 0;
+  var sorted = rowNumbers.slice().sort(function(a, b) { return b - a; });
+  var deleted = 0;
+  var prev = -1;
+  for (var i = 0; i < sorted.length; i++) {
+    var rn = sorted[i];
+    if (rn <= 1 || rn === prev) continue;
+    try {
+      sheet.deleteRow(rn);
+      deleted++;
+      prev = rn;
+    } catch (e) {}
+  }
+  return deleted;
+}
+
+function executePurgeOrArchiveGS(ss, payload) {
+  var resolved = resolveTargetStudentsForPurgeGS(ss, payload);
+  var scopeType = String(payload.scopeType || "cohort").trim();
+  var purgeMode = String(payload.purgeMode || "results_only").trim();
+  var moduleKey = String(payload.moduleKey || "").trim();
+  var deliveryMode = String(payload.deliveryMode || "archive").trim(); // "archive" | "permanent_delete"
+  var deleteMediaFiles = Boolean(payload.deleteMediaFiles) && deliveryMode === "permanent_delete";
+
+  var collected = collectMatchingRowsForPurgeGS(ss, resolved.students, purgeMode, moduleKey);
+  if (collected.totalMatchedRows === 0) {
+    return {
+      success: false,
+      archiveHandled: true,
+      error: "لا توجد أي سجلات مطابقة للنطاق المختار حالياً."
+    };
+  }
+
+  var tz = ss.getSpreadsheetTimeZone() || "Asia/Riyadh";
+  var nowObj = new Date();
+  var batchId = "arch_" + Utilities.formatDate(nowObj, tz, "yyyyMMdd_HHmmss") + "_" + Math.floor(Math.random() * 900 + 100);
+  var archivedAt = Utilities.formatDate(nowObj, tz, "yyyy/MM/dd HH:mm");
+  var archivedStudentsCount = 0;
+
+  if (deliveryMode === "archive") {
+    var archSheet = getArchiveRecordsSheetGS(ss);
+    var rowsToAppend = [];
+    var stuKeys = Object.keys(collected.byStudent);
+    for (var i = 0; i < stuKeys.length; i++) {
+      var sid = stuKeys[i];
+      var sb = collected.byStudent[sid];
+      if (!sb || sb.totalRows === 0) continue;
+      archivedStudentsCount++;
+
+      var sheetNames = Object.keys(sb.sheets);
+      var summaryParts = [];
+      var sheetsArr = [];
+      for (var sn = 0; sn < sheetNames.length; sn++) {
+        var sObj = sb.sheets[sheetNames[sn]];
+        if (sObj && sObj.rows.length > 0) {
+          summaryParts.push(sObj.sheetName + ": " + sObj.rows.length);
+          sheetsArr.push(sObj);
+        }
+      }
+      var stuMedia = collectMediaFromRowsGS(sb.rawRowsForMedia);
+      var payloadStr = JSON.stringify({ sheets: sheetsArr });
+      var mediaJsonStr = JSON.stringify({
+        driveUrls: stuMedia.driveUrls,
+        cloudinaryItems: stuMedia.cloudinaryItems
+      });
+
+      var CHUNK_LIMIT = 40000;
+      var chunks = [];
+      if (payloadStr.length <= CHUNK_LIMIT) {
+        chunks.push(payloadStr);
+      } else {
+        for (var pos = 0; pos < payloadStr.length; pos += CHUNK_LIMIT) {
+          chunks.push(payloadStr.slice(pos, pos + CHUNK_LIMIT));
+        }
+      }
+
+      for (var ch = 0; ch < chunks.length; ch++) {
+        rowsToAppend.push([
+          batchId,
+          archivedAt,
+          scopeType,
+          purgeMode,
+          moduleKey || "all",
+          sb.student.programId || resolved.programId || "",
+          sb.student.programName || resolved.programName || "",
+          sb.student.classroomId || resolved.classroomId || "",
+          sb.student.classroomName || resolved.classroomName || "",
+          sb.student.id,
+          sb.student.name,
+          summaryParts.join(" | "),
+          sb.totalRows,
+          ch === 0 ? mediaJsonStr : "{}",
+          chunks[ch],
+          ch + 1,
+          chunks.length,
+          "archived"
+        ]);
+      }
+    }
+    if (rowsToAppend.length > 0) {
+      var startR = archSheet.getLastRow() + 1;
+      archSheet.getRange(startR, 1, rowsToAppend.length, 18).setValues(rowsToAppend);
+    }
+  }
+
+  var deletedRowsTotal = 0;
+  var delSheetNames = Object.keys(collected.deletionsBySheet);
+  for (var ds = 0; ds < delSheetNames.length; ds++) {
+    var targetSh = ss.getSheetByName(delSheetNames[ds]);
+    deletedRowsTotal += deleteSheetRowsDescendingGS(targetSh, collected.deletionsBySheet[delSheetNames[ds]]);
+  }
+
+  var trashedDriveCount = 0;
+  var cloudinaryToDelete = [];
+  if (deleteMediaFiles) {
+    for (var dIdx = 0; dIdx < collected.mediaSummary.driveIds.length; dIdx++) {
+      try {
+        var fObj = DriveApp.getFileById(collected.mediaSummary.driveIds[dIdx]);
+        if (fObj && !fObj.isTrashed()) {
+          fObj.setTrashed(true);
+          trashedDriveCount++;
+        }
+      } catch (trErr) {}
+    }
+    cloudinaryToDelete = collected.mediaSummary.cloudinaryItems;
+  }
+
+  return {
+    success: true,
+    archiveHandled: true,
+    deliveryMode: deliveryMode,
+    batchId: deliveryMode === "archive" ? batchId : "",
+    archivedAt: archivedAt,
+    studentsCount: deliveryMode === "archive" ? archivedStudentsCount : resolved.students.length,
+    deletedRowsCount: deletedRowsTotal,
+    trashedDriveCount: trashedDriveCount,
+    cloudinaryToDelete: cloudinaryToDelete,
+    message: deliveryMode === "archive"
+      ? ("تم نقل " + deletedRowsTotal + " صفاً (" + archivedStudentsCount + " طالب) إلى ورقة الأرشيف بنجاح.")
+      : ("تم حذف " + deletedRowsTotal + " صفاً نهائياً بنجاح.")
+  };
+}
+
+function readAllArchiveEntriesGS(ss) {
+  var sheet = getArchiveRecordsSheetGS(ss);
+  var lr = sheet.getLastRow();
+  if (lr <= 1) return { records: [], batches: [] };
+  var vals = sheet.getRange(2, 1, lr - 1, Math.max(18, sheet.getLastColumn())).getValues();
+
+  var groupedMap = {};
+  var orderKeys = [];
+  for (var i = 0; i < vals.length; i++) {
+    var row = vals[i];
+    var bId = String(row[0] || "").trim();
+    var sid = normRegDigitsGS(row[9] || "");
+    if (!bId || !sid) continue;
+    var gKey = bId + "::" + sid;
+    if (!groupedMap[gKey]) {
+      groupedMap[gKey] = {
+        key: gKey,
+        batchId: bId,
+        archivedAt: String(row[1] || "").trim(),
+        actionType: String(row[2] || "").trim(),
+        purgeMode: String(row[3] || "").trim(),
+        moduleScope: String(row[4] || "").trim(),
+        programId: String(row[5] || "").trim(),
+        programName: String(row[6] || "").trim(),
+        classroomId: String(row[7] || "").trim(),
+        classroomName: String(row[8] || "").trim(),
+        studentId: sid,
+        studentName: String(row[10] || "").trim(),
+        summaryText: String(row[11] || "").trim(),
+        recordsCount: Number(row[12] || 0),
+        mediaUrlsJson: String(row[13] || "{}"),
+        status: String(row[17] || "archived").trim(),
+        chunks: [],
+        rowNumbers: []
+      };
+      orderKeys.push(gKey);
+    }
+    groupedMap[gKey].chunks.push({
+      part: Number(row[15] || 1),
+      text: String(row[14] || "")
+    });
+    groupedMap[gKey].rowNumbers.push(i + 2);
+  }
+
+  var records = [];
+  var batchesMap = {};
+  var batchOrder = [];
+
+  for (var k = 0; k < orderKeys.length; k++) {
+    var g = groupedMap[orderKeys[k]];
+    g.chunks.sort(function(a, b) { return a.part - b.part; });
+    var rawJsonStr = g.chunks.map(function(c) { return c.text; }).join("");
+    var mediaObj = { driveUrls: [], cloudinaryItems: [] };
+    try {
+      var pm = JSON.parse(g.mediaUrlsJson || "{}");
+      if (pm && typeof pm === "object") {
+        mediaObj.driveUrls = Array.isArray(pm.driveUrls) ? pm.driveUrls : [];
+        mediaObj.cloudinaryItems = Array.isArray(pm.cloudinaryItems) ? pm.cloudinaryItems : [];
+      }
+    } catch (mErr) {}
+
+    var sheetDetails = [];
+    try {
+      var parsedRaw = JSON.parse(rawJsonStr || "{}");
+      if (parsedRaw && Array.isArray(parsedRaw.sheets)) {
+        for (var s = 0; s < parsedRaw.sheets.length; s++) {
+          var shObj = parsedRaw.sheets[s];
+          sheetDetails.push({
+            sheetName: shObj.sheetName,
+            headers: shObj.headers || [],
+            rowsCount: Array.isArray(shObj.rows) ? shObj.rows.length : 0,
+            rows: Array.isArray(shObj.rows) ? shObj.rows : []
+          });
+        }
+      }
+    } catch (rErr) {}
+
+    var rec = {
+      key: g.key,
+      batchId: g.batchId,
+      archivedAt: g.archivedAt,
+      actionType: g.actionType,
+      purgeMode: g.purgeMode,
+      moduleScope: g.moduleScope,
+      programId: g.programId,
+      programName: g.programName,
+      classroomId: g.classroomId,
+      classroomName: g.classroomName,
+      studentId: g.studentId,
+      studentName: g.studentName,
+      summaryText: g.summaryText,
+      recordsCount: g.recordsCount,
+      mediaUrls: mediaObj,
+      sheetDetails: sheetDetails,
+      rowNumbers: g.rowNumbers,
+      status: g.status
+    };
+    records.push(rec);
+
+    if (!batchesMap[g.batchId]) {
+      batchesMap[g.batchId] = {
+        batchId: g.batchId,
+        archivedAt: g.archivedAt,
+        actionType: g.actionType,
+        purgeMode: g.purgeMode,
+        moduleScope: g.moduleScope,
+        programId: g.programId,
+        programName: g.programName,
+        classroomId: g.classroomId,
+        classroomName: g.classroomName,
+        studentsCount: 0,
+        totalRecordsCount: 0
+      };
+      batchOrder.push(g.batchId);
+    }
+    batchesMap[g.batchId].studentsCount++;
+    batchesMap[g.batchId].totalRecordsCount += g.recordsCount;
+  }
+
+  records.reverse();
+  var batches = batchOrder.map(function(id) { return batchesMap[id]; }).reverse();
+  return { records: records, batches: batches };
+}
+
+function getOrCreateTargetSheetForRestoreGS(ss, sheetName, fallbackHeaders) {
+  if (sheetName === "ID registrants") return getIDRegistrantsSheet(ss);
+  if (sheetName === "answers 1") return getAnswers1Sheet(ss);
+  if (sheetName === "answers 2") return getAnswers2Sheet(ss);
+  if (sheetName === "answers 3") return getAnswers3Sheet(ss);
+  if (sheetName === WRITING_ANSWERS_SHEET_NAME) return getAnswers4Sheet(ss);
+  if (sheetName === "اجابات صيد") return getCatchAnswersSheet(ss);
+  if (sheetName === "سجل_المحاولات") return getRetriesSheet(ss);
+  if (sheetName === VIDEO_ANSWERS_SHEET_NAME) return getVideoAnswersSheet(ss);
+  if (sheetName === VIDEO_CORRECTIONS_SHEET_NAME) return getVideoCorrectionsSheet(ss);
+  if (sheetName === MARKING_CORRECTIONS_SHEET_NAME) return getMarkingCorrectionsSheet(ss);
+  if (sheetName === TELEGRAM_USERS_SHEET_NAME) return getTelegramUsersSheet(ss);
+  if (sheetName === ATTENDANCE_SHEET_NAME) return getAttendanceSheetGS(ss);
+
+  var sh = ss.getSheetByName(sheetName);
+  if (!sh) {
+    sh = ss.insertSheet(sheetName);
+    if (Array.isArray(fallbackHeaders) && fallbackHeaders.length > 0) {
+      sh.getRange(1, 1, 1, fallbackHeaders.length).setValues([fallbackHeaders]);
+    }
+  }
+  return sh;
+}
+
+function restoreArchiveRecordsGS(ss, payload) {
+  var restoreMode = String(payload.restoreMode || "individual").trim(); // "individual" | "batch"
+  var targetBatchId = String(payload.batchId || "").trim();
+  var targetStudentId = normRegDigitsGS(payload.studentId || "");
+  var targetKey = String(payload.key || "").trim();
+
+  var parsed = readAllArchiveEntriesGS(ss);
+  var matches = parsed.records.filter(function(rec) {
+    if (targetKey) return rec.key === targetKey;
+    if (restoreMode === "batch") return targetBatchId && rec.batchId === targetBatchId;
+    return targetBatchId && rec.batchId === targetBatchId && targetStudentId && rec.studentId === targetStudentId;
+  });
+
+  if (matches.length === 0) {
+    return { success: false, archiveHandled: true, error: "لم يتم العثور على السجل المؤرشف للاسترجاع." };
+  }
+
+  var existingRegIds = {};
+  try {
+    var curRegs = readAllRegistrantsGS(getIDRegistrantsSheet(ss));
+    for (var ri = 0; ri < curRegs.length; ri++) {
+      existingRegIds[curRegs[ri].id] = true;
+    }
+  } catch (re) {}
+
+  var restoredRows = 0;
+  var restoredStudents = 0;
+  var archiveRowNumsToDelete = [];
+
+  for (var m = 0; m < matches.length; m++) {
+    var rec = matches[m];
+    restoredStudents++;
+    for (var s = 0; s < rec.sheetDetails.length; s++) {
+      var sd = rec.sheetDetails[s];
+      if (!sd || !Array.isArray(sd.rows) || sd.rows.length === 0) continue;
+      var targetSh = getOrCreateTargetSheetForRestoreGS(ss, sd.sheetName, sd.headers);
+      var targetCols = Math.max(targetSh.getLastColumn(), (sd.headers || []).length, 1);
+      var targetHeaders = targetSh.getLastRow() >= 1
+        ? targetSh.getRange(1, 1, 1, targetCols).getValues()[0].map(function(h) { return String(h || "").trim(); })
+        : (sd.headers || []);
+
+      var rowsToInsert = [];
+      for (var rIdx = 0; rIdx < sd.rows.length; rIdx++) {
+        var oldRow = sd.rows[rIdx];
+        if (sd.sheetName === "ID registrants") {
+          var regIdCandidate = normRegDigitsGS(oldRow[0] || "");
+          if (regIdCandidate && existingRegIds[regIdCandidate]) {
+            continue;
+          }
+          if (regIdCandidate) existingRegIds[regIdCandidate] = true;
+        }
+        var aligned = [];
+        for (var cIdx = 0; cIdx < Math.max(targetHeaders.length, oldRow.length); cIdx++) {
+          aligned.push("");
+        }
+        if (Array.isArray(sd.headers) && sd.headers.length > 0 && targetHeaders.length > 0) {
+          for (var oc = 0; oc < oldRow.length; oc++) {
+            var hName = String(sd.headers[oc] || "").trim();
+            var destCol = hName ? targetHeaders.indexOf(hName) : oc;
+            if (destCol === -1) destCol = oc;
+            if (destCol >= 0 && destCol < aligned.length) {
+              aligned[destCol] = oldRow[oc];
+            }
+          }
+        } else {
+          for (var oc2 = 0; oc2 < oldRow.length; oc2++) {
+            aligned[oc2] = oldRow[oc2];
+          }
+        }
+        rowsToInsert.push(aligned);
+      }
+
+      if (rowsToInsert.length > 0) {
+        var insColCount = rowsToInsert[0].length;
+        var nextRow = Math.max(2, targetSh.getLastRow() + 1);
+        targetSh.getRange(nextRow, 1, rowsToInsert.length, insColCount).setValues(rowsToInsert);
+        restoredRows += rowsToInsert.length;
+      }
+    }
+    for (var rn = 0; rn < rec.rowNumbers.length; rn++) {
+      archiveRowNumsToDelete.push(rec.rowNumbers[rn]);
+    }
+  }
+
+  var archSh = getArchiveRecordsSheetGS(ss);
+  deleteSheetRowsDescendingGS(archSh, archiveRowNumsToDelete);
+
+  return {
+    success: true,
+    archiveHandled: true,
+    restoredStudents: restoredStudents,
+    restoredRows: restoredRows,
+    message: "تم استرجاع بيانات " + restoredStudents + " طالب (" + restoredRows + " صف) إلى الأوراق الأصلية بنجاح."
+  };
+}
+
+function deleteArchiveRecordsPermanentlyGS(ss, payload) {
+  var deleteMode = String(payload.deleteMode || "individual").trim();
+  var targetBatchId = String(payload.batchId || "").trim();
+  var targetStudentId = normRegDigitsGS(payload.studentId || "");
+  var targetKey = String(payload.key || "").trim();
+  var deleteMediaFiles = Boolean(payload.deleteMediaFiles);
+
+  var parsed = readAllArchiveEntriesGS(ss);
+  var matches = parsed.records.filter(function(rec) {
+    if (targetKey) return rec.key === targetKey;
+    if (deleteMode === "batch") return targetBatchId && rec.batchId === targetBatchId;
+    return targetBatchId && rec.batchId === targetBatchId && targetStudentId && rec.studentId === targetStudentId;
+  });
+
+  if (matches.length === 0) {
+    return { success: false, archiveHandled: true, error: "لم يتم العثور على السجل في الأرشيف لحذفه." };
+  }
+
+  var rowNumsToDelete = [];
+  var rawRowsForMedia = [];
+  var archivedDriveMap = {};
+  var archivedCldMap = {};
+
+  for (var i = 0; i < matches.length; i++) {
+    var rec = matches[i];
+    for (var rn = 0; rn < rec.rowNumbers.length; rn++) {
+      rowNumsToDelete.push(rec.rowNumbers[rn]);
+    }
+    if (deleteMediaFiles) {
+      if (rec.mediaUrls && Array.isArray(rec.mediaUrls.driveUrls)) {
+        for (var du = 0; du < rec.mediaUrls.driveUrls.length; du++) {
+          collectMediaUrlsFromValueGS(rec.mediaUrls.driveUrls[du], archivedDriveMap, archivedCldMap, null);
+        }
+      }
+      if (rec.mediaUrls && Array.isArray(rec.mediaUrls.cloudinaryItems)) {
+        for (var cu = 0; cu < rec.mediaUrls.cloudinaryItems.length; cu++) {
+          var ci = rec.mediaUrls.cloudinaryItems[cu];
+          if (ci && ci.url) collectMediaUrlsFromValueGS(ci.url, archivedDriveMap, archivedCldMap, null);
+        }
+      }
+      for (var s = 0; s < rec.sheetDetails.length; s++) {
+        var sd = rec.sheetDetails[s];
+        if (Array.isArray(sd.rows)) {
+          for (var rr = 0; rr < sd.rows.length; rr++) {
+            rawRowsForMedia.push(sd.rows[rr]);
+          }
+        }
+      }
+    }
+  }
+
+  var trashedDriveCount = 0;
+  var cloudinaryToDelete = [];
+  if (deleteMediaFiles) {
+    var fromRowsMedia = collectMediaFromRowsGS(rawRowsForMedia);
+    for (var fi = 0; fi < fromRowsMedia.driveIds.length; fi++) {
+      archivedDriveMap[fromRowsMedia.driveIds[fi]] = fromRowsMedia.driveUrls[fi];
+    }
+    for (var fc = 0; fc < fromRowsMedia.cloudinaryItems.length; fc++) {
+      var cm = fromRowsMedia.cloudinaryItems[fc];
+      archivedCldMap[cm.resourceType + "::" + cm.publicId] = cm;
+    }
+    var driveIds = Object.keys(archivedDriveMap);
+    for (var dIdx = 0; dIdx < driveIds.length; dIdx++) {
+      try {
+        var fObj = DriveApp.getFileById(driveIds[dIdx]);
+        if (fObj && !fObj.isTrashed()) {
+          fObj.setTrashed(true);
+          trashedDriveCount++;
+        }
+      } catch (e) {}
+    }
+    cloudinaryToDelete = Object.keys(archivedCldMap).map(function(k) { return archivedCldMap[k]; });
+  }
+
+  var archSh = getArchiveRecordsSheetGS(ss);
+  var deletedArchiveRows = deleteSheetRowsDescendingGS(archSh, rowNumsToDelete);
+
+  return {
+    success: true,
+    archiveHandled: true,
+    deletedEntriesCount: matches.length,
+    deletedArchiveRows: deletedArchiveRows,
+    trashedDriveCount: trashedDriveCount,
+    cloudinaryToDelete: cloudinaryToDelete,
+    message: "تم حذف " + matches.length + " سجل من الأرشيف نهائياً."
+  };
+}
+
+function addMediaToStudentBagMapGS(mediaMap, category, url, label, lesson, dateStr) {
+  var u = String(url || "").trim();
+  if (!u || (u.indexOf("http://") !== 0 && u.indexOf("https://") !== 0)) return;
+  if (mediaMap[u]) return;
+  var source = "other";
+  if (extractDriveFileIdGS(u)) source = "drive";
+  else if (u.indexOf("res.cloudinary.com") !== -1) source = "cloudinary";
+  mediaMap[u] = {
+    category: category,
+    url: u,
+    label: String(label || "").trim() || category,
+    lesson: String(lesson || "").trim(),
+    date: String(dateStr || "").trim(),
+    source: source
+  };
+}
+
+function studentBagVerifyAndFetchGS(ss, payload, isAdminBypass) {
+  var cfg = readArchiveConfigGS(ss);
+  if (!isAdminBypass && !cfg.bagPortalEnabled) {
+    return {
+      success: false,
+      archiveHandled: true,
+      code: "PORTAL_DISABLED",
+      error: "بوابة تحميل حقيبة الملفات مغلقة حالياً من قِبل الإدارة."
+    };
+  }
+
+  var sid = normRegDigitsGS(payload.studentId || "");
+  var sname = String(payload.studentName || "").trim();
+  if (!sid || (!isAdminBypass && !sname)) {
+    return {
+      success: false,
+      archiveHandled: true,
+      code: "MISSING_CREDENTIALS",
+      error: "يرجى إدخال اسم الطالب ورقم المشترك (ID)."
+    };
+  }
+
+  var lookups = buildScheduleLookupsGS(ss);
+  var allRegs = readAllRegistrantsGS(getIDRegistrantsSheet(ss));
+  var activeMatch = null;
+  for (var i = 0; i < allRegs.length; i++) {
+    if (allRegs[i].id === sid) {
+      activeMatch = allRegs[i];
+      break;
+    }
+  }
+
+  var archiveParsed = readAllArchiveEntriesGS(ss);
+  var studentArchiveRecords = archiveParsed.records.filter(function(r) { return r.studentId === sid; });
+
+  var resolvedName = activeMatch ? activeMatch.name : (studentArchiveRecords.length > 0 ? studentArchiveRecords[0].studentName : (isAdminBypass ? sname : ""));
+  if (!resolvedName) {
+    return {
+      success: false,
+      archiveHandled: true,
+      code: "NOT_FOUND",
+      error: "لم يتم العثور على هذا الرقم في السجلات النشطة أو المؤرشفة."
+    };
+  }
+
+  if (!isAdminBypass && normCohortTextGS(resolvedName) !== normCohortTextGS(sname)) {
+    return {
+      success: false,
+      archiveHandled: true,
+      code: "NAME_MISMATCH",
+      error: "رقم المشترك موجود ولكن الاسم غير مطابق للاسم المسجل."
+    };
+  }
+
+  var stuProgramId = activeMatch ? (activeMatch.programId || "") : (studentArchiveRecords[0] ? studentArchiveRecords[0].programId : "");
+  var stuClassroomId = activeMatch ? (activeMatch.classroomId || "") : (studentArchiveRecords[0] ? studentArchiveRecords[0].classroomId : "");
+  var stuProgramName = lookups.progById[stuProgramId] || stuProgramId || (studentArchiveRecords[0] ? studentArchiveRecords[0].programName : "");
+  var clsObj = lookups.clsById[stuClassroomId];
+  var stuClassroomName = clsObj ? clsObj.name : (stuClassroomId || (studentArchiveRecords[0] ? studentArchiveRecords[0].classroomName : ""));
+  var stuPreferredLang = activeMatch ? activeMatch.preferredLang : "ar";
+
+  // Check scope authorization
+  var scope = cfg.bagAllowedScope || "archived_only";
+  var authorized = Boolean(isAdminBypass);
+  if (!authorized && scope === "all") {
+    authorized = true;
+  } else if (!authorized && scope === "archived_only") {
+    authorized = studentArchiveRecords.length > 0;
+  } else if (scope === "specific_ids") {
+    authorized = cfg.bagAllowedIds.indexOf(sid) !== -1;
+  } else if (scope === "specific_cohorts") {
+    var cohortSources = [];
+    if (activeMatch) {
+      cohortSources.push({ programId: activeMatch.programId, classroomId: activeMatch.classroomId });
+    }
+    for (var ar = 0; ar < studentArchiveRecords.length; ar++) {
+      cohortSources.push({
+        programId: studentArchiveRecords[ar].programId || studentArchiveRecords[ar].programName,
+        classroomId: studentArchiveRecords[ar].classroomId || studentArchiveRecords[ar].classroomName
+      });
+    }
+    for (var ac = 0; ac < cfg.bagAllowedCohorts.length; ac++) {
+      var rule = cfg.bagAllowedCohorts[ac];
+      if (!rule) continue;
+      for (var cs = 0; cs < cohortSources.length; cs++) {
+        if (doesRegMatchCohortGS(cohortSources[cs], lookups, rule.programId || "", rule.programName || "", rule.classroomId || "", rule.classroomName || "")) {
+          authorized = true;
+          break;
+        }
+      }
+      if (authorized) break;
+    }
+  }
+
+  if (!authorized) {
+    return {
+      success: false,
+      archiveHandled: true,
+      code: "NOT_AUTHORIZED_SCOPE",
+      error: "حسابك غير مشمول في صلاحية تحميل الحقيبة في هذه الفترة. يرجى مراجعة الإدارة."
+    };
+  }
+
+  // Gather all rows for this student from BOTH active sheets AND archived records
+  var sheetRowsBySheet = {};
+  var pushSheetRow = function(sName, rowArr) {
+    if (!sheetRowsBySheet[sName]) sheetRowsBySheet[sName] = [];
+    sheetRowsBySheet[sName].push(rowArr);
+  };
+
+  // 1) Active sheets
+  var activeDescriptors = getSheetDescriptorsForPurgeGS("full", "");
+  for (var ad = 0; ad < activeDescriptors.length; ad++) {
+    var desc = activeDescriptors[ad];
+    var sh = ss.getSheetByName(desc.name);
+    if (!sh || sh.getLastRow() <= 1 || sh.getLastColumn() < 1) continue;
+    var vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+    for (var r = 0; r < vals.length; r++) {
+      var row = vals[r];
+      var rSid = desc.idCol >= 0 && desc.idCol < row.length ? normRegDigitsGS(row[desc.idCol]) : "";
+      if (rSid === sid) {
+        pushSheetRow(desc.name, row);
+      }
+    }
+  }
+
+  // 2) Archived records
+  for (var sa = 0; sa < studentArchiveRecords.length; sa++) {
+    var sRec = studentArchiveRecords[sa];
+    for (var sdIdx = 0; sdIdx < sRec.sheetDetails.length; sdIdx++) {
+      var sd = sRec.sheetDetails[sdIdx];
+      if (Array.isArray(sd.rows)) {
+        for (var sr = 0; sr < sd.rows.length; sr++) {
+          pushSheetRow(sd.sheetName, sd.rows[sr]);
+        }
+      }
+    }
+  }
+
+  var mediaMap = {};
+  if (activeMatch) {
+    if (activeMatch.photoUrl) addMediaToStudentBagMapGS(mediaMap, "image", activeMatch.photoUrl, "الصورة الشخصية للطالب", "الملف الشخصي", "");
+    if (activeMatch.handwrittenNameUrl) addMediaToStudentBagMapGS(mediaMap, "image", activeMatch.handwrittenNameUrl, "الاسم بالخط اليدوي", "الملف الشخصي", "");
+  }
+
+  var reportData = {
+    pronunciation: [],
+    matching: [],
+    dictation: [],
+    writing: [],
+    catchGame: [],
+    video: [],
+    corrections: [],
+    attendance: []
+  };
+
+  // ID registrants from archive if needed
+  var idRows = sheetRowsBySheet["ID registrants"] || [];
+  for (var idr = 0; idr < idRows.length; idr++) {
+    if (idRows[idr][12]) addMediaToStudentBagMapGS(mediaMap, "image", idRows[idr][12], "الصورة الشخصية للطالب", "الملف الشخصي", "");
+    if (idRows[idr][13]) addMediaToStudentBagMapGS(mediaMap, "image", idRows[idr][13], "الاسم بالخط اليدوي", "الملف الشخصي", "");
+  }
+
+  // answers 1 (Pronunciation)
+  var a1 = sheetRowsBySheet["answers 1"] || [];
+  for (var i1 = 0; i1 < a1.length; i1++) {
+    var row1 = a1[i1];
+    var d1 = String(row1[0] || "").trim();
+    var topic1 = String(row1[3] || "").trim();
+    for (var c1 = 5; c1 < row1.length; c1 += 5) {
+      var w1 = String(row1[c1] || "").trim();
+      if (!w1) continue;
+      var aud1 = String(row1[c1 + 2] || "").trim();
+      var sc1 = String(row1[c1 + 3] || "").trim();
+      var gr1 = String(row1[c1 + 4] || "").trim();
+      reportData.pronunciation.push({ date: d1, lesson: topic1, word: w1, score: sc1, grade: gr1 });
+      if (aud1) addMediaToStudentBagMapGS(mediaMap, "audio", aud1, "تسجيل نطق: " + w1, topic1, d1);
+    }
+  }
+
+  // answers 2 (Matching)
+  var a2 = sheetRowsBySheet["answers 2"] || [];
+  for (var i2 = 0; i2 < a2.length; i2++) {
+    reportData.matching.push({
+      date: String(a2[i2][0] || "").trim(),
+      lesson: String(a2[i2][3] || "").trim(),
+      status: String(a2[i2][4] || "").trim()
+    });
+  }
+
+  // answers 3 (Dictation)
+  var a3 = sheetRowsBySheet["answers 3"] || [];
+  for (var i3 = 0; i3 < a3.length; i3++) {
+    reportData.dictation.push({
+      date: String(a3[i3][0] || "").trim(),
+      lesson: String(a3[i3][3] || "").trim(),
+      status: String(a3[i3][4] || "").trim()
+    });
+  }
+
+  // answers 4 (Writing)
+  var a4 = sheetRowsBySheet[WRITING_ANSWERS_SHEET_NAME] || [];
+  for (var i4 = 0; i4 < a4.length; i4++) {
+    var row4 = a4[i4];
+    var d4 = String(row4[0] || "").trim();
+    var top4 = String(row4[3] || "").trim();
+    for (var c4 = 5; c4 < row4.length; c4 += 5) {
+      var txt4 = String(row4[c4 + 1] || "").trim();
+      var img4 = String(row4[c4 + 2] || "").trim();
+      var sc4 = String(row4[c4 + 3] || "").trim();
+      if (!txt4 && !img4 && !sc4) continue;
+      reportData.writing.push({ date: d4, lesson: top4, item: txt4, score: sc4 });
+      if (img4) addMediaToStudentBagMapGS(mediaMap, "image", img4, "واجب كتابة: " + (txt4 || top4), top4, d4);
+    }
+  }
+
+  // اجابات صيد (Catch)
+  var acRows = sheetRowsBySheet["اجابات صيد"] || [];
+  for (var ic = 0; ic < acRows.length; ic++) {
+    reportData.catchGame.push({
+      date: String(acRows[ic][0] || "").trim(),
+      lesson: String(acRows[ic][3] || "").trim(),
+      status: String(acRows[ic][4] || "").trim()
+    });
+  }
+
+  // فيديو_الإجابات
+  var vaRows = sheetRowsBySheet[VIDEO_ANSWERS_SHEET_NAME] || [];
+  for (var iv = 0; iv < vaRows.length; iv++) {
+    var rva = vaRows[iv];
+    var vd = String(rva[0] || "").trim();
+    var vTop = String(rva[5] || rva[4] || "").trim();
+    reportData.video.push({
+      date: vd,
+      lesson: vTop,
+      status: String(rva[6] || "").trim(),
+      videoScore: rva[7] || 0,
+      audioScore: rva[8] || 0
+    });
+    if (rva[11]) addMediaToStudentBagMapGS(mediaMap, "image", rva[11], "صورة واجب الفيديو: " + vTop, vTop, vd);
+    if (rva[12]) addMediaToStudentBagMapGS(mediaMap, "audio", rva[12], "تسجيل صوتي للفيديو: " + vTop, vTop, vd);
+  }
+
+  // تصحيح_الواجبات
+  var mcRows = sheetRowsBySheet[MARKING_CORRECTIONS_SHEET_NAME] || [];
+  for (var im = 0; im < mcRows.length; im++) {
+    var rm = mcRows[im];
+    var md = String(rm[14] || "").trim();
+    var mLess = String(rm[5] || rm[4] || "").trim();
+    reportData.corrections.push({
+      type: String(rm[1] || "").trim(),
+      lesson: mLess,
+      status: String(rm[6] || "").trim(),
+      score: rm[7],
+      rating: String(rm[8] || "").trim(),
+      notes: String(rm[9] || "").trim(),
+      teacherName: String(rm[13] || "").trim(),
+      date: md
+    });
+    if (rm[10]) addMediaToStudentBagMapGS(mediaMap, "image", rm[10], "السبورة المصححة: " + mLess, mLess, md);
+    var addImgArr = parseJsonStrArrayGS(rm[16]);
+    for (var ai = 0; ai < addImgArr.length; ai++) {
+      addMediaToStudentBagMapGS(mediaMap, "image", addImgArr[ai], "صورة توضيحية من المعلم: " + mLess, mLess, md);
+    }
+    if (rm[11]) addMediaToStudentBagMapGS(mediaMap, "audio", rm[11], "توجيه المعلم الصوتي: " + mLess, mLess, md);
+    var addAudArr = parseJsonStrArrayGS(rm[17]);
+    for (var aa = 0; aa < addAudArr.length; aa++) {
+      addMediaToStudentBagMapGS(mediaMap, "audio", addAudArr[aa], "صوت توضيحي من المعلم: " + mLess, mLess, md);
+    }
+    if (cfg.bagAllowVideos !== false) {
+      if (rm[12]) addMediaToStudentBagMapGS(mediaMap, "video", rm[12], "فيديو تصحيح المعلم: " + mLess, mLess, md);
+      var addVidArr = parseJsonStrArrayGS(rm[18]);
+      for (var av = 0; av < addVidArr.length; av++) {
+        addMediaToStudentBagMapGS(mediaMap, "video", addVidArr[av], "فيديو تصحيح المعلم: " + mLess, mLess, md);
+      }
+    }
+  }
+
+  // فيديو_التصحيح (fallback media)
+  var vcRows = sheetRowsBySheet[VIDEO_CORRECTIONS_SHEET_NAME] || [];
+  for (var ivc = 0; ivc < vcRows.length; ivc++) {
+    var rvc = vcRows[ivc];
+    var vcd = String(rvc[7] || rvc[13] || "").trim();
+    var vcLess = String(rvc[0] || "").trim();
+    if (rvc[5]) addMediaToStudentBagMapGS(mediaMap, "image", rvc[5], "الصورة المصححة: " + vcLess, vcLess, vcd);
+    var vcImgs = parseJsonStrArrayGS(rvc[6]);
+    for (var vci = 0; vci < vcImgs.length; vci++) {
+      addMediaToStudentBagMapGS(mediaMap, "image", vcImgs[vci], "صورة إضافية: " + vcLess, vcLess, vcd);
+    }
+    var vcAuds = parseJsonStrArrayGS(rvc[11]);
+    for (var vca = 0; vca < vcAuds.length; vca++) {
+      addMediaToStudentBagMapGS(mediaMap, "audio", vcAuds[vca], "توجيه صوتي: " + vcLess, vcLess, vcd);
+    }
+    if (cfg.bagAllowVideos !== false) {
+      var vcVids = parseJsonStrArrayGS(rvc[12]);
+      for (var vcv = 0; vcv < vcVids.length; vcv++) {
+        addMediaToStudentBagMapGS(mediaMap, "video", vcVids[vcv], "فيديو التصحيح: " + vcLess, vcLess, vcd);
+      }
+    }
+  }
+
+  // سجل_الحضور
+  var attRows = sheetRowsBySheet[ATTENDANCE_SHEET_NAME] || [];
+  for (var ia = 0; ia < attRows.length; ia++) {
+    reportData.attendance.push({
+      date: String(attRows[ia][0] || "").trim(),
+      time: String(attRows[ia][1] || "").trim(),
+      session: String(attRows[ia][4] || "").trim(),
+      status: String(attRows[ia][9] || "").trim()
+    });
+  }
+
+  var mediaItems = Object.keys(mediaMap).map(function(k) { return mediaMap[k]; });
+  return {
+    success: true,
+    archiveHandled: true,
+    allowVideos: cfg.bagAllowVideos !== false,
+    student: {
+      id: sid,
+      name: resolvedName,
+      programId: stuProgramId,
+      programName: stuProgramName,
+      classroomId: stuClassroomId,
+      classroomName: stuClassroomName,
+      preferredLang: stuPreferredLang,
+      isArchived: !activeMatch && studentArchiveRecords.length > 0
+    },
+    reportData: reportData,
+    mediaItems: mediaItems
+  };
 }
 
 // =========================================================================
@@ -9245,6 +10576,24 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (e && e.parameter && e.parameter.action === "get_archive_portal_config") {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        archiveHandled: true,
+        config: readArchiveConfigGS(ss)
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (e && e.parameter && e.parameter.action === "list_archive_records") {
+      var archDataGet = readAllArchiveEntriesGS(ss);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        archiveHandled: true,
+        records: archDataGet.records,
+        batches: archDataGet.batches
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     var sheet = getLessonsSheet(ss);
     
     var lastRow = sheet.getLastRow();
@@ -10350,6 +11699,70 @@ function doPost(e) {
         trashedDrive: Boolean(delMediaRes.trashedDrive),
         cleanedRows: Number(delMediaRes.cleanedRows || 0)
       })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // (ARCHIVE) نقاط نهاية الأرشفة وتصفية المجموعات والطلاب وحقيبة الطالب المضغوطة
+    if (data.action === "get_archive_portal_config") {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        archiveHandled: true,
+        config: readArchiveConfigGS(ss)
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "save_archive_portal_config" && data.config) {
+      var savedArchCfg = writeArchiveConfigGS(ss, data.config);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        archiveHandled: true,
+        config: savedArchCfg
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "preview_purge_scope") {
+      return ContentService.createTextOutput(JSON.stringify(
+        previewPurgeScopeGS(ss, data)
+      )).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "execute_purge_or_archive") {
+      return ContentService.createTextOutput(JSON.stringify(
+        executePurgeOrArchiveGS(ss, data)
+      )).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "list_archive_records") {
+      var archDataPost = readAllArchiveEntriesGS(ss);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        archiveHandled: true,
+        records: archDataPost.records,
+        batches: archDataPost.batches
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "restore_archive_records") {
+      return ContentService.createTextOutput(JSON.stringify(
+        restoreArchiveRecordsGS(ss, data)
+      )).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "delete_archive_records_permanently") {
+      return ContentService.createTextOutput(JSON.stringify(
+        deleteArchiveRecordsPermanentlyGS(ss, data)
+      )).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "student_bag_verify_and_fetch") {
+      return ContentService.createTextOutput(JSON.stringify(
+        studentBagVerifyAndFetchGS(ss, data, false)
+      )).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "admin_bag_fetch") {
+      return ContentService.createTextOutput(JSON.stringify(
+        studentBagVerifyAndFetchGS(ss, data, true)
+      )).setMimeType(ContentService.MimeType.JSON);
     }
 
     // (S-2) نقاط نهاية سجل حضور الحصص اليومية (ورقة سجل_الحضور)

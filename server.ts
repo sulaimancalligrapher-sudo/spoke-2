@@ -1240,6 +1240,164 @@ app.post('/api/cloudinary/delete', async (req, res) => {
   }
 });
 
+app.post('/api/cloudinary/batch-delete', async (req, res) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+    const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+    const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+
+    if (!cloudName || !apiKey || !apiSecret) {
+      return res.status(400).json({
+        success: false,
+        configured: false,
+        deletedCount: 0,
+        error: 'مفاتيح Admin API لـ Cloudinary غير مضبوطة في الخادم.',
+      });
+    }
+    if (!/^[a-zA-Z0-9_-]{2,80}$/.test(cloudName)) {
+      return res.status(400).json({ success: false, configured: true, deletedCount: 0, error: 'اسم سحابة Cloudinary غير صالح.' });
+    }
+
+    const grouped: Record<'video' | 'image' | 'raw', string[]> = { video: [], image: [], raw: [] };
+    for (const item of rawItems) {
+      const pid = String(item?.publicId || '').trim();
+      const rt: 'video' | 'image' | 'raw' =
+        item?.resourceType === 'image' ? 'image' : item?.resourceType === 'raw' ? 'raw' : 'video';
+      if (pid && pid.length <= 300 && /^[a-zA-Z0-9_\-./]+$/.test(pid) && !grouped[rt].includes(pid)) {
+        grouped[rt].push(pid);
+      }
+    }
+
+    const authHeader = `Basic ${Buffer.from(`${apiKey}:${apiSecret}`).toString('base64')}`;
+    let deletedCount = 0;
+
+    for (const rType of ['video', 'image', 'raw'] as const) {
+      const ids = grouped[rType];
+      for (let i = 0; i < ids.length; i += 25) {
+        const chunk = ids.slice(i, i + 25);
+        const params = chunk.map((id) => `public_ids[]=${encodeURIComponent(id)}`).join('&');
+        const deleteUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/resources/${rType}/upload?${params}`;
+        const resp = await fetch(deleteUrl, {
+          method: 'DELETE',
+          headers: { Authorization: authHeader, Accept: 'application/json' },
+        });
+        if (resp.ok) {
+          deletedCount += chunk.length;
+        }
+      }
+    }
+
+    return res.json({ success: true, configured: true, deletedCount });
+  } catch (err: any) {
+    console.warn('Error in /api/cloudinary/batch-delete:', err);
+    return res.status(500).json({
+      success: false,
+      configured: true,
+      deletedCount: 0,
+      error: err?.message || 'تعذر حذف الملفات من Cloudinary.',
+    });
+  }
+});
+
+app.get('/api/archive/fetch-media', async (req, res) => {
+  try {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl || rawUrl.length > 2048) {
+      return res.status(400).send('Invalid media url');
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return res.status(400).send('Malformed media url');
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      return res.status(400).send('Unsupported protocol');
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const allowedHosts = [
+      'res.cloudinary.com',
+      'drive.google.com',
+      'drive.usercontent.google.com',
+      'docs.google.com',
+      'lh3.googleusercontent.com',
+    ];
+    const isAllowed = allowedHosts.some((h) => host === h || host.endsWith('.' + h));
+    if (!isAllowed) {
+      return res.status(403).send('Host not allowlisted');
+    }
+
+    const driveIdMatch =
+      rawUrl.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+      rawUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/) ||
+      rawUrl.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
+
+    const candidateUrls: string[] = [];
+    if (driveIdMatch?.[1]) {
+      const fid = driveIdMatch[1];
+      candidateUrls.push(
+        `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fid)}&export=download&confirm=t&authuser=0`,
+        `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(fid)}`,
+        `https://lh3.googleusercontent.com/d/${encodeURIComponent(fid)}=w1600`
+      );
+    } else {
+      candidateUrls.push(rawUrl);
+    }
+
+    for (const candidate of candidateUrls) {
+      try {
+        const upstream = await fetch(candidate, {
+          redirect: 'follow',
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        });
+        if (!upstream.ok) continue;
+        const ct = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+        if (ct.includes('text/html') && driveIdMatch?.[1]) {
+          const html = await upstream.text();
+          const confirmMatch =
+            html.match(/name="confirm"\s+value="([^"]+)"/) ||
+            html.match(/confirm=([0-9A-Za-z_-]+)/);
+          const uuidMatch = html.match(/name="uuid"\s+value="([^"]+)"/);
+          if (confirmMatch?.[1]) {
+            const fid = driveIdMatch[1];
+            const confirmedUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
+              fid
+            )}&export=download&confirm=${encodeURIComponent(confirmMatch[1])}${
+              uuidMatch?.[1] ? `&uuid=${encodeURIComponent(uuidMatch[1])}` : ''
+            }&authuser=0`;
+            const confirmedRes = await fetch(confirmedUrl, {
+              redirect: 'follow',
+              headers: { 'User-Agent': 'Mozilla/5.0' },
+            });
+            if (confirmedRes.ok && !(confirmedRes.headers.get('content-type') || '').includes('text/html')) {
+              const buf = Buffer.from(await confirmedRes.arrayBuffer());
+              res.setHeader('Content-Type', confirmedRes.headers.get('content-type') || 'application/octet-stream');
+              res.setHeader('Cache-Control', 'no-store');
+              return res.send(buf);
+            }
+          }
+          continue;
+        }
+        if (ct.includes('text/html')) continue;
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.byteLength === 0) continue;
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(buf);
+      } catch {
+        // try next candidate
+      }
+    }
+
+    return res.status(404).send('Media could not be downloaded');
+  } catch (err: any) {
+    console.warn('Error in /api/archive/fetch-media:', err);
+    return res.status(500).send(err?.message || 'Media proxy error');
+  }
+});
+
 // Setup Vite development server or static serving in production
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {

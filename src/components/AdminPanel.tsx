@@ -78,6 +78,7 @@ import {
   FileText,
   Mail,
   ClipboardCheck,
+  Archive,
 } from 'lucide-react';
 import { TranslationItem } from '../utils/translations';
 import { TranslationManager, UnifiedTranslationSubTab } from './TranslationManager';
@@ -94,6 +95,7 @@ import { HomeContentAdminManager } from './HomeContentManager';
 import { PdfSettingsAdminPanel } from './StatsModal';
 import { PortalAdminManager } from './PortalAdminManager';
 import { MarkingAdminManager } from './marking/MarkingAdminManager';
+import { ArchivePurgeManager } from './ArchivePurgeManager';
 import { getLocalPortalData, getLocalRegistrationQuestions, getSavedPortalBotUsername, savePortalBotUsername } from '../utils/portalSheets';
 import {
   CourseScheduleData,
@@ -223,6 +225,7 @@ type AdminPanelTabId =
   | 'marking'
   | 'schedule'
   | 'subscribers'
+  | 'archive'
   | 'telegram'
   | 'email'
   | 'homeContent'
@@ -1369,6 +1372,18 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
           >
             <Users className={`w-4 h-4 ${activeTab === 'subscribers' ? 'text-white' : 'text-indigo-600'}`} />
             <span>المشتركون والأجهزة</span>
+          </button>
+
+          <button
+            onClick={() => selectTab('archive')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'archive'
+                ? 'bg-indigo-700 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+            }`}
+          >
+            <Archive className={`w-4 h-4 ${activeTab === 'archive' ? 'text-white' : 'text-indigo-700'}`} />
+            <span>الأرشيف وتصفية المجموعات</span>
           </button>
 
           <button
@@ -3089,6 +3104,24 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
                 courseSchedule || createEmptyCourseSchedule()
               ).classrooms
             }
+          />
+        )}
+
+        {/* TAB 11.5: ARCHIVE & COHORT PURGE + ZIP BAG PORTAL */}
+        {activeTab === 'archive' && (
+          <ArchivePurgeManager
+            webhookUrl={sheetsConfig.webhookUrl}
+            coursePrograms={
+              normalizeCourseScheduleData(
+                courseSchedule || createEmptyCourseSchedule()
+              ).programs
+            }
+            courseClassrooms={
+              normalizeCourseScheduleData(
+                courseSchedule || createEmptyCourseSchedule()
+              ).classrooms
+            }
+            onRefreshGlobalData={onRefreshFromSheets}
           />
         )}
 
