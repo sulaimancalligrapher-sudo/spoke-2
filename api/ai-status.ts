@@ -3,13 +3,15 @@ import { GoogleGenAI } from '@google/genai';
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
-  const hasKey = !!process.env.GEMINI_API_KEY;
-  if (!hasKey) {
+  const effectiveKey =
+    (req.headers['x-gemini-key'] as string) || process.env.GEMINI_API_KEY;
+  if (!effectiveKey) {
     return res.status(200).json({
       configured: false,
       model: 'gemini-3.8-flash',
@@ -19,7 +21,7 @@ export default async function handler(req: any, res: any) {
 
   try {
     const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey: effectiveKey,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
