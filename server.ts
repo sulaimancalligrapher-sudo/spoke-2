@@ -13,7 +13,7 @@ import {
   recordAiCall,
   transcribeAudioWithGroqWhisper,
   updateAiUsageSettings,
-} from './api/_aiUsage';
+} from './api/_aiUsage.js';
 
 dotenv.config();
 

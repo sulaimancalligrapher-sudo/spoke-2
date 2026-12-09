@@ -3,7 +3,7 @@ import {
   extractGeminiHttpStatus,
   flushAiUsageBestEffort,
   recordAiCall,
-} from './_aiUsage';
+} from './_aiUsage.js';
 
 declare const process: any;
 

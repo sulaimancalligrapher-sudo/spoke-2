@@ -1,4 +1,4 @@
-import { getAiUsageReport, updateAiUsageSettings } from './_aiUsage';
+import { getAiUsageReport, updateAiUsageSettings } from './_aiUsage.js';
 
 function parseJsonBody(req: any): Record<string, any> {
   if (!req || req.body === undefined || req.body === null) return {};

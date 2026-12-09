@@ -5,7 +5,7 @@ import {
   isModelIn429Cooldown,
   recordAiCall,
   transcribeAudioWithGroqWhisper,
-} from './_aiUsage';
+} from './_aiUsage.js';
 
 declare const process: any;
 

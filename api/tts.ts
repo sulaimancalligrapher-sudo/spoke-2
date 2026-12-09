@@ -4,7 +4,7 @@ import {
   flushAiUsageBestEffort,
   isModelIn429Cooldown,
   recordAiCall,
-} from './_aiUsage';
+} from './_aiUsage.js';
 
 declare const process: any;
 
