@@ -38,6 +38,7 @@ import {
   WritingHistoryItem,
   StudentRegistrant,
   PdfReportSettings,
+  LiveBroadcastAttendanceRecord,
 } from '../types';
 import { DrawingTemplate } from '../arWriting/types/drawing';
 import { VideoLesson, VideoStudentProgress } from '../video/videoSheets';
@@ -207,6 +208,7 @@ interface CourseScheduleModalProps {
   onOpenScheduledLesson: (ref: ScheduleLessonRef) => void;
   pdfSettings?: PdfReportSettings;
   attendanceRecords?: AttendanceRecord[];
+  liveBroadcastAttendance?: LiveBroadcastAttendanceRecord[];
   homeLogoUrl?: string;
   platformTitle?: string;
 }
@@ -284,6 +286,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
   onOpenScheduledLesson,
   pdfSettings = DEFAULT_PDF_REPORT_SETTINGS,
   attendanceRecords = [],
+  liveBroadcastAttendance = [],
   homeLogoUrl,
   platformTitle,
 }) => {
@@ -514,6 +517,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
         catchHistory,
         videoLessons,
         videoProgressMap,
+        liveBroadcastAttendance,
         lang: currentLang,
         pdfSettings,
         translations,
@@ -537,6 +541,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
       catchHistory,
       videoLessons,
       videoProgressMap,
+      liveBroadcastAttendance,
       currentLang,
       pdfSettings,
       translations,

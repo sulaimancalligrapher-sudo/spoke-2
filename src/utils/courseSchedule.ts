@@ -22,7 +22,9 @@ import {
   PdfCustomReportPage,
   PdfLanguageMode,
   PdfCertificateExportMode,
+  LiveBroadcastAttendanceRecord,
 } from '../types';
+import { filterLiveBroadcastForStudent } from './liveBroadcastAttendance';
 import { DrawingTemplate } from '../arWriting/types/drawing';
 import {
   VideoLesson,
@@ -2738,6 +2740,45 @@ export const REPORT_UI_DICTIONARY: Record<
     th: 'ยังไม่มีบทเรียนวิดีโอ',
     en: 'No video lessons recorded.',
   },
+  kpi_live_broadcast: {
+    label: 'مؤشر البث المباشر',
+    ar: 'البث المباشر',
+    th: 'เรียนสด',
+    en: 'Live Broadcast',
+  },
+  sec_live_broadcast: {
+    label: 'عنوان قسم البث المباشر',
+    ar: 'حضور ودرجات البث المباشر (Live-teach)',
+    th: 'ประวัติเข้าเรียนและคะแนนสอนสด (Live-teach)',
+    en: 'Live Broadcast Attendance & Grades (Live-teach)',
+  },
+  col_live_status: {
+    label: 'عمود حالة حضور البث',
+    ar: 'الحضور والوقت',
+    th: 'สถานะเข้าเรียน',
+    en: 'Attendance',
+  },
+  col_live_solved: {
+    label: 'عمود التمارين المحلولة بالبث',
+    ar: 'التمارين المحلولة',
+    th: 'จำนวนแบบฝึกหัด',
+    en: 'Solved',
+  },
+  col_live_eval: {
+    label: 'عمود التقييم النهائي بالبث',
+    ar: 'التقييم النهائي والناتج',
+    th: 'ผลการประเมิน',
+    en: 'Evaluation & Summary',
+  },
+  empty_live_broadcast: {
+    label: 'رسالة فراغ البث المباشر',
+    ar: 'لا توجد جلسات بث مباشر مسجلة.',
+    th: 'ยังไม่มีประวัติการเข้าเรียนสด',
+    en: 'No live broadcast sessions recorded yet.',
+  },
+  live_present: { label: 'حالة حاضر بالبث', ar: 'حاضر', th: 'มาเรียน', en: 'Present' },
+  live_absent: { label: 'حالة غائب بالبث', ar: 'غائب', th: 'ขาดเรียน', en: 'Absent' },
+  badge_live_unit: { label: 'وحدة شارة البث المباشر', ar: 'حاضر', th: 'ครั้ง', en: 'present' },
   video_done: { label: 'حالة فيديو مكتمل', ar: 'مكتمل ✓', th: 'เสร็จสมบูรณ์ ✓', en: 'Completed ✓' },
   video_pending: { label: 'حالة فيديو لم ينجز', ar: 'لم يُنجز', th: 'ยังไม่เสร็จ', en: 'Incomplete' },
   hw_submitted: { label: 'حالة واجب مرسل', ar: 'تم الإرسال ✓', th: 'ส่งแล้ว ✓', en: 'Submitted ✓' },
@@ -2929,6 +2970,7 @@ export const DEFAULT_PDF_REPORT_SETTINGS: PdfReportSettings = {
     writing: true,
     catchAr: true,
     video: true,
+    liveBroadcast: true,
   },
   certificate: {
     enabled: true,
@@ -3581,6 +3623,10 @@ export function normalizePdfReportSettings(raw: any): PdfReportSettings {
       catchAr:
         rawSec.catchAr !== undefined ? Boolean(rawSec.catchAr) : defSec.catchAr,
       video: rawSec.video !== undefined ? Boolean(rawSec.video) : defSec.video,
+      liveBroadcast:
+        rawSec.liveBroadcast !== undefined
+          ? Boolean(rawSec.liveBroadcast)
+          : defSec.liveBroadcast ?? true,
     },
     certificate: normalizedBaseCert,
     certificateOverrides,
@@ -3882,6 +3928,20 @@ export interface StudentFullReportSummary {
     completed: boolean;
     pct: number;
   }[];
+  liveBroadcastAvg: number;
+  liveBroadcastPresentCount: number;
+  liveBroadcastRows: {
+    dateStr: string;
+    sessionId: string;
+    programName: string;
+    classroomName: string;
+    status: string;
+    joinedTimeStr: string;
+    exercisesSolvedCount: number;
+    averageScore: number | null;
+    finalEvaluation: string;
+    finalResultSummary: string;
+  }[];
 }
 
 export function buildStudentFullReportSummary(params: {
@@ -3908,6 +3968,7 @@ export function buildStudentFullReportSummary(params: {
   catchHistory: CatchHistoryItem[];
   videoLessons: VideoLesson[];
   videoProgressMap: Record<string, VideoStudentProgress>;
+  liveBroadcastAttendance?: LiveBroadcastAttendanceRecord[];
   lang?: SupportedLang;
   pdfSettings?: PdfReportSettings;
   translations?: TranslationItem[];
@@ -4233,6 +4294,34 @@ export function buildStudentFullReportSummary(params: {
     encouragementMessage = t('enc_msg_good');
   }
 
+  const liveMatched = filterLiveBroadcastForStudent(params.liveBroadcastAttendance || [], {
+    id: cleanId,
+    name: cleanName,
+  });
+  const liveBroadcastRows = liveMatched.map((r) => ({
+    dateStr: r.dateStr || '',
+    sessionId: r.sessionId || '',
+    programName: r.programName || '',
+    classroomName: r.classroomName || '',
+    status: r.status || 'غائب',
+    joinedTimeStr: r.joinedTimeStr || '',
+    exercisesSolvedCount: r.exercisesSolvedCount ?? 0,
+    averageScore: r.averageScore ?? null,
+    finalEvaluation: r.finalEvaluation || '',
+    finalResultSummary: r.finalResultSummary || '',
+  }));
+  const liveBroadcastPresentCount = liveBroadcastRows.filter((r) => r.status === 'حاضر').length;
+  const liveScoredRows = liveBroadcastRows.filter(
+    (r) => typeof r.averageScore === 'number' && Number.isFinite(r.averageScore)
+  );
+  const liveBroadcastAvg =
+    liveScoredRows.length > 0
+      ? Math.round(
+          liveScoredRows.reduce((acc, r) => acc + (r.averageScore || 0), 0) /
+            liveScoredRows.length
+        )
+      : 0;
+
   return {
     studentId: params.student.id || '—',
     studentName: cleanName,
@@ -4267,6 +4356,9 @@ export function buildStudentFullReportSummary(params: {
     catchRows,
     videoCompletedCount,
     videoRows,
+    liveBroadcastAvg,
+    liveBroadcastPresentCount,
+    liveBroadcastRows,
   };
 }
 
@@ -4638,6 +4730,36 @@ function buildFullReportBodyFragment(params: {
     )
     .join('');
 
+  const liveBroadcastRowsHtml = (summary.liveBroadcastRows || [])
+    .map((lb, idx) => {
+      const statusText =
+        lb.status === 'حاضر'
+          ? t('live_present')
+          : lb.status === 'غائب'
+          ? t('live_absent')
+          : lb.status || '—';
+      const statusHtml = lb.joinedTimeStr
+        ? `${escapePdfHtml(statusText)} (${escapePdfHtml(lb.joinedTimeStr)})`
+        : escapePdfHtml(statusText);
+      const progCell = [lb.programName, lb.classroomName].filter(Boolean).join(' · ') || '—';
+      const evalCell =
+        [lb.finalEvaluation, lb.finalResultSummary].filter(Boolean).join(' — ') || '—';
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td class="mono">${escapePdfHtml(lb.dateStr || '—')}</td>
+        <td>${escapePdfHtml(progCell)}</td>
+        <td>${statusHtml}</td>
+        <td class="mono">${lb.exercisesSolvedCount ?? 0}</td>
+        <td class="mono bold">${
+          lb.averageScore !== null && lb.averageScore !== undefined
+            ? `${lb.averageScore}%`
+            : '—'
+        }</td>
+        <td>${escapePdfHtml(evalCell)}</td>
+      </tr>`;
+    })
+    .join('');
+
   const resolvedHeaderTitle = resolveLocalizedText(
     pdfSettings.headerTitle,
     pdfSettings.headerTitleTh,
@@ -4702,6 +4824,11 @@ function buildFullReportBodyFragment(params: {
                 <div class="kpi-item"><span class="name">${escapePdfHtml(t('kpi_writing'))}</span><span class="val">${summary.writingAvg}%</span></div>
                 <div class="kpi-item"><span class="name">${escapePdfHtml(t('kpi_catch_ar'))}</span><span class="val">${summary.catchAvg}%</span></div>
                 <div class="kpi-item"><span class="name">${escapePdfHtml(t('kpi_video'))}</span><span class="val">${summary.videoCompletedCount}/${summary.videoRows.length}</span></div>
+                ${
+                  summary.liveBroadcastRows.length > 0
+                    ? `<div class="kpi-item"><span class="name">${escapePdfHtml(t('kpi_live_broadcast'))}</span><span class="val">${summary.liveBroadcastAvg}% (${summary.liveBroadcastPresentCount}/${summary.liveBroadcastRows.length})</span></div>`
+                    : ''
+                }
               </div>
             </section>`
           : ''
@@ -4808,6 +4935,26 @@ function buildFullReportBodyFragment(params: {
               videoRowsHtml,
               t('empty_video'),
               `${summary.videoCompletedCount} / ${summary.videoRows.length}`
+            )
+          : ''
+      }
+
+      ${
+        sec.liveBroadcast !== false
+          ? sectionTable(
+              t('sec_live_broadcast'),
+              [
+                '#',
+                t('col_date'),
+                t('info_program_classroom'),
+                t('col_live_status'),
+                t('col_live_solved'),
+                t('col_score'),
+                t('col_live_eval'),
+              ],
+              liveBroadcastRowsHtml,
+              t('empty_live_broadcast'),
+              `${summary.liveBroadcastPresentCount}/${summary.liveBroadcastRows.length} ${t('badge_live_unit')} · ${t('avg_label')}: ${summary.liveBroadcastAvg}%`
             )
           : ''
       }

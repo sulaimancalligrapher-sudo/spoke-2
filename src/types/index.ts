@@ -429,6 +429,7 @@ export interface PdfReportSectionsConfig {
   writing: boolean;
   catchAr: boolean;
   video: boolean;
+  liveBroadcast?: boolean;
 }
 
 export interface PdfCertStudentPhotoConfig {
@@ -1184,4 +1185,37 @@ export interface StudentAchievementSummary {
   modules: StudentAchievementModule[];
 }
 
+export interface LiveBroadcastAttendanceRecord {
+  id?: string;
+  sessionId: string;
+  dateStr: string;
+  rosterSource: string;
+  programId?: string;
+  programName: string;
+  classroomId?: string;
+  classroomName: string;
+  studentKey?: string;
+  studentId: string;
+  studentName: string;
+  preferredLang?: string;
+  status: 'حاضر' | 'غائب' | string;
+  joinedAt?: string;
+  joinedTimeStr: string;
+  exercisesSolvedCount: number;
+  averageScore: number | null;
+  finalEvaluation: string;
+  answersDetails: string;
+  telegramStatus: string;
+  directQuestionsSummary: string;
+  videoQuestionsSummary: string;
+  quizSummary: string;
+  finalResultSummary: string;
+  updatedAt?: string;
+  syncedAt?: string;
+}
 
+export interface LiveBroadcastSettings {
+  liveTeachWebAppUrl: string;
+  lastSyncAt?: string;
+  lastSyncCount?: number;
+}

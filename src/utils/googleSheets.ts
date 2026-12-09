@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbzPUh6tqXMWBS2axyEqCkCYDtEdFO_E1Zf9fcBO805O0nNIj8u82OuT1yAhjpwQSC_fNg/exec';
+  'https://script.google.com/macros/s/AKfycbyjFRiY-N7jj6BIcCAj6afbg179JJIbluEkxHpVW8HO3LWEooRxDhix-sxGJgaHmDmYUg/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -4093,6 +4093,364 @@ function saveAiUsageMonitorToHomeGS(ss, payload) {
     }
   } catch (e) {
     return { success: false, error: e.toString() };
+  }
+}
+
+// =========================================================================
+// دوال ورقة "حضور البث المباشر" (مزامنة حضور ودرجات Live-teach دون تكرار)
+// =========================================================================
+var LIVE_BROADCAST_ATTENDANCE_SHEET = "حضور البث المباشر";
+var LIVE_BROADCAST_PROP_KEY = "FASEEH_LIVE_TEACH_CONFIG";
+
+function findLiveBroadcastSheetGS(ss) {
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var nm = String(sheets[i].getName() || "").trim();
+    if (nm === LIVE_BROADCAST_ATTENDANCE_SHEET || nm === "حضور_البث_المباشر") {
+      return sheets[i];
+    }
+  }
+  return null;
+}
+
+function getLiveBroadcastAttendanceSheetGS(ss) {
+  var sheet = findLiveBroadcastSheetGS(ss);
+  var headers = [
+    "التاريخ",
+    "معرف الجلسة",
+    "المصدر",
+    "البرنامج",
+    "الفصل",
+    "رقم الطالب",
+    "اسم الطالب",
+    "حالة الحضور",
+    "وقت الحضور",
+    "عدد التمارين المحلولة",
+    "متوسط الدرجة (%)",
+    "التقييم النهائي",
+    "تفاصيل الدرجات والإجابات",
+    "حالة إرسال تيليغرام",
+    "الأسئلة المباشرة",
+    "أسئلة الفيديو",
+    "تحدي الكويز",
+    "الناتج النهائي",
+    "تاريخ المزامنة"
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet(LIVE_BROADCAST_ATTENDANCE_SHEET);
+    try { sheet.setRightToLeft(true); } catch (re) {}
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length)
+      .setBackground("#0f766e")
+      .setFontColor("#ffffff")
+      .setFontWeight("bold");
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length)
+      .setBackground("#0f766e")
+      .setFontColor("#ffffff")
+      .setFontWeight("bold");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function readLiveBroadcastSettingsGS() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(LIVE_BROADCAST_PROP_KEY);
+    if (raw) {
+      var parsed = JSON.parse(raw);
+      return {
+        liveTeachWebAppUrl: String(parsed.liveTeachWebAppUrl || "").trim(),
+        lastSyncAt: parsed.lastSyncAt ? String(parsed.lastSyncAt) : "",
+        lastSyncCount: Number(parsed.lastSyncCount || 0)
+      };
+    }
+  } catch (e) {}
+  return { liveTeachWebAppUrl: "", lastSyncAt: "", lastSyncCount: 0 };
+}
+
+function saveLiveBroadcastSettingsGS(cfg) {
+  var prev = readLiveBroadcastSettingsGS();
+  var next = {
+    liveTeachWebAppUrl: cfg && cfg.liveTeachWebAppUrl !== undefined ? String(cfg.liveTeachWebAppUrl || "").trim() : prev.liveTeachWebAppUrl,
+    lastSyncAt: cfg && cfg.lastSyncAt !== undefined ? String(cfg.lastSyncAt || "") : prev.lastSyncAt,
+    lastSyncCount: cfg && cfg.lastSyncCount !== undefined ? Number(cfg.lastSyncCount || 0) : prev.lastSyncCount
+  };
+  PropertiesService.getScriptProperties().setProperty(LIVE_BROADCAST_PROP_KEY, JSON.stringify(next));
+  return next;
+}
+
+function normLiveDigitsGS(v) {
+  var s = String(v === undefined || v === null ? "" : v).trim();
+  if (!s) return "";
+  var ar = "٠١٢٣٤٥٦٧٨٩";
+  var fa = "۰۱۲۳۴۵۶۷۸۹";
+  var out = "";
+  for (var i = 0; i < s.length; i++) {
+    var ch = s.charAt(i);
+    var ai = ar.indexOf(ch);
+    if (ai >= 0) { out += String(ai); continue; }
+    var fi = fa.indexOf(ch);
+    if (fi >= 0) { out += String(fi); continue; }
+    out += ch;
+  }
+  return out.trim();
+}
+
+function normLiveArabicNameGS(v) {
+  return normLiveDigitsGS(v)
+    .replace(/[\\u064B-\\u065F\\u0670]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function formatLiveDateCellGS(val, tz) {
+  if (!val) return "";
+  if (val instanceof Date) {
+    try { return Utilities.formatDate(val, tz || "Asia/Bangkok", "yyyy-MM-dd"); } catch (e) {}
+  }
+  return normLiveDigitsGS(val).slice(0, 10);
+}
+
+function formatLiveTimeCellGS(val, tz) {
+  if (!val) return "";
+  if (val instanceof Date) {
+    try { return Utilities.formatDate(val, tz || "Asia/Bangkok", "HH:mm:ss"); } catch (e) {}
+  }
+  return String(val).trim();
+}
+
+function buildLiveDedupeKeyGS(rec) {
+  var sid = String(rec.sessionId || "").trim();
+  var stId = normLiveDigitsGS(rec.studentId || "");
+  if (sid && stId) return sid + "__" + stId;
+  return "fallback__" + sid + "__" + String(rec.dateStr || "").trim() + "__" +
+    String(rec.programName || "").trim().toLowerCase() + "__" +
+    String(rec.classroomName || "").trim().toLowerCase() + "__" +
+    (stId || normLiveArabicNameGS(rec.studentName || ""));
+}
+
+function readLiveBroadcastAttendanceGS(ss, filters) {
+  var settings = readLiveBroadcastSettingsGS();
+  var sheet = findLiveBroadcastSheetGS(ss);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return {
+      success: true,
+      liveBroadcastHandled: true,
+      sheetMissing: !sheet,
+      records: [],
+      settings: settings
+    };
+  }
+  var tz = ss.getSpreadsheetTimeZone() || "Asia/Bangkok";
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.max(19, sheet.getLastColumn());
+  var rows = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  var filterId = filters && filters.studentId ? normLiveDigitsGS(filters.studentId) : "";
+  var filterName = filters && filters.studentName ? normLiveArabicNameGS(filters.studentName) : "";
+  var filterDate = filters && filters.dateStr ? String(filters.dateStr).trim() : "";
+  var filterProgram = filters && filters.programName ? String(filters.programName).trim() : "";
+  var out = [];
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var dStr = formatLiveDateCellGS(r[0], tz);
+    var sId = String(r[1] || "").trim();
+    var stName = String(r[6] || "").trim();
+    if (!dStr && !sId && !stName) continue;
+
+    var stId = normLiveDigitsGS(r[5]);
+    var progName = String(r[3] || "").trim();
+    if (filterId) {
+      if (stId) {
+        if (stId !== filterId) continue;
+      } else if (filterName) {
+        if (normLiveArabicNameGS(stName) !== filterName) continue;
+      } else {
+        continue;
+      }
+    }
+    if (filterDate && dStr !== filterDate) continue;
+    if (filterProgram && progName !== filterProgram) continue;
+
+    var rawAvg = r[10];
+    var avgNum = null;
+    if (rawAvg !== "" && rawAvg !== null && rawAvg !== undefined && String(rawAvg).trim() !== "—") {
+      var parsedAvg = Number(String(rawAvg).replace("%", "").trim());
+      if (!isNaN(parsedAvg)) avgNum = Math.round(parsedAvg * 100) / 100;
+    }
+
+    var solvedNum = 0;
+    if (r[9] !== "" && r[9] !== null && r[9] !== undefined) {
+      var pn = Number(r[9]);
+      if (!isNaN(pn)) solvedNum = pn;
+    }
+
+    var recObj = {
+      id: buildLiveDedupeKeyGS({
+        sessionId: sId,
+        studentId: stId,
+        studentName: stName,
+        dateStr: dStr,
+        programName: progName,
+        classroomName: String(r[4] || "").trim()
+      }),
+      dateStr: dStr,
+      sessionId: sId,
+      rosterSource: String(r[2] || "").trim(),
+      programName: progName,
+      classroomName: String(r[4] || "").trim(),
+      studentId: stId,
+      studentName: stName,
+      status: String(r[7] || "غائب").trim(),
+      joinedTimeStr: formatLiveTimeCellGS(r[8], tz),
+      exercisesSolvedCount: solvedNum,
+      averageScore: avgNum,
+      finalEvaluation: String(r[11] || "").trim(),
+      answersDetails: String(r[12] || "").trim(),
+      telegramStatus: String(r[13] || "").trim(),
+      directQuestionsSummary: String(r[14] || "").trim(),
+      videoQuestionsSummary: String(r[15] || "").trim(),
+      quizSummary: String(r[16] || "").trim(),
+      finalResultSummary: String(r[17] || "").trim(),
+      syncedAt: r[18] instanceof Date ? r[18].toISOString() : String(r[18] || "").trim()
+    };
+    out.push(recObj);
+  }
+
+  return {
+    success: true,
+    liveBroadcastHandled: true,
+    sheetMissing: false,
+    records: out,
+    settings: settings
+  };
+}
+
+function syncLiveBroadcastAttendanceGS(ss, data) {
+  var lock = LockService.getScriptLock();
+  lock.tryLock(10000);
+  try {
+    var sheet = getLiveBroadcastAttendanceSheetGS(ss);
+    var tz = ss.getSpreadsheetTimeZone() || "Asia/Bangkok";
+    var nowIso = new Date().toISOString();
+    var incoming = Array.isArray(data && data.records) ? data.records : [];
+
+    var existingMap = {};
+    var lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      var existingRows = sheet.getRange(2, 1, lastRow - 1, 7).getValues();
+      for (var i = 0; i < existingRows.length; i++) {
+        var er = existingRows[i];
+        var key = buildLiveDedupeKeyGS({
+          dateStr: formatLiveDateCellGS(er[0], tz),
+          sessionId: String(er[1] || "").trim(),
+          programName: String(er[3] || "").trim(),
+          classroomName: String(er[4] || "").trim(),
+          studentId: normLiveDigitsGS(er[5]),
+          studentName: String(er[6] || "").trim()
+        });
+        if (!existingMap[key]) {
+          existingMap[key] = i + 2; // 1-based sheet row
+        }
+      }
+    }
+
+    var inserted = 0;
+    var updated = 0;
+    var rowsToAppend = [];
+
+    for (var j = 0; j < incoming.length; j++) {
+      var rec = incoming[j] || {};
+      var dStr = normLiveDigitsGS(rec.dateStr || "");
+      var sId = String(rec.sessionId || "").trim();
+      var stId = normLiveDigitsGS(rec.studentId || "");
+      var stName = String(rec.studentName || "").trim();
+      if (!sId && !stName && !stId) continue;
+
+      var rowArr = [
+        dStr,
+        sId,
+        String(rec.rosterSource || ""),
+        String(rec.programName || ""),
+        String(rec.classroomName || ""),
+        stId,
+        stName,
+        String(rec.status || "غائب"),
+        String(rec.joinedTimeStr || ""),
+        Number(rec.exercisesSolvedCount || 0),
+        (rec.averageScore !== null && rec.averageScore !== undefined && rec.averageScore !== "") ? Number(rec.averageScore) : "",
+        String(rec.finalEvaluation || ""),
+        String(rec.answersDetails || ""),
+        String(rec.telegramStatus || ""),
+        String(rec.directQuestionsSummary || ""),
+        String(rec.videoQuestionsSummary || ""),
+        String(rec.quizSummary || ""),
+        String(rec.finalResultSummary || ""),
+        nowIso
+      ];
+
+      var dKey = buildLiveDedupeKeyGS({
+        dateStr: dStr,
+        sessionId: sId,
+        programName: String(rec.programName || ""),
+        classroomName: String(rec.classroomName || ""),
+        studentId: stId,
+        studentName: stName
+      });
+
+      if (existingMap[dKey]) {
+        var targetRow = existingMap[dKey];
+        sheet.getRange(targetRow, 1, 1, 19).setValues([rowArr]);
+        updated++;
+      } else {
+        rowsToAppend.push(rowArr);
+        existingMap[dKey] = lastRow + rowsToAppend.length;
+        inserted++;
+      }
+    }
+
+    if (rowsToAppend.length > 0) {
+      var startAppendRow = sheet.getLastRow() + 1;
+      sheet.getRange(startAppendRow, 1, rowsToAppend.length, 19).setValues(rowsToAppend);
+    }
+
+    // التنسيق النصي لعمود التاريخ ورقم الطالب لمنع التحويلات العشوائية
+    var totalRowsAfter = sheet.getLastRow();
+    if (totalRowsAfter > 1) {
+      try {
+        sheet.getRange(2, 1, totalRowsAfter - 1, 1).setNumberFormat("@");
+        sheet.getRange(2, 6, totalRowsAfter - 1, 1).setNumberFormat("@");
+      } catch (fe) {}
+    }
+
+    var savedCfg = saveLiveBroadcastSettingsGS({
+      liveTeachWebAppUrl: data && data.liveTeachWebAppUrl !== undefined ? data.liveTeachWebAppUrl : undefined,
+      lastSyncAt: nowIso,
+      lastSyncCount: incoming.length
+    });
+
+    var readRes = readLiveBroadcastAttendanceGS(ss, {});
+    return {
+      success: true,
+      liveBroadcastHandled: true,
+      inserted: inserted,
+      updated: updated,
+      total: readRes.records.length,
+      records: readRes.records,
+      settings: savedCfg,
+      message: "تمت مزامنة حضور البث المباشر في ورقة [" + LIVE_BROADCAST_ATTENDANCE_SHEET + "]: +" + inserted + " جديد، وتحديث " + updated + " سجل."
+    };
+  } catch (e) {
+    return { success: false, liveBroadcastHandled: true, error: e.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (le) {}
   }
 }
 
@@ -9634,6 +9992,16 @@ function doGet(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // (أ-1-ب) جلب سجلات حضور البث المباشر من ورقة "حضور البث المباشر"
+    if (e && e.parameter && e.parameter.action === "get_live_broadcast_attendance") {
+      return ContentService.createTextOutput(JSON.stringify(readLiveBroadcastAttendanceGS(ss, {
+        studentId: e.parameter.studentId || "",
+        studentName: e.parameter.studentName || "",
+        dateStr: e.parameter.dateStr || "",
+        programName: e.parameter.programName || ""
+      }))).setMimeType(ContentService.MimeType.JSON);
+    }
+
     // (أ-2) جلب كتل محتوى الصفحة الرئيسية فقط من ورقة "محتوى_الرئيسية"
     if (e && e.parameter && e.parameter.action === "get_home_content") {
       return ContentService.createTextOutput(JSON.stringify({
@@ -12550,6 +12918,33 @@ function doPost(e) {
 
     if (data.action === "save_ai_usage_monitor") {
       return ContentService.createTextOutput(JSON.stringify(saveAiUsageMonitorToHomeGS(ss, data)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // (-1-أ2) مزامنة وقراءة حضور البث المباشر في ورقة "حضور البث المباشر"
+    if (data.action === "get_live_broadcast_attendance") {
+      return ContentService.createTextOutput(JSON.stringify(readLiveBroadcastAttendanceGS(ss, {
+        studentId: data.studentId || "",
+        studentName: data.studentName || "",
+        dateStr: data.dateStr || "",
+        programName: data.programName || ""
+      }))).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "save_live_broadcast_settings") {
+      var savedLiveCfg = saveLiveBroadcastSettingsGS({
+        liveTeachWebAppUrl: data.liveTeachWebAppUrl || ""
+      });
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        liveBroadcastHandled: true,
+        settings: savedLiveCfg,
+        message: "تم حفظ رابط Live-teach في إعدادات spoke-2 بنجاح."
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "sync_live_broadcast_attendance") {
+      return ContentService.createTextOutput(JSON.stringify(syncLiveBroadcastAttendanceGS(ss, data)))
         .setMimeType(ContentService.MimeType.JSON);
     }
 

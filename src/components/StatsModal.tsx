@@ -20,6 +20,7 @@ import {
   StudentRegistrant,
   TeacherCorrectionRecord,
   WordItem,
+  LiveBroadcastAttendanceRecord,
 } from '../types';
 import {
   X,
@@ -121,6 +122,10 @@ import {
   sendStudentPdfTelegramNotice,
 } from '../utils/courseSchedule';
 import {
+  fetchLiveBroadcastAttendanceFromSpokeSheets,
+  filterLiveBroadcastForStudent,
+} from '../utils/liveBroadcastAttendance';
+import {
   fetchRegistrationSubmissionsFromSheets,
   uploadPortalFileToDrive,
 } from '../utils/portalSheets';
@@ -210,6 +215,7 @@ interface StatsModalProps {
   videoLessons?: VideoLesson[];
   videoProgressMap?: Record<string, VideoStudentProgress>;
   studentCorrections?: TeacherCorrectionRecord[];
+  liveBroadcastAttendance?: LiveBroadcastAttendanceRecord[];
   onOpenVideoCorrection?: (lessonTitle?: string) => void;
   onClearHistory?: () => void;
   currentStudent?: StudentRegistrant | null;
@@ -217,7 +223,8 @@ interface StatsModalProps {
   isSyncingMatching?: boolean;
   isSyncingDictation?: boolean;
   isSyncingCatch?: boolean;
-  defaultTab?: 'pronunciation' | 'matching' | 'dictation' | 'catch' | 'video';
+  isSyncingLiveBroadcast?: boolean;
+  defaultTab?: 'pronunciation' | 'matching' | 'dictation' | 'catch' | 'video' | 'liveBroadcast';
   currentLang?: SupportedLang;
   translations?: TranslationItem[];
   t?: (id: string, fallback?: string) => string;
@@ -233,19 +240,21 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   videoLessons = [],
   videoProgressMap = {},
   studentCorrections = [],
+  liveBroadcastAttendance = [],
   onOpenVideoCorrection,
   currentStudent,
   isSyncingFromSheets = false,
   isSyncingMatching = false,
   isSyncingDictation = false,
   isSyncingCatch = false,
+  isSyncingLiveBroadcast = false,
   defaultTab = 'pronunciation',
   currentLang = 'ar',
   translations,
   t,
 }) => {
   const tr = (id: string, fallback: string) => (t ? t(id, fallback) : fallback);
-  const [activeTab, setActiveTab] = useState<'pronunciation' | 'matching' | 'dictation' | 'catch' | 'video'>(defaultTab);
+  const [activeTab, setActiveTab] = useState<'pronunciation' | 'matching' | 'dictation' | 'catch' | 'video' | 'liveBroadcast'>(defaultTab);
   const [activeAudioUrl, setActiveAudioUrl] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -443,6 +452,23 @@ export const StatsModal: React.FC<StatsModalProps> = ({
         )
       : 0;
 
+  // Live broadcast attendance & grades (ورقة حضور البث المباشر)
+  const studentLiveBroadcastRows = currentStudent
+    ? filterLiveBroadcastForStudent(liveBroadcastAttendance, currentStudent)
+    : liveBroadcastAttendance;
+  const totalLiveSessions = studentLiveBroadcastRows.length;
+  const totalLivePresent = studentLiveBroadcastRows.filter((r) => r.status === 'حاضر').length;
+  const scoredLiveRows = studentLiveBroadcastRows.filter(
+    (r) => typeof r.averageScore === 'number' && Number.isFinite(r.averageScore)
+  );
+  const avgLiveScore =
+    scoredLiveRows.length > 0
+      ? Math.round(
+          scoredLiveRows.reduce((acc, r) => acc + (r.averageScore || 0), 0) /
+            scoredLiveRows.length
+        )
+      : 0;
+
   return (
     <div
       onClick={(e) => {
@@ -471,7 +497,9 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                     ID: {currentStudent.id}
                   </span>
                   <span className="text-[10px] text-emerald-600 font-normal">
-                    {activeTab === 'video'
+                    {activeTab === 'liveBroadcast'
+                      ? tr('stats_live_verified_sheet', '(موثق في ورقة حضور البث المباشر)')
+                      : activeTab === 'video'
                       ? '(موثق في ورقة تصحيح_الواجبات)'
                       : activeTab === 'catch'
                       ? tr('stats_catch_verified_sheet', '(موثق في ورقة اجابات صيد)')
@@ -500,8 +528,8 @@ export const StatsModal: React.FC<StatsModalProps> = ({
           </button>
         </div>
 
-        {/* Five Tabs: [ 🎙️ سجل النطق ] | [ 🔗 سجل التوصيل ] | [ 📝 سجل الإملاء ] | [ 🎯 سجل الصيد ] | [ 🎬 الفيديو والتصحيح ] */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 bg-slate-100 rounded-2xl mb-4 border border-slate-200/80 shrink-0">
+        {/* Six Tabs: [ 🎙️ سجل النطق ] | [ 🔗 سجل التوصيل ] | [ 📝 سجل الإملاء ] | [ 🎯 سجل الصيد ] | [ 🎬 الفيديو والتصحيح ] | [ 📡 البث المباشر ] */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 p-1.5 bg-slate-100 rounded-2xl mb-4 border border-slate-200/80 shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('pronunciation')}
@@ -557,7 +585,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('video')}
-            className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer ${
               activeTab === 'video'
                 ? 'bg-white text-indigo-800 shadow-xs border border-indigo-200/80'
                 : 'text-slate-600 hover:text-slate-900'
@@ -565,6 +593,19 @@ export const StatsModal: React.FC<StatsModalProps> = ({
           >
             <span>🎬</span>
             <span className="truncate">{tr('stats_tab_video', 'الفيديو والتصحيح')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('liveBroadcast')}
+            className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer ${
+              activeTab === 'liveBroadcast'
+                ? 'bg-white text-teal-800 shadow-xs border border-teal-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span>📡</span>
+            <span className="truncate">{tr('stats_tab_live_broadcast', 'البث المباشر')}</span>
           </button>
         </div>
 
@@ -1163,7 +1204,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
               )}
             </div>
           </>
-        ) : (
+        ) : activeTab === 'video' ? (
           /* TAB 5: INTERACTIVE VIDEO & TEACHER CORRECTIONS SUMMARY */
           <>
             <div className="grid grid-cols-3 gap-3 mb-5">
@@ -1309,6 +1350,142 @@ export const StatsModal: React.FC<StatsModalProps> = ({
               )}
             </div>
           </>
+        ) : (
+          /* TAB 6: LIVE BROADCAST ATTENDANCE & GRADES (Live-teach) */
+          <>
+            {isSyncingLiveBroadcast && (
+              <div className="mb-4 py-2 px-3 bg-teal-50/90 border border-teal-200 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-teal-900 animate-pulse">
+                <Loader2 className="w-4 h-4 text-teal-600 animate-spin shrink-0" />
+                <span>{tr('stats_syncing_live_broadcast', 'جاري مزامنة حضور ودرجات البث المباشر...')}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-3 mb-5">
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
+                <span className="text-[11px] text-slate-400 font-medium block mb-1">
+                  {tr('stats_live_total_sessions', 'جلسات البث')}
+                </span>
+                <span className="text-2xl font-bold font-cairo text-slate-800 tabular-nums">
+                  {totalLiveSessions}
+                </span>
+              </div>
+
+              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-3 text-center">
+                <span className="text-[11px] text-emerald-700 font-medium block mb-1">
+                  {tr('stats_live_present_count', 'مرات الحضور')}
+                </span>
+                <span className="text-2xl font-bold font-cairo text-emerald-800 tabular-nums">
+                  {totalLivePresent}
+                </span>
+              </div>
+
+              <div className="bg-teal-50/70 border border-teal-200/80 rounded-2xl p-3 text-center">
+                <span className="text-[11px] text-teal-700 font-medium block mb-1">
+                  {tr('stats_live_avg_score', 'متوسط الدرجات')}
+                </span>
+                <span className="text-2xl font-bold font-cairo text-teal-800 tabular-nums">
+                  {avgLiveScore}%
+                </span>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5">
+              {studentLiveBroadcastRows.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 text-xs">
+                  {tr('stats_live_empty', 'لا توجد جلسات بث مباشر مسجلة لك حتى الآن.')}
+                </div>
+              ) : (
+                studentLiveBroadcastRows.map((rec, idx) => {
+                  const isPresent = rec.status === 'حاضر';
+                  return (
+                    <div
+                      key={rec.id || `${rec.sessionId}_${idx}`}
+                      className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-slate-900 truncate">
+                            {[rec.programName, rec.classroomName].filter(Boolean).join(' · ') || 'جلسة بث مباشر'}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                            {rec.dateStr || '—'}
+                            {rec.joinedTimeStr ? ` • ${rec.joinedTimeStr}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                              isPresent
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {isPresent ? 'حاضر' : rec.status || 'غائب'}
+                          </span>
+                          {rec.averageScore !== null && rec.averageScore !== undefined && (
+                            <span className="px-2.5 py-1 rounded-xl bg-teal-600 text-white font-mono font-extrabold">
+                              {rec.averageScore}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                        <div className="p-2 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-400 block">التمارين المحلولة</span>
+                          <span className="font-mono font-bold text-slate-800">
+                            {rec.exercisesSolvedCount ?? 0}
+                          </span>
+                        </div>
+                        <div className="p-2 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-400 block">التقييم النهائي</span>
+                          <span className="font-bold text-slate-800">
+                            {rec.finalEvaluation || '—'}
+                          </span>
+                        </div>
+                        <div className="p-2 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-400 block">تحدي الكويز</span>
+                          <span className="font-bold text-slate-800 truncate block">
+                            {rec.quizSummary || '—'}
+                          </span>
+                        </div>
+                        <div className="p-2 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-400 block">الناتج النهائي</span>
+                          <span className="font-bold text-slate-800 truncate block">
+                            {rec.finalResultSummary || '—'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {(rec.directQuestionsSummary || rec.videoQuestionsSummary || rec.answersDetails) && (
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-600 space-y-1">
+                          {rec.directQuestionsSummary && (
+                            <div>
+                              <strong className="text-slate-700">الأسئلة المباشرة:</strong>{' '}
+                              {rec.directQuestionsSummary}
+                            </div>
+                          )}
+                          {rec.videoQuestionsSummary && (
+                            <div>
+                              <strong className="text-slate-700">أسئلة الفيديو:</strong>{' '}
+                              {rec.videoQuestionsSummary}
+                            </div>
+                          )}
+                          {rec.answersDetails && (
+                            <div className="whitespace-pre-wrap break-words leading-relaxed">
+                              <strong className="text-slate-700">تفاصيل الدرجات:</strong>{' '}
+                              {rec.answersDetails}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
         )}
 
         <div className="pt-3 mt-3 border-t border-slate-100 flex justify-end shrink-0">
@@ -1340,6 +1517,7 @@ export interface PdfSettingsAdminPanelProps {
   writingTemplates?: DrawingTemplate[];
   catchSubjects?: CatchLessonSubject[];
   videoLessons?: VideoLesson[];
+  liveBroadcastAttendance?: LiveBroadcastAttendanceRecord[];
   homeLogoUrl?: string;
   platformTitle?: string;
   translations?: TranslationItem[];
@@ -1365,6 +1543,7 @@ const PDF_SECTION_LABELS: { key: keyof PdfReportSectionsConfig; label: string }[
   { key: 'writing', label: 'نتائج الخط والكتابة (answers 4)' },
   { key: 'catchAr', label: 'نتائج تحدي الصيد AR (اجابات صيد)' },
   { key: 'video', label: 'نتائج الفيديو التفاعلي والواجبات' },
+  { key: 'liveBroadcast', label: 'حضور ودرجات البث المباشر (Live-teach)' },
 ];
 
 const CERT_PLACEHOLDERS: { token: string; label: string }[] = [
@@ -1391,6 +1570,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   writingTemplates = [],
   catchSubjects = [],
   videoLessons = [],
+  liveBroadcastAttendance = [],
   homeLogoUrl,
   platformTitle,
   translations = [],
@@ -2031,6 +2211,29 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       },
     ];
 
+    let stuLiveBroadcast: LiveBroadcastAttendanceRecord[] = [
+      {
+        sessionId: 'sample-live-1',
+        dateStr: new Date().toISOString().slice(0, 10),
+        rosterSource: 'النظام',
+        programName: normalizedSchedule.programs?.[0]?.name || 'البرنامج التأسيسي',
+        classroomName: normalizedSchedule.classrooms?.[0]?.name || 'الفصل الأول',
+        studentId: '1001',
+        studentName: studentObj.name,
+        status: 'حاضر',
+        joinedTimeStr: '09:05:00',
+        exercisesSolvedCount: 4,
+        averageScore: 92,
+        finalEvaluation: 'ممتاز',
+        answersDetails: '',
+        telegramStatus: 'تم الإرسال',
+        directQuestionsSummary: '2/2',
+        videoQuestionsSummary: '1/1',
+        quizSummary: '1/1',
+        finalResultSummary: 'مشارك متميز',
+      },
+    ];
+
     if (targetReg) {
       studentObj = {
         id: targetReg.id,
@@ -2042,7 +2245,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         preferredLang: effectiveLang,
       };
       if (webhookUrl) {
-        const [sh, mh, dh, wh, ch, vp, att] = await Promise.all([
+        const [sh, mh, dh, wh, ch, vp, att, lb] = await Promise.all([
           fetchStudentSubmissionsFromSheet(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
           fetchStudentMatchingHistory(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
           fetchStudentDictationHistory(webhookUrl, targetReg.id, targetReg.name).catch(() => []),
@@ -2052,6 +2255,10 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           fetchAttendanceRecordsFromSheets(webhookUrl, { studentId: targetReg.id }).catch(() => ({
             records: [],
           })),
+          fetchLiveBroadcastAttendanceFromSpokeSheets(webhookUrl, {
+            studentId: targetReg.id,
+            studentName: targetReg.name,
+          }).catch(() => ({ records: [] })),
         ]);
         stuPron = sh || [];
         stuMatch = mh || [];
@@ -2060,10 +2267,15 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         stuCatch = ch || [];
         stuVideo = vp || {};
         stuAtt = att?.records || [];
+        stuLiveBroadcast =
+          lb?.records && lb.records.length > 0
+            ? lb.records
+            : filterLiveBroadcastForStudent(liveBroadcastAttendance, targetReg);
       } else {
         stuPron = [];
         stuMatch = [];
         stuAtt = [];
+        stuLiveBroadcast = filterLiveBroadcastForStudent(liveBroadcastAttendance, targetReg);
       }
     }
 
@@ -2083,6 +2295,7 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
       catchHistory: stuCatch,
       videoLessons,
       videoProgressMap: stuVideo,
+      liveBroadcastAttendance: stuLiveBroadcast,
       lang: effectiveLang,
       pdfSettings: draft,
       translations,

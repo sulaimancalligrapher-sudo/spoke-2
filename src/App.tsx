@@ -24,6 +24,7 @@ import {
   RegistrationQuestion,
   StorePublicData,
   TeacherCorrectionRecord,
+  LiveBroadcastAttendanceRecord,
 } from './types';
 import {
   ALL_CURRICULUM,
@@ -110,6 +111,10 @@ import {
   saveLocalCourseSchedule,
   saveLocalPdfReportSettings,
 } from './utils/courseSchedule';
+import {
+  fetchLiveBroadcastAttendanceFromSpokeSheets,
+  getLocalLiveBroadcastRecords,
+} from './utils/liveBroadcastAttendance';
 import {
   VideoLesson,
   VideoStudentProgress,
@@ -279,7 +284,7 @@ export default function App() {
   // Exercise Mode: 'pronunciation', 'matching', 'dictation', 'writing', 'catch', or 'video'
   const [appMode, setAppMode] = useState<'pronunciation' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video'>('pronunciation');
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'archive' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'aiMonitor' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5'
+    'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'liveAttendance' | 'subscribers' | 'archive' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'aiMonitor' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5'
   >('lessons');
 
   // Exercise 4: Arabic Writing & AR Whiteboard State
@@ -485,6 +490,10 @@ export default function App() {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() =>
     getLocalAttendanceRecords()
   );
+  const [liveBroadcastAttendance, setLiveBroadcastAttendance] = useState<LiveBroadcastAttendanceRecord[]>(() =>
+    getLocalLiveBroadcastRecords()
+  );
+  const [isSyncingLiveBroadcast, setIsSyncingLiveBroadcast] = useState(false);
   const [isCheckingInAttendance, setIsCheckingInAttendance] = useState(false);
   const [attendanceFeedback, setAttendanceFeedback] = useState<{
     type: 'success' | 'warn' | 'error';
@@ -749,6 +758,12 @@ export default function App() {
         fetchRegistrationQuestionsFromSheets(url).catch(() => null),
         fetchStoreDataFromSheets(url, true).catch(() => null),
       ]);
+
+    fetchLiveBroadcastAttendanceFromSpokeSheets(url)
+      .then((lbRes) => {
+        if (lbRes.records) setLiveBroadcastAttendance(lbRes.records);
+      })
+      .catch(() => {});
 
     // 1. Update curriculum from sheet "الدروس"
     if (currRes.success && currRes.curriculum && currRes.curriculum.length > 0) {
@@ -1603,6 +1618,16 @@ export default function App() {
                 if (attRes.records) setAttendanceRecords(getLocalAttendanceRecords());
               })
               .catch(() => {});
+            setIsSyncingLiveBroadcast(true);
+            fetchLiveBroadcastAttendanceFromSpokeSheets(activeConfig.webhookUrl, {
+              studentId: parsed.id,
+              studentName: parsed.name,
+            })
+              .then((lbRes) => {
+                if (lbRes.records) setLiveBroadcastAttendance(getLocalLiveBroadcastRecords());
+              })
+              .catch(() => {})
+              .finally(() => setIsSyncingLiveBroadcast(false));
             fetchStudentMarkingCorrections(activeConfig.webhookUrl, parsed.id, parsed.name)
               .then((corrs) => {
                 setStudentCorrections(corrs);
@@ -1770,6 +1795,16 @@ export default function App() {
                       if (attRes.records) setAttendanceRecords(getLocalAttendanceRecords());
                     })
                     .catch(() => {});
+                  setIsSyncingLiveBroadcast(true);
+                  fetchLiveBroadcastAttendanceFromSpokeSheets(activeConfig.webhookUrl, {
+                    studentId: check.student.id,
+                    studentName: check.student.name,
+                  })
+                    .then((lbRes) => {
+                      if (lbRes.records) setLiveBroadcastAttendance(getLocalLiveBroadcastRecords());
+                    })
+                    .catch(() => {})
+                    .finally(() => setIsSyncingLiveBroadcast(false));
                   fetchStudentMarkingCorrections(
                     activeConfig.webhookUrl,
                     check.student.id,
@@ -1894,6 +1929,16 @@ export default function App() {
           if (attRes.records) setAttendanceRecords(getLocalAttendanceRecords());
         })
         .catch(() => {});
+      setIsSyncingLiveBroadcast(true);
+      fetchLiveBroadcastAttendanceFromSpokeSheets(sheetsConfig.webhookUrl, {
+        studentId: student.id,
+        studentName: student.name,
+      })
+        .then((lbRes) => {
+          if (lbRes.records) setLiveBroadcastAttendance(getLocalLiveBroadcastRecords());
+        })
+        .catch(() => {})
+        .finally(() => setIsSyncingLiveBroadcast(false));
       fetchStudentMarkingCorrections(sheetsConfig.webhookUrl, student.id, student.name)
         .then((corrs) => {
           setStudentCorrections(corrs);
@@ -3209,6 +3254,8 @@ export default function App() {
             setStoreRouteMode('store');
           }}
           adminUsers={homeConfig?.adminUsers}
+          liveBroadcastAttendance={liveBroadcastAttendance}
+          onUpdateLiveBroadcastAttendance={setLiveBroadcastAttendance}
         />
 
         <SettingsModal
@@ -3496,6 +3543,17 @@ export default function App() {
               })
               .catch(() => {})
               .finally(() => setIsSyncingCatch(false));
+
+            setIsSyncingLiveBroadcast(true);
+            fetchLiveBroadcastAttendanceFromSpokeSheets(sheetsConfig.webhookUrl, {
+              studentId: currentStudent.id,
+              studentName: currentStudent.name,
+            })
+              .then((lbRes) => {
+                if (lbRes.records) setLiveBroadcastAttendance(getLocalLiveBroadcastRecords());
+              })
+              .catch(() => {})
+              .finally(() => setIsSyncingLiveBroadcast(false));
           } else {
             fetchStudentMatchingHistory('', '', '')
               .then((mh) => {
@@ -4917,6 +4975,7 @@ export default function App() {
         videoLessons={visibleVideoLessons}
         videoProgressMap={videoProgressMap}
         studentCorrections={studentCorrections}
+        liveBroadcastAttendance={liveBroadcastAttendance}
         onOpenVideoCorrection={(title) => {
           setSelectedVideoCorrectionTitle(title);
           setIsVideoCorrectionModalOpen(true);
@@ -4927,6 +4986,7 @@ export default function App() {
         isSyncingMatching={isSyncingMatching}
         isSyncingDictation={isSyncingDictation}
         isSyncingCatch={isSyncingCatch}
+        isSyncingLiveBroadcast={isSyncingLiveBroadcast}
         defaultTab={
           appMode === 'video'
             ? 'video'
@@ -5230,6 +5290,7 @@ export default function App() {
         onOpenScheduledLesson={handleOpenScheduledLesson}
         pdfSettings={pdfSettings}
         attendanceRecords={attendanceRecords}
+        liveBroadcastAttendance={liveBroadcastAttendance}
         homeLogoUrl={homeConfig?.logoUrl}
         platformTitle={homeConfig?.title}
       />

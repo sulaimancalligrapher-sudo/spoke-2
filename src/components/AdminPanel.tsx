@@ -8,6 +8,7 @@ import {
   Answers1SubmissionRow,
   StorePublicData,
   AdminUserRecord,
+  LiveBroadcastAttendanceRecord,
 } from '../types';
 import {
   ALL_CURRICULUM,
@@ -80,6 +81,7 @@ import {
   ClipboardCheck,
   Archive,
   Activity,
+  Radio,
 } from 'lucide-react';
 import { TranslationItem } from '../utils/translations';
 import { TranslationManager, UnifiedTranslationSubTab } from './TranslationManager';
@@ -98,6 +100,7 @@ import { PortalAdminManager } from './PortalAdminManager';
 import { MarkingAdminManager } from './marking/MarkingAdminManager';
 import { ArchivePurgeManager } from './ArchivePurgeManager';
 import { AiUsageMonitorPanel } from './AiUsageMonitorPanel';
+import { LiveBroadcastAttendancePanel } from './LiveBroadcastAttendancePanel';
 import { getLocalPortalData, getLocalRegistrationQuestions, getSavedPortalBotUsername, savePortalBotUsername } from '../utils/portalSheets';
 import {
   CourseScheduleData,
@@ -213,6 +216,8 @@ interface AdminPanelProps {
   onUpdateStoreData?: (next: StorePublicData) => void;
   onOpenStorePreview?: () => void;
   adminUsers?: AdminUserRecord[];
+  liveBroadcastAttendance?: LiveBroadcastAttendanceRecord[];
+  onUpdateLiveBroadcastAttendance?: (records: LiveBroadcastAttendanceRecord[]) => void;
   initialTab?: AdminPanelTabId;
   onTabChange?: (tab: AdminPanelTabId) => void;
 }
@@ -226,6 +231,7 @@ type AdminPanelTabId =
   | 'video'
   | 'marking'
   | 'schedule'
+  | 'liveAttendance'
   | 'subscribers'
   | 'archive'
   | 'telegram'
@@ -334,6 +340,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateStoreData,
   onOpenStorePreview,
   adminUsers = [],
+  liveBroadcastAttendance = [],
+  onUpdateLiveBroadcastAttendance,
   initialTab = 'lessons',
   onTabChange,
 }) => {
@@ -1363,6 +1371,18 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
           >
             <Calendar className={`w-4 h-4 ${activeTab === 'schedule' ? 'text-white' : 'text-emerald-600'}`} />
             <span>المجموعات والجدول اليومي</span>
+          </button>
+
+          <button
+            onClick={() => selectTab('liveAttendance')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'liveAttendance'
+                ? 'bg-teal-700 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+            }`}
+          >
+            <Radio className={`w-4 h-4 ${activeTab === 'liveAttendance' ? 'text-white' : 'text-teal-600'}`} />
+            <span>حضور البث المباشر</span>
           </button>
 
           <button
@@ -3216,6 +3236,7 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             writingTemplates={writingTemplates}
             catchSubjects={catchSubjects}
             videoLessons={videoLessons}
+            liveBroadcastAttendance={liveBroadcastAttendance}
             homeLogoUrl={homeLogoUrl}
             platformTitle={platformTitle}
             translations={translations}
@@ -3379,6 +3400,14 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             </div>
           </div>
         </div>
+      )}
+
+      {activeTab === 'liveAttendance' && (
+        <LiveBroadcastAttendancePanel
+          webhookUrl={sheetsConfig.webhookUrl}
+          initialRecords={liveBroadcastAttendance}
+          onRecordsUpdated={onUpdateLiveBroadcastAttendance}
+        />
       )}
 
       {activeTab === 'aiMonitor' && (
