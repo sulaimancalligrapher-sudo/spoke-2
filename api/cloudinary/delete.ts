@@ -59,7 +59,7 @@ export default async function handler(req: any, res: any) {
         Accept: 'application/json',
       },
     });
-    const data = await resp.json().catch(() => null);
+    const data: any = await resp.json().catch(() => null);
     if (!resp.ok) {
       return res.status(resp.status).json({
         success: false,

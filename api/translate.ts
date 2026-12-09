@@ -26,14 +26,14 @@ async function translateWithGoogleFallback(text: string): Promise<{ th: string; 
     ]);
 
     if (thRes && thRes.ok) {
-      const thJson = await thRes.json().catch(() => null);
+      const thJson: any = await thRes.json().catch(() => null);
       if (Array.isArray(thJson?.[0])) {
         th = thJson[0].map((p: any) => p[0] || '').join('').trim();
       }
     }
 
     if (enRes && enRes.ok) {
-      const enJson = await enRes.json().catch(() => null);
+      const enJson: any = await enRes.json().catch(() => null);
       if (Array.isArray(enJson?.[0])) {
         en = enJson[0].map((p: any) => p[0] || '').join('').trim();
       }
