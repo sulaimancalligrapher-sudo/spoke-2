@@ -1,4 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
+import {
+  extractGeminiHttpStatus,
+  flushAiUsageBestEffort,
+  isModelIn429Cooldown,
+  recordAiCall,
+} from './_aiUsage';
+
+declare const process: any;
 
 function parseJsonBody(req: any): Record<string, any> {
   if (!req || req.body === undefined || req.body === null) return {};
@@ -45,6 +53,14 @@ export default async function handler(req: any, res: any) {
       });
     }
 
+    const ttsModel = 'gemini-3.8-flash-lite-tts';
+    if (isModelIn429Cooldown(ttsModel)) {
+      return res.status(429).json({
+        success: false,
+        error: 'تم استنفاد حصة النطق الذكي مؤقتاً، يتم استخدام البث البديل.',
+      });
+    }
+
     const ai = new GoogleGenAI({
       apiKey: effectiveApiKey,
       httpOptions: {
@@ -59,7 +75,7 @@ export default async function handler(req: any, res: any) {
       : 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.';
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
+      model: ttsModel,
       contents: [
         {
           role: 'user',
@@ -84,10 +100,30 @@ export default async function handler(req: any, res: any) {
     });
 
     const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const usage: any = (response as any)?.usageMetadata || {};
 
     if (!base64Audio) {
+      recordAiCall({
+        model: ttsModel,
+        feature: 'tts',
+        ok: false,
+        statusCode: 500,
+        errorMessage: 'لم يتم توليد الصوت',
+      });
+      await flushAiUsageBestEffort();
       return res.status(500).json({ error: 'لم يتم توليد الصوت' });
     }
+
+    recordAiCall({
+      model: ttsModel,
+      feature: 'tts',
+      ok: true,
+      statusCode: 200,
+      promptTokens: Number(usage.promptTokenCount) || 0,
+      candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+      totalTokens: Number(usage.totalTokenCount) || 0,
+    });
+    await flushAiUsageBestEffort();
 
     return res.status(200).json({
       success: true,
@@ -96,7 +132,16 @@ export default async function handler(req: any, res: any) {
     });
   } catch (err: any) {
     console.error('Error in Vercel /api/tts:', err);
-    return res.status(500).json({
+    const statusCode = extractGeminiHttpStatus(err) || 500;
+    recordAiCall({
+      model: 'gemini-3.8-flash-lite-tts',
+      feature: 'tts',
+      ok: false,
+      statusCode,
+      errorMessage: err?.message || 'خطأ',
+    });
+    await flushAiUsageBestEffort();
+    return res.status(statusCode === 429 ? 429 : 500).json({
       success: false,
       error: 'تعذر توليد الصوت بالذكاء الاصطناعي: ' + (err?.message || 'خطأ'),
     });

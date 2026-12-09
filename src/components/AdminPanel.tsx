@@ -79,6 +79,7 @@ import {
   Mail,
   ClipboardCheck,
   Archive,
+  Activity,
 } from 'lucide-react';
 import { TranslationItem } from '../utils/translations';
 import { TranslationManager, UnifiedTranslationSubTab } from './TranslationManager';
@@ -96,6 +97,7 @@ import { PdfSettingsAdminPanel } from './StatsModal';
 import { PortalAdminManager } from './PortalAdminManager';
 import { MarkingAdminManager } from './marking/MarkingAdminManager';
 import { ArchivePurgeManager } from './ArchivePurgeManager';
+import { AiUsageMonitorPanel } from './AiUsageMonitorPanel';
 import { getLocalPortalData, getLocalRegistrationQuestions, getSavedPortalBotUsername, savePortalBotUsername } from '../utils/portalSheets';
 import {
   CourseScheduleData,
@@ -233,6 +235,7 @@ type AdminPanelTabId =
   | 'pdf'
   | 'submissions'
   | 'sheets'
+  | 'aiMonitor'
   | 'translations'
   | 'translations2'
   | 'translations3'
@@ -1476,6 +1479,18 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             {sheetsConfig.enabled && sheetsConfig.webhookUrl && (
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
             )}
+          </button>
+
+          <button
+            onClick={() => selectTab('aiMonitor')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'aiMonitor'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/80'
+            }`}
+          >
+            <Activity className={`w-4 h-4 ${activeTab === 'aiMonitor' ? 'text-emerald-400' : 'text-emerald-600'}`} />
+            <span>مراقب الذكاء و Groq</span>
           </button>
 
           <button
@@ -3364,6 +3379,10 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             </div>
           </div>
         </div>
+      )}
+
+      {activeTab === 'aiMonitor' && (
+        <AiUsageMonitorPanel webhookUrl={sheetsConfig.webhookUrl} />
       )}
       </main>
 

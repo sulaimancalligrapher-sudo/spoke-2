@@ -4,6 +4,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
+import {
+  callGroqChatCompletion,
+  extractGeminiHttpStatus,
+  flushAiUsageBestEffort,
+  getAiUsageReport,
+  isModelIn429Cooldown,
+  recordAiCall,
+  transcribeAudioWithGroqWhisper,
+  updateAiUsageSettings,
+} from './api/_aiUsage';
 
 dotenv.config();
 
@@ -36,23 +46,15 @@ app.post('/api/evaluate', async (req, res) => {
       (req.headers['x-gemini-key'] as string) ||
       bodyApiKey ||
       process.env.GEMINI_API_KEY;
+    const hasGroqKey = Boolean(String(process.env.GROQ_API_KEY || '').trim());
 
-    if (!effectiveApiKey) {
+    if (!effectiveApiKey && !hasGroqKey) {
       return res.status(400).json({
         success: false,
         error:
-          'مفتاح Gemini API غير متوفر في السيرفر. يمكنك إضافة مفتاحك بسهولة من نافذة الإعدادات لتفعيل الذكاء الاصطناعي.',
+          'مفتاح Gemini API أو Groq API غير متوفر في السيرفر. يرجى إضافته في إعدادات البيئة.',
       });
     }
-
-    const aiInstance = new GoogleGenAI({
-      apiKey: effectiveApiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
 
     if (!targetWord) {
       return res.status(400).json({ error: 'Target word is required' });
@@ -62,7 +64,7 @@ app.post('/api/evaluate', async (req, res) => {
 
     let transcript = (spokenText || '').trim();
 
-    // 1. AI Task: "Digital Ear" Speech-to-Text (Transcribe audio without bias or knowing the target word)
+    // 1. AI Task: "Digital Ear" Speech-to-Text (Gemini cascade + silent Groq Whisper fallback)
     if (audioBase64) {
       let rawBase64 = (audioBase64 || '').trim();
       const commaIndex = rawBase64.indexOf(',');
@@ -97,44 +99,102 @@ app.post('/api/evaluate', async (req, res) => {
         { text: asrPrompt },
       ];
 
-      try {
-        const response = await aiInstance.models.generateContent({
-          model: 'gemini-3.8-flash',
-          contents: { parts: contents },
-          config: {
-            systemInstruction: 'أنت مدقق ومفرغ صوتي عربي احترافي ومحايد 100%. اكتب ما تسمعه في الصوت حرفياً وبدقة فائقة مع التشكيل دون تكرار عشوائي ودون تحريف.',
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                transcript: {
-                  type: Type.STRING,
-                  description: 'الكلمة أو الجملة المنطوقة بدقة مع التشكيل والحركات',
-                },
-              },
-              required: ['transcript'],
+      let geminiSucceeded = false;
+
+      if (effectiveApiKey) {
+        const aiInstance = new GoogleGenAI({
+          apiKey: effectiveApiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
             },
           },
         });
 
-        if (response && response.text) {
-          const parsed = JSON.parse(response.text);
-          if (parsed && typeof parsed.transcript === 'string') {
-            transcript = parsed.transcript.trim();
+        if (!isModelIn429Cooldown('gemini-3.8-flash')) {
+          try {
+            const response = await aiInstance.models.generateContent({
+              model: 'gemini-3.8-flash',
+              contents: { parts: contents },
+              config: {
+                systemInstruction: 'أنت مدقق ومفرغ صوتي عربي احترافي ومحايد 100%. اكتب ما تسمعه في الصوت حرفياً وبدقة فائقة مع التشكيل دون تكرار عشوائي ودون تحريف.',
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    transcript: {
+                      type: Type.STRING,
+                      description: 'الكلمة أو الجملة المنطوقة بدقة مع التشكيل والحركات',
+                    },
+                  },
+                  required: ['transcript'],
+                },
+              },
+            });
+
+            const usage: any = (response as any)?.usageMetadata || {};
+            recordAiCall({
+              model: 'gemini-3.8-flash',
+              feature: 'pronunciation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+
+            if (response && response.text) {
+              const parsed = JSON.parse(response.text);
+              if (parsed && typeof parsed.transcript === 'string') {
+                transcript = parsed.transcript.trim();
+                geminiSucceeded = true;
+              }
+            }
+          } catch (err: any) {
+            recordAiCall({
+              model: 'gemini-3.8-flash',
+              feature: 'pronunciation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(err) || 500,
+              errorMessage: err?.message || String(err),
+            });
+            console.warn('Local ASR gemini-3.8-flash primary notice, trying gemini-3.5-transcribe:', err?.message || err);
           }
         }
-      } catch (err: any) {
-        console.warn('Local ASR gemini-3.8-flash primary notice, trying gemini-3.5-transcribe:', err?.message || err);
-        try {
-          const transcribeResp = await aiInstance.models.generateContent({
-            model: 'gemini-3.5-transcribe',
-            contents: { parts: contents },
-          });
-          if (transcribeResp && transcribeResp.text) {
-            transcript = transcribeResp.text.trim();
+
+        if (!geminiSucceeded && !isModelIn429Cooldown('gemini-3.5-transcribe')) {
+          try {
+            const transcribeResp = await aiInstance.models.generateContent({
+              model: 'gemini-3.5-transcribe',
+              contents: { parts: contents },
+            });
+            const usage: any = (transcribeResp as any)?.usageMetadata || {};
+            recordAiCall({
+              model: 'gemini-3.5-transcribe',
+              feature: 'pronunciation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+            if (transcribeResp && transcribeResp.text) {
+              transcript = transcribeResp.text.trim();
+              geminiSucceeded = true;
+            }
+          } catch (e2: any) {
+            recordAiCall({
+              model: 'gemini-3.5-transcribe',
+              feature: 'pronunciation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(e2) || 500,
+              errorMessage: e2?.message || String(e2),
+            });
+            console.warn('Local ASR gemini-3.5-transcribe notice, trying gemini-flash-latest:', e2);
           }
-        } catch (e2) {
-          console.warn('Local ASR gemini-3.5-transcribe notice, trying gemini-flash-latest:', e2);
+        }
+
+        if (!geminiSucceeded && !isModelIn429Cooldown('gemini-flash-latest')) {
           try {
             const fallbackResp = await aiInstance.models.generateContent({
               model: 'gemini-flash-latest',
@@ -148,15 +208,45 @@ app.post('/api/evaluate', async (req, res) => {
                 },
               },
             });
+            const usage: any = (fallbackResp as any)?.usageMetadata || {};
+            recordAiCall({
+              model: 'gemini-flash-latest',
+              feature: 'pronunciation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
             if (fallbackResp && fallbackResp.text) {
               const parsed = JSON.parse(fallbackResp.text);
               if (parsed && typeof parsed.transcript === 'string') {
                 transcript = parsed.transcript.trim();
+                geminiSucceeded = true;
               }
             }
-          } catch (e3) {
-            console.warn('All ASR transcription attempts failed:', e3);
+          } catch (e3: any) {
+            recordAiCall({
+              model: 'gemini-flash-latest',
+              feature: 'pronunciation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(e3) || 500,
+              errorMessage: e3?.message || String(e3),
+            });
+            console.warn('All Gemini ASR transcription attempts failed:', e3);
           }
+        }
+      }
+
+      if ((!geminiSucceeded || !transcript) && hasGroqKey) {
+        const groqRes = await transcribeAudioWithGroqWhisper({
+          audioBase64: rawBase64,
+          mimeType: cleanMime,
+          targetWord,
+          feature: 'pronunciation',
+        });
+        if (groqRes.ok && typeof groqRes.text === 'string' && groqRes.text.trim()) {
+          transcript = groqRes.text.trim();
         }
       }
     }
@@ -272,6 +362,8 @@ app.post('/api/evaluate', async (req, res) => {
       }
     });
 
+    await flushAiUsageBestEffort();
+
     return res.json({
       success: true,
       transcript,
@@ -292,6 +384,7 @@ app.post('/api/evaluate', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Error in /api/evaluate:', err);
+    await flushAiUsageBestEffort();
     return res.status(500).json({
       success: false,
       error: 'فشل في تقييم النطق عبر الذكاء الاصطناعي: ' + (err?.message || 'خطأ غير متوقع'),
@@ -322,6 +415,14 @@ app.post('/api/tts', async (req, res) => {
       });
     }
 
+    const ttsModel = 'gemini-3.8-flash-lite-tts';
+    if (isModelIn429Cooldown(ttsModel)) {
+      return res.status(429).json({
+        success: false,
+        error: 'تم استنفاد حصة النطق الذكي مؤقتاً، يتم استخدام البث البديل.',
+      });
+    }
+
     const aiInstance = new GoogleGenAI({
       apiKey: effectiveApiKey,
       httpOptions: {
@@ -336,7 +437,7 @@ app.post('/api/tts', async (req, res) => {
       : 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.';
 
     const response = await aiInstance.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
+      model: ttsModel,
       contents: [
         {
           role: 'user',
@@ -361,10 +462,30 @@ app.post('/api/tts', async (req, res) => {
     });
 
     const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const usage: any = (response as any)?.usageMetadata || {};
 
     if (!base64Audio) {
+      recordAiCall({
+        model: ttsModel,
+        feature: 'tts',
+        ok: false,
+        statusCode: 500,
+        errorMessage: 'لم يتم توليد الصوت',
+      });
+      await flushAiUsageBestEffort();
       return res.status(500).json({ error: 'لم يتم توليد الصوت' });
     }
+
+    recordAiCall({
+      model: ttsModel,
+      feature: 'tts',
+      ok: true,
+      statusCode: 200,
+      promptTokens: Number(usage.promptTokenCount) || 0,
+      candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+      totalTokens: Number(usage.totalTokenCount) || 0,
+    });
+    await flushAiUsageBestEffort();
 
     return res.json({
       success: true,
@@ -373,7 +494,16 @@ app.post('/api/tts', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Error in /api/tts:', err);
-    return res.status(500).json({
+    const statusCode = extractGeminiHttpStatus(err) || 500;
+    recordAiCall({
+      model: 'gemini-3.8-flash-lite-tts',
+      feature: 'tts',
+      ok: false,
+      statusCode,
+      errorMessage: err?.message || 'خطأ',
+    });
+    await flushAiUsageBestEffort();
+    return res.status(statusCode === 429 ? 429 : 500).json({
       success: false,
       error: 'تعذر توليد الصوت بالذكاء الاصطناعي: ' + (err?.message || 'خطأ'),
     });
@@ -909,21 +1039,11 @@ app.post('/api/translate', async (req, res) => {
     const effectiveApiKey =
       (req.headers['x-gemini-key'] as string) ||
       process.env.GEMINI_API_KEY;
+    const hasGroqKey = Boolean(String(process.env.GROQ_API_KEY || '').trim());
 
     // 1. If multiple items
     if (items && Array.isArray(items)) {
-      if (effectiveApiKey) {
-        try {
-          const aiInstance = new GoogleGenAI({
-            apiKey: effectiveApiKey,
-            httpOptions: {
-              headers: {
-                'User-Agent': 'aistudio-build',
-              },
-            },
-          });
-
-          const prompt = `You are an expert educational translator for an Arabic pronunciation platform named "فَصِيح" (Faseeh).
+      const prompt = `You are an expert educational translator for an Arabic pronunciation platform named "فَصِيح" (Faseeh).
 Translate the following list of Arabic UI strings into both Thai (ภาษาไทย) and English.
 Make translations polite, concise, natural, and standard for modern education and language learning websites.
 Return JSON with key "translations":
@@ -933,38 +1053,98 @@ Return JSON with key "translations":
 Input:
 ${JSON.stringify(items)}`;
 
-          const response = await aiInstance.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: prompt,
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  translations: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        id: { type: Type.STRING },
-                        th: { type: Type.STRING },
-                        en: { type: Type.STRING },
+      if (effectiveApiKey) {
+        const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+        const aiInstance = new GoogleGenAI({
+          apiKey: effectiveApiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+        for (const modelName of modelsToTry) {
+          if (isModelIn429Cooldown(modelName)) continue;
+          try {
+            const response = await aiInstance.models.generateContent({
+              model: modelName,
+              contents: prompt,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    translations: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          id: { type: Type.STRING },
+                          th: { type: Type.STRING },
+                          en: { type: Type.STRING },
+                        },
+                        required: ['id', 'th', 'en'],
                       },
-                      required: ['id', 'th', 'en'],
                     },
                   },
+                  required: ['translations'],
                 },
-                required: ['translations'],
               },
-            },
-          });
+            });
 
-          const parsed = JSON.parse(response.text || '{}');
-          if (Array.isArray(parsed.translations) && parsed.translations.length > 0) {
-            return res.json({ success: true, translations: parsed.translations });
+            const usage: any = (response as any)?.usageMetadata || {};
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+
+            const parsed = JSON.parse(response.text || '{}');
+            if (Array.isArray(parsed.translations) && parsed.translations.length > 0) {
+              await flushAiUsageBestEffort();
+              return res.json({ success: true, translations: parsed.translations });
+            }
+          } catch (geminiErr: any) {
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(geminiErr) || 500,
+              errorMessage: geminiErr?.message || String(geminiErr),
+            });
+            console.warn(`Gemini batch translation (${modelName}) failed:`, geminiErr?.message || geminiErr);
           }
-        } catch (geminiErr: any) {
-          console.warn('Gemini batch translation failed, falling back to Google Translate:', geminiErr?.message || geminiErr);
+        }
+      }
+
+      if (hasGroqKey) {
+        const groqRes = await callGroqChatCompletion({
+          feature: 'translation',
+          responseJson: true,
+          temperature: 0.2,
+          maxTokens: 4096,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are an expert educational translator. Output strict valid JSON object {"translations":[{"id":"...","th":"...","en":"..."}]} without markdown fences.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        });
+        if (groqRes.ok && groqRes.text) {
+          try {
+            const parsed = JSON.parse(groqRes.text);
+            if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
+              await flushAiUsageBestEffort();
+              return res.json({ success: true, translations: parsed.translations });
+            }
+          } catch {}
         }
       }
 
@@ -978,6 +1158,7 @@ ${JSON.stringify(items)}`;
           en: trans.en,
         });
       }
+      await flushAiUsageBestEffort();
       return res.json({ success: true, translations: fallbackList });
     }
 
@@ -988,55 +1169,134 @@ ${JSON.stringify(items)}`;
         return res.json({ success: true, th: '', en: '' });
       }
 
-      if (effectiveApiKey) {
-        try {
-          const aiInstance = new GoogleGenAI({
-            apiKey: effectiveApiKey,
-            httpOptions: {
-              headers: {
-                'User-Agent': 'aistudio-build',
-              },
-            },
-          });
-
-          const prompt = `Translate this Arabic educational UI string into both Thai (ภาษาไทย) and English.
+      const prompt = `Translate this Arabic educational UI string into both Thai (ภาษาไทย) and English.
 Text: "${cleanText}"
 Return JSON: { "th": "...", "en": "..." }`;
 
-          const response = await aiInstance.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: prompt,
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  th: { type: Type.STRING },
-                  en: { type: Type.STRING },
-                },
-                required: ['th', 'en'],
-              },
+      if (effectiveApiKey) {
+        const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+        const aiInstance = new GoogleGenAI({
+          apiKey: effectiveApiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
             },
-          });
+          },
+        });
 
-          const parsed = JSON.parse(response.text || '{}');
-          if (parsed && (parsed.th || parsed.en)) {
-            return res.json({ success: true, th: parsed.th || '', en: parsed.en || '' });
+        for (const modelName of modelsToTry) {
+          if (isModelIn429Cooldown(modelName)) continue;
+          try {
+            const response = await aiInstance.models.generateContent({
+              model: modelName,
+              contents: prompt,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    th: { type: Type.STRING },
+                    en: { type: Type.STRING },
+                  },
+                  required: ['th', 'en'],
+                },
+              },
+            });
+
+            const usage: any = (response as any)?.usageMetadata || {};
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+
+            const parsed = JSON.parse(response.text || '{}');
+            if (parsed && (parsed.th || parsed.en)) {
+              await flushAiUsageBestEffort();
+              return res.json({ success: true, th: parsed.th || '', en: parsed.en || '' });
+            }
+          } catch (geminiErr: any) {
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(geminiErr) || 500,
+              errorMessage: geminiErr?.message || String(geminiErr),
+            });
+            console.warn(`Gemini single translation (${modelName}) failed:`, geminiErr?.message || geminiErr);
           }
-        } catch (geminiErr: any) {
-          console.warn('Gemini single translation failed, falling back to Google Translate:', geminiErr?.message || geminiErr);
+        }
+      }
+
+      if (hasGroqKey) {
+        const groqRes = await callGroqChatCompletion({
+          feature: 'translation',
+          responseJson: true,
+          temperature: 0.2,
+          maxTokens: 512,
+          messages: [
+            {
+              role: 'system',
+              content: 'You are an expert educational translator. Output strict valid JSON object {"th":"...","en":"..."}.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        });
+        if (groqRes.ok && groqRes.text) {
+          try {
+            const parsed = JSON.parse(groqRes.text);
+            if (parsed && (parsed.th || parsed.en)) {
+              await flushAiUsageBestEffort();
+              return res.json({ success: true, th: parsed.th || '', en: parsed.en || '' });
+            }
+          } catch {}
         }
       }
 
       // Fallback for single text
       const fallback = await translateWithGoogleFallback(cleanText);
+      await flushAiUsageBestEffort();
       return res.json({ success: true, th: fallback.th || '', en: fallback.en || '' });
     }
 
     return res.status(400).json({ success: false, error: 'لم يتم توفير أي نص للترجمة.' });
   } catch (err: any) {
     console.error('Error in /api/translate:', err);
+    await flushAiUsageBestEffort();
     return res.status(500).json({ success: false, error: err.message || 'فشلت الترجمة' });
+  }
+});
+
+/**
+ * API: AI Usage & Quota Monitor (Gemini + Groq backup, synced with Google Sheet الرئيسية A30:B34)
+ */
+app.all('/api/ai-usage', async (req, res) => {
+  try {
+    if (req.method === 'GET') {
+      const webhookUrl = typeof req.query?.webhookUrl === 'string' ? req.query.webhookUrl : undefined;
+      const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
+      const report = await getAiUsageReport(webhookUrl, forceRefresh);
+      return res.json({ success: true, ...report });
+    }
+    if (req.method === 'POST') {
+      const body = req.body || {};
+      const report = await updateAiUsageSettings({
+        planTier: body.planTier === 'paid' || body.planTier === 'free' ? body.planTier : undefined,
+        dailyLimits: body.dailyLimits && typeof body.dailyLimits === 'object' ? body.dailyLimits : undefined,
+        resetToday: body.resetToday === true,
+        syncAction: body.syncAction === 'pull' || body.syncAction === 'push' ? body.syncAction : undefined,
+        webhookUrl: typeof body.webhookUrl === 'string' ? body.webhookUrl : undefined,
+      });
+      return res.json({ success: true, ...report });
+    }
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  } catch (err: any) {
+    console.error('Error in /api/ai-usage:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'خطأ في مراقب الذكاء الاصطناعي' });
   }
 });
 
@@ -1045,11 +1305,39 @@ Return JSON: { "th": "...", "en": "..." }`;
  */
 app.get('/api/ai-status', async (_req, res) => {
   const hasKey = !!process.env.GEMINI_API_KEY;
+  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+
+  let groqStatus: 'active' | 'error' | 'unconfigured' = groqKey ? 'error' : 'unconfigured';
+  let groqError = '';
+
+  if (groqKey) {
+    try {
+      const gResp = await fetch('https://api.groq.com/openai/v1/models', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${groqKey}` },
+      });
+      if (gResp.ok) {
+        groqStatus = 'active';
+      } else {
+        const gData: any = await gResp.json().catch(() => null);
+        groqStatus = 'error';
+        groqError = gData?.error?.message || `HTTP ${gResp.status}`;
+      }
+    } catch (ge: any) {
+      groqStatus = 'error';
+      groqError = ge?.message || 'تعذر الوصول إلى Groq';
+    }
+  }
+
   if (!hasKey) {
     return res.json({
       configured: false,
       model: 'gemini-3.8-flash',
       message: 'مفتاح GEMINI_API_KEY غير موجود في متغيرات البيئة.',
+      groqConfigured: Boolean(groqKey),
+      groqModel: 'llama-3.3-70b-versatile / whisper-large-v3-turbo',
+      groqStatus,
+      groqError: groqError || undefined,
     });
   }
 
@@ -1058,18 +1346,48 @@ app.get('/api/ai-status', async (_req, res) => {
       model: 'gemini-3.8-flash',
       contents: 'قل كلمة واحدة: متصل',
     });
+    const usage: any = (testResp as any)?.usageMetadata || {};
+    recordAiCall({
+      model: 'gemini-3.8-flash',
+      feature: 'other',
+      ok: true,
+      statusCode: 200,
+      promptTokens: Number(usage.promptTokenCount) || 0,
+      candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+      totalTokens: Number(usage.totalTokenCount) || 0,
+    });
+    await flushAiUsageBestEffort();
+
     return res.json({
       configured: true,
       model: 'gemini-3.8-flash',
       status: 'active',
       sample: testResp.text?.trim() || 'متصل',
+      groqConfigured: Boolean(groqKey),
+      groqModel: 'llama-3.3-70b-versatile / whisper-large-v3-turbo',
+      groqStatus,
+      groqError: groqError || undefined,
     });
   } catch (err: any) {
+    const statusCode = extractGeminiHttpStatus(err) || 500;
+    recordAiCall({
+      model: 'gemini-3.8-flash',
+      feature: 'other',
+      ok: false,
+      statusCode,
+      errorMessage: err?.message || 'فشل الاتصال',
+    });
+    await flushAiUsageBestEffort();
+
     return res.json({
       configured: true,
       model: 'gemini-3.8-flash',
       status: 'error',
       error: err?.message || 'فشل الاتصال',
+      groqConfigured: Boolean(groqKey),
+      groqModel: 'llama-3.3-70b-versatile / whisper-large-v3-turbo',
+      groqStatus,
+      groqError: groqError || undefined,
     });
   }
 });

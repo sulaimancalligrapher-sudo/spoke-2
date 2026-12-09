@@ -1,4 +1,13 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  callGroqChatCompletion,
+  extractGeminiHttpStatus,
+  flushAiUsageBestEffort,
+  isModelIn429Cooldown,
+  recordAiCall,
+} from './_aiUsage';
+
+declare const process: any;
 
 export const maxDuration = 60;
 
@@ -77,16 +86,11 @@ export default async function handler(req: any, res: any) {
       (req.headers['x-gemini-key'] as string) ||
       bodyApiKey ||
       process.env.GEMINI_API_KEY;
+    const hasGroqKey = Boolean(String(process.env.GROQ_API_KEY || '').trim());
 
     // 1. Batch translation
     if (items && Array.isArray(items)) {
-      if (effectiveApiKey) {
-        const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
-        const aiInstance = new GoogleGenAI({
-          apiKey: effectiveApiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-        });
-        const prompt = `You are an expert educational translator for an Arabic pronunciation platform named "فَصِيح" (Faseeh).
+      const prompt = `You are an expert educational translator for an Arabic pronunciation platform named "فَصِيح" (Faseeh).
 Translate the following list of Arabic UI strings into both Thai (ภาษาไทย) and English.
 Make translations polite, concise, natural, and standard for modern education and language learning websites.
 Return JSON with key "translations":
@@ -96,7 +100,15 @@ Return JSON with key "translations":
 Input:
 ${JSON.stringify(items)}`;
 
+      if (effectiveApiKey) {
+        const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+        const aiInstance = new GoogleGenAI({
+          apiKey: effectiveApiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+
         for (const modelName of modelsToTry) {
+          if (isModelIn429Cooldown(modelName)) continue;
           try {
             const response = await aiInstance.models.generateContent({
               model: modelName,
@@ -124,16 +136,62 @@ ${JSON.stringify(items)}`;
               },
             });
 
+            const usage: any = (response as any)?.usageMetadata || {};
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+
             const parsed = JSON.parse(response.text || '{}');
             if (Array.isArray(parsed.translations) && parsed.translations.length > 0) {
+              await flushAiUsageBestEffort();
               return res.status(200).json({ success: true, translations: parsed.translations });
             }
           } catch (geminiErr: any) {
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(geminiErr) || 500,
+              errorMessage: geminiErr?.message || String(geminiErr),
+            });
             console.warn(
               `Gemini batch translation (${modelName}) failed:`,
               geminiErr?.message || geminiErr
             );
           }
+        }
+      }
+
+      // Silent Groq Llama 3.3 backup for batch translation
+      if (hasGroqKey) {
+        const groqRes = await callGroqChatCompletion({
+          feature: 'translation',
+          responseJson: true,
+          temperature: 0.2,
+          maxTokens: 4096,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are an expert educational translator. Output strict valid JSON object {"translations":[{"id":"...","th":"...","en":"..."}]} without markdown fences.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        });
+        if (groqRes.ok && groqRes.text) {
+          try {
+            const parsed = JSON.parse(groqRes.text);
+            if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
+              await flushAiUsageBestEffort();
+              return res.status(200).json({ success: true, translations: parsed.translations });
+            }
+          } catch {}
         }
       }
 
@@ -146,6 +204,7 @@ ${JSON.stringify(items)}`;
           en: trans.en,
         });
       }
+      await flushAiUsageBestEffort();
       return res.status(200).json({ success: true, translations: fallbackList });
     }
 
@@ -156,17 +215,19 @@ ${JSON.stringify(items)}`;
         return res.status(200).json({ success: true, th: '', en: '' });
       }
 
+      const prompt = `Translate this Arabic educational UI string into both Thai (ภาษาไทย) and English.
+Text: "${cleanText}"
+Return JSON: { "th": "...", "en": "..." }`;
+
       if (effectiveApiKey) {
         const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
         const aiInstance = new GoogleGenAI({
           apiKey: effectiveApiKey,
           httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
         });
-        const prompt = `Translate this Arabic educational UI string into both Thai (ภาษาไทย) and English.
-Text: "${cleanText}"
-Return JSON: { "th": "...", "en": "..." }`;
 
         for (const modelName of modelsToTry) {
+          if (isModelIn429Cooldown(modelName)) continue;
           try {
             const response = await aiInstance.models.generateContent({
               model: modelName,
@@ -184,13 +245,32 @@ Return JSON: { "th": "...", "en": "..." }`;
               },
             });
 
+            const usage: any = (response as any)?.usageMetadata || {};
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+
             const parsed = JSON.parse(response.text || '{}');
             if (parsed && (parsed.th || parsed.en)) {
+              await flushAiUsageBestEffort();
               return res
                 .status(200)
                 .json({ success: true, th: parsed.th || '', en: parsed.en || '' });
             }
           } catch (geminiErr: any) {
+            recordAiCall({
+              model: modelName,
+              feature: 'translation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(geminiErr) || 500,
+              errorMessage: geminiErr?.message || String(geminiErr),
+            });
             console.warn(
               `Gemini single translation (${modelName}) failed:`,
               geminiErr?.message || geminiErr
@@ -199,7 +279,36 @@ Return JSON: { "th": "...", "en": "..." }`;
         }
       }
 
+      // Silent Groq Llama 3.3 backup for single translation
+      if (hasGroqKey) {
+        const groqRes = await callGroqChatCompletion({
+          feature: 'translation',
+          responseJson: true,
+          temperature: 0.2,
+          maxTokens: 512,
+          messages: [
+            {
+              role: 'system',
+              content: 'You are an expert educational translator. Output strict valid JSON object {"th":"...","en":"..."}.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        });
+        if (groqRes.ok && groqRes.text) {
+          try {
+            const parsed = JSON.parse(groqRes.text);
+            if (parsed && (parsed.th || parsed.en)) {
+              await flushAiUsageBestEffort();
+              return res
+                .status(200)
+                .json({ success: true, th: parsed.th || '', en: parsed.en || '' });
+            }
+          } catch {}
+        }
+      }
+
       const fallback = await translateWithGoogleFallback(cleanText);
+      await flushAiUsageBestEffort();
       return res
         .status(200)
         .json({ success: true, th: fallback.th || '', en: fallback.en || '' });
@@ -208,6 +317,7 @@ Return JSON: { "th": "...", "en": "..." }`;
     return res.status(400).json({ success: false, error: 'لم يتم توفير أي نص للترجمة.' });
   } catch (err: any) {
     console.error('Error in Vercel /api/translate:', err);
+    await flushAiUsageBestEffort();
     return res.status(500).json({ success: false, error: err?.message || 'فشلت الترجمة' });
   }
 }

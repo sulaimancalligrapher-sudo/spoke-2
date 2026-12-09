@@ -1,9 +1,17 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  extractGeminiHttpStatus,
+  flushAiUsageBestEffort,
+  isModelIn429Cooldown,
+  recordAiCall,
+  transcribeAudioWithGroqWhisper,
+} from './_aiUsage';
+
+declare const process: any;
 
 export const maxDuration = 60;
 
 export default async function handler(req: any, res: any) {
-  // Set CORS headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
@@ -17,28 +25,20 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const { targetWord, spokenText, audioBase64, audioMimeType, notes, apiKey: bodyApiKey, repeatCount } = req.body || {};
+    const { targetWord, spokenText, audioBase64, audioMimeType, apiKey: bodyApiKey, repeatCount } = req.body || {};
     const effectiveApiKey =
       (req.headers['x-gemini-key'] as string) ||
       bodyApiKey ||
       process.env.GEMINI_API_KEY;
+    const hasGroqKey = Boolean(String(process.env.GROQ_API_KEY || '').trim());
 
-    if (!effectiveApiKey) {
+    if (!effectiveApiKey && !hasGroqKey) {
       return res.status(400).json({
         success: false,
         error:
-          'مفتاح Gemini API غير متوفر في السيرفر. يمكنك إضافة مفتاحك بسهولة من نافذة الإعدادات لتفعيل الذكاء الاصطناعي.',
+          'مفتاح Gemini API أو Groq API غير متوفر في السيرفر. يرجى إضافته في إعدادات البيئة (Vercel Environment Variables).',
       });
     }
-
-    const ai = new GoogleGenAI({
-      apiKey: effectiveApiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
 
     if (!targetWord) {
       return res.status(400).json({ error: 'Target word is required' });
@@ -48,7 +48,7 @@ export default async function handler(req: any, res: any) {
 
     let transcript = (spokenText || '').trim();
 
-    // 1. AI Task: "Digital Ear" Speech-to-Text (Transcribe audio without bias or knowing the target word)
+    // 1. AI Task: "Digital Ear" Speech-to-Text (Gemini cascade + silent Groq Whisper fallback)
     if (audioBase64) {
       let rawBase64 = (audioBase64 || '').trim();
       const commaIndex = rawBase64.indexOf(',');
@@ -83,44 +83,105 @@ export default async function handler(req: any, res: any) {
         { text: asrPrompt },
       ];
 
-      try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
-          contents: { parts: contents },
-          config: {
-            systemInstruction: 'أنت مدقق ومفرغ صوتي عربي احترافي ومحايد 100%. اكتب ما تسمعه في الصوت حرفياً وبدقة فائقة مع التشكيل دون تكرار عشوائي ودون تحريف.',
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                transcript: {
-                  type: Type.STRING,
-                  description: 'الكلمة أو الجملة المنطوقة بدقة مع التشكيل والحركات',
-                },
-              },
-              required: ['transcript'],
+      let geminiSucceeded = false;
+
+      if (effectiveApiKey) {
+        const ai = new GoogleGenAI({
+          apiKey: effectiveApiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
             },
           },
         });
 
-        if (response && response.text) {
-          const parsed = JSON.parse(response.text);
-          if (parsed && typeof parsed.transcript === 'string') {
-            transcript = parsed.transcript.trim();
+        // Attempt 1: gemini-3.8-flash
+        if (!isModelIn429Cooldown('gemini-3.8-flash')) {
+          try {
+            const response = await ai.models.generateContent({
+              model: 'gemini-3.8-flash',
+              contents: { parts: contents },
+              config: {
+                systemInstruction: 'أنت مدقق ومفرغ صوتي عربي احترافي ومحايد 100%. اكتب ما تسمعه في الصوت حرفياً وبدقة فائقة مع التشكيل دون تكرار عشوائي ودون تحريف.',
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    transcript: {
+                      type: Type.STRING,
+                      description: 'الكلمة أو الجملة المنطوقة بدقة مع التشكيل والحركات',
+                    },
+                  },
+                  required: ['transcript'],
+                },
+              },
+            });
+
+            const usage: any = (response as any)?.usageMetadata || {};
+            recordAiCall({
+              model: 'gemini-3.8-flash',
+              feature: 'pronunciation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+
+            if (response && response.text) {
+              const parsed = JSON.parse(response.text);
+              if (parsed && typeof parsed.transcript === 'string') {
+                transcript = parsed.transcript.trim();
+                geminiSucceeded = true;
+              }
+            }
+          } catch (err: any) {
+            recordAiCall({
+              model: 'gemini-3.8-flash',
+              feature: 'pronunciation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(err) || 500,
+              errorMessage: err?.message || String(err),
+            });
+            console.warn('ASR gemini-3.8-flash primary notice, trying gemini-3.5-transcribe:', err?.message || err);
           }
         }
-      } catch (err: any) {
-        console.warn('ASR gemini-3.8-flash primary notice, trying gemini-3.5-transcribe:', err?.message || err);
-        try {
-          const transcribeResp = await ai.models.generateContent({
-            model: 'gemini-3.5-transcribe',
-            contents: { parts: contents },
-          });
-          if (transcribeResp && transcribeResp.text) {
-            transcript = transcribeResp.text.trim();
+
+        // Attempt 2: gemini-3.5-transcribe
+        if (!geminiSucceeded && !isModelIn429Cooldown('gemini-3.5-transcribe')) {
+          try {
+            const transcribeResp = await ai.models.generateContent({
+              model: 'gemini-3.5-transcribe',
+              contents: { parts: contents },
+            });
+            const usage: any = (transcribeResp as any)?.usageMetadata || {};
+            recordAiCall({
+              model: 'gemini-3.5-transcribe',
+              feature: 'pronunciation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
+            if (transcribeResp && transcribeResp.text) {
+              transcript = transcribeResp.text.trim();
+              geminiSucceeded = true;
+            }
+          } catch (e2: any) {
+            recordAiCall({
+              model: 'gemini-3.5-transcribe',
+              feature: 'pronunciation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(e2) || 500,
+              errorMessage: e2?.message || String(e2),
+            });
+            console.warn('ASR gemini-3.5-transcribe fallback notice, trying gemini-flash-latest:', e2?.message || e2);
           }
-        } catch (e2) {
-          console.warn('ASR gemini-3.5-transcribe fallback notice, trying gemini-flash-latest:', e2);
+        }
+
+        // Attempt 3: gemini-flash-latest
+        if (!geminiSucceeded && !isModelIn429Cooldown('gemini-flash-latest')) {
           try {
             const fallbackResp = await ai.models.generateContent({
               model: 'gemini-flash-latest',
@@ -134,15 +195,46 @@ export default async function handler(req: any, res: any) {
                 },
               },
             });
+            const usage: any = (fallbackResp as any)?.usageMetadata || {};
+            recordAiCall({
+              model: 'gemini-flash-latest',
+              feature: 'pronunciation',
+              ok: true,
+              statusCode: 200,
+              promptTokens: Number(usage.promptTokenCount) || 0,
+              candidatesTokens: Number(usage.candidatesTokenCount) || 0,
+              totalTokens: Number(usage.totalTokenCount) || 0,
+            });
             if (fallbackResp && fallbackResp.text) {
               const parsed = JSON.parse(fallbackResp.text);
               if (parsed && typeof parsed.transcript === 'string') {
                 transcript = parsed.transcript.trim();
+                geminiSucceeded = true;
               }
             }
-          } catch (e3) {
-            console.warn('All ASR transcription attempts failed:', e3);
+          } catch (e3: any) {
+            recordAiCall({
+              model: 'gemini-flash-latest',
+              feature: 'pronunciation',
+              ok: false,
+              statusCode: extractGeminiHttpStatus(e3) || 500,
+              errorMessage: e3?.message || String(e3),
+            });
+            console.warn('Gemini ASR fallback attempts exhausted:', e3?.message || e3);
           }
+        }
+      }
+
+      // Attempt 4 (Silent Backup): Groq Whisper large-v3-turbo
+      if ((!geminiSucceeded || !transcript) && hasGroqKey) {
+        const groqRes = await transcribeAudioWithGroqWhisper({
+          audioBase64: rawBase64,
+          mimeType: cleanMime,
+          targetWord,
+          feature: 'pronunciation',
+        });
+        if (groqRes.ok && typeof groqRes.text === 'string' && groqRes.text.trim()) {
+          transcript = groqRes.text.trim();
         }
       }
     }
@@ -154,7 +246,6 @@ export default async function handler(req: any, res: any) {
     const normTarget = removeDiacritics(targetWord);
     const normSpoken = removeDiacritics(transcript);
 
-    // Repetition counting
     const countOccurrences = (target: string, spoken: string) => {
       if (!target || !spoken) return 0;
       const targetTokens = target.split(/\s+/).filter(Boolean);
@@ -172,7 +263,6 @@ export default async function handler(req: any, res: any) {
 
     const detectedCount = countOccurrences(normTarget, normSpoken);
 
-    // Levenshtein distance
     const getDistance = (a: string, b: string) => {
       const m = Array.from({ length: b.length + 1 }, (_, i) => [i]);
       for (let j = 0; j <= a.length; j++) m[0][j] = j;
@@ -246,7 +336,6 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    // Letter breakdown
     const letterBreakdown = normTarget.split('').map((char, idx) => {
       const spChar = normSpoken[idx];
       if (spChar === char) {
@@ -257,6 +346,8 @@ export default async function handler(req: any, res: any) {
         return { letter: char, status: 'مفقود', comment: 'الحرف لم يظهر في النطق' };
       }
     });
+
+    await flushAiUsageBestEffort();
 
     return res.status(200).json({
       success: true,
@@ -278,6 +369,7 @@ export default async function handler(req: any, res: any) {
     });
   } catch (err: any) {
     console.error('Error in Vercel /api/evaluate:', err);
+    await flushAiUsageBestEffort();
     return res.status(500).json({
       success: false,
       error: 'فشل في التعرف على الصوت عبر الذكاء الاصطناعي: ' + (err?.message || 'خطأ'),

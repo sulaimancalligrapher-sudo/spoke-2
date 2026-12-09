@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbwQ15Ic3QPpITK1GlWOMYY8PQBBhmWxuYuFa5nbHIPqS3A9_z9p9r-4Nd0VfWn6yKpO3g/exec';
+  'https://script.google.com/macros/s/AKfycbzPUh6tqXMWBS2axyEqCkCYDtEdFO_E1Zf9fcBO805O0nNIj8u82OuT1yAhjpwQSC_fNg/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -4013,6 +4013,86 @@ function readHomeConfig(ss) {
     };
   } catch(e) {
     return null;
+  }
+}
+
+// دوال قراءة وحفظ مراقب استهلاك الذكاء الاصطناعي في ورقة "الرئيسية" (النطاق A30:B34 فقط دون المساس ببقية الأعمدة)
+function getAiUsageMonitorFromHomeGS(ss) {
+  try {
+    var hSheet = getHomeSheet(ss);
+    var vals = hSheet.getRange(30, 1, 5, 2).getValues();
+    var headerTitle = String(vals[0][0] || "").trim();
+    if (!headerTitle) {
+      hSheet.getRange(30, 1, 1, 2).setValues([["مراقب استهلاك الذكاء الاصطناعي (AI Usage)", "القيمة (تحديث تلقائي)"]])
+        .setBackground("#0f172a").setFontColor("#ffffff").setFontWeight("bold");
+      hSheet.getRange(31, 1, 4, 2).setValues([
+        ["تاريخ اليوم بتوقيت الحصة (YYYY-MM-DD)", ""],
+        ["نوع الخطة وحدود النماذج اليومية", "{}"],
+        ["إحصائيات استهلاك اليوم", "{}"],
+        ["وقت آخر مزامنة", ""]
+      ]);
+      vals = hSheet.getRange(30, 1, 5, 2).getValues();
+    }
+
+    var dateKey = String(vals[1][1] || "").trim();
+    var configRaw = String(vals[2][1] || "").trim();
+    var dailyRaw = String(vals[3][1] || "").trim();
+    var syncedAt = String(vals[4][1] || "").trim();
+
+    var configObj = null;
+    if (configRaw && configRaw.charAt(0) === "{") {
+      try { configObj = JSON.parse(configRaw); } catch (ce) {}
+    }
+
+    var dailyObj = null;
+    if (dailyRaw && dailyRaw.charAt(0) === "{") {
+      try { dailyObj = JSON.parse(dailyRaw); } catch (de) {}
+    }
+
+    return {
+      success: true,
+      range: "الرئيسية!A30:B34",
+      dateKey: dateKey,
+      config: configObj,
+      daily: dailyObj,
+      syncedAt: syncedAt
+    };
+  } catch (e) {
+    return { success: false, error: e.toString() };
+  }
+}
+
+function saveAiUsageMonitorToHomeGS(ss, payload) {
+  try {
+    var lock = LockService.getScriptLock();
+    lock.tryLock(8000);
+    try {
+      var hSheet = getHomeSheet(ss);
+      var p = payload || {};
+      var dateKey = String(p.dateKey || (p.daily && p.daily.dateKey) || "").trim();
+      var configStr = typeof p.config === "string" ? p.config : JSON.stringify(p.config || {});
+      var dailyStr = typeof p.daily === "string" ? p.daily : JSON.stringify(p.daily || {});
+      var nowStr = String(p.syncedAt || new Date().toISOString());
+
+      hSheet.getRange(30, 1, 1, 2).setValues([["مراقب استهلاك الذكاء الاصطناعي (AI Usage)", "القيمة (تحديث تلقائي)"]])
+        .setBackground("#0f172a").setFontColor("#ffffff").setFontWeight("bold");
+      hSheet.getRange(31, 1, 4, 2).setValues([
+        ["تاريخ اليوم بتوقيت الحصة (YYYY-MM-DD)", dateKey],
+        ["نوع الخطة وحدود النماذج اليومية", configStr],
+        ["إحصائيات استهلاك اليوم", dailyStr],
+        ["وقت آخر مزامنة", nowStr]
+      ]);
+
+      return {
+        success: true,
+        range: "الرئيسية!A30:B34",
+        syncedAt: nowStr
+      };
+    } finally {
+      try { lock.releaseLock(); } catch (le) {}
+    }
+  } catch (e) {
+    return { success: false, error: e.toString() };
   }
 }
 
@@ -9548,6 +9628,12 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    // (أ-1) جلب حالة مراقب استهلاك الذكاء الاصطناعي من النطاق A30:B34 في ورقة "الرئيسية"
+    if (e && e.parameter && e.parameter.action === "get_ai_usage_monitor") {
+      return ContentService.createTextOutput(JSON.stringify(getAiUsageMonitorFromHomeGS(ss)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     // (أ-2) جلب كتل محتوى الصفحة الرئيسية فقط من ورقة "محتوى_الرئيسية"
     if (e && e.parameter && e.parameter.action === "get_home_content") {
       return ContentService.createTextOutput(JSON.stringify({
@@ -12453,6 +12539,17 @@ function doPost(e) {
     if (data.action === "init_home_sheet") {
       getHomeSheet(ss);
       return ContentService.createTextOutput(JSON.stringify({ success: true, message: "تم تهيئة ورقة الرئيسية بنجاح" }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // (-1-أ) جلب وحفظ إحصائيات مراقب الذكاء الاصطناعي (AI Usage) في الرئيسية A30:B34
+    if (data.action === "get_ai_usage_monitor") {
+      return ContentService.createTextOutput(JSON.stringify(getAiUsageMonitorFromHomeGS(ss)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "save_ai_usage_monitor") {
+      return ContentService.createTextOutput(JSON.stringify(saveAiUsageMonitorToHomeGS(ss, data)))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
