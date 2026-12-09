@@ -304,38 +304,17 @@ app.post('/api/evaluate', async (req, res) => {
  */
 app.post('/api/tts', async (req, res) => {
   try {
-    const { text, slow = false, apiKey: bodyApiKey } = req.body || {};
+    const { text, slow = false } = req.body;
 
     if (!text) {
       return res.status(400).json({ error: 'Text is required' });
     }
 
-    const effectiveApiKey =
-      (req.headers['x-gemini-key'] as string) ||
-      bodyApiKey ||
-      process.env.GEMINI_API_KEY;
-
-    if (!effectiveApiKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'مفتاح Gemini API غير متوفر في الخادم.',
-      });
-    }
-
-    const aiInstance = new GoogleGenAI({
-      apiKey: effectiveApiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
     const speedInstruction = slow 
       ? 'انطق ببطء شديد وبوضوح فائق لكل حركة وسكون ومد لتعليم المبتدئين.'
       : 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.';
 
-    const response = await aiInstance.models.generateContent({
+    const response = await ai.models.generateContent({
       model: 'gemini-3.8-flash-lite-tts',
       contents: [
         {
@@ -385,119 +364,42 @@ app.post('/api/tts', async (req, res) => {
  */
 app.get('/api/proxy-audio', async (req, res) => {
   try {
-    let fileId = String(req.query.id || '').trim();
-    const rawUrl = String(req.query.url || '').trim();
-    if (!fileId && !rawUrl) {
-      return res.status(400).send('Missing file ID or url');
-    }
-
-    const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
-    const validRange =
-      rawRange && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/.test(rawRange) ? rawRange : '';
-
-    const buildHeaders = (withRange: boolean): Record<string, string> => {
-      const h: Record<string, string> = {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        Accept: '*/*',
-      };
-      if (withRange && validRange) {
-        h.Range = validRange;
-      }
-      return h;
-    };
-
-    if (!fileId && rawUrl) {
-      let parsed: URL;
-      try {
-        parsed = new URL(rawUrl);
-      } catch {
-        return res.status(400).send('Invalid audio URL');
-      }
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        return res.status(400).send('Unsupported protocol');
-      }
-      const host = parsed.hostname.toLowerCase();
-      const m172 = host.match(/^172\.(\d+)\./);
-      const isPrivate172 = m172 ? Number(m172[1]) >= 16 && Number(m172[1]) <= 31 : false;
-      if (
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
-        host === '0.0.0.0' ||
-        host === '::1' ||
-        host === '[::1]' ||
-        host.endsWith('.local') ||
-        host.endsWith('.internal') ||
-        host.startsWith('10.') ||
-        host.startsWith('192.168.') ||
-        host.startsWith('169.254.') ||
-        isPrivate172
-      ) {
-        return res.status(403).send('Disallowed host');
-      }
-
-      const driveMatch =
-        rawUrl.match(/\/file\/d\/([a-zA-Z0-9_-]{10,120})/) ||
-        rawUrl.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/);
-
-      if (driveMatch?.[1]) {
-        fileId = driveMatch[1];
-      } else {
-        const directRes = await fetch(parsed.toString(), {
-          headers: buildHeaders(true),
-          redirect: 'follow',
-        });
-        if (!directRes.ok && directRes.status !== 206) {
-          return res.status(directRes.status).send('Could not retrieve remote audio');
-        }
-        const ct = (directRes.headers.get('content-type') || 'audio/mpeg').toLowerCase();
-        if (ct.includes('text/html')) {
-          return res.status(404).send('Target returned HTML instead of audio');
-        }
-        res.status(directRes.status === 206 ? 206 : 200);
-        res.setHeader('Content-Type', ct);
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Accept-Ranges', directRes.headers.get('accept-ranges') || 'bytes');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        const cl = directRes.headers.get('content-length');
-        if (cl) res.setHeader('Content-Length', cl);
-        const cr = directRes.headers.get('content-range');
-        if (cr) res.setHeader('Content-Range', cr);
-        const buf = Buffer.from(await directRes.arrayBuffer());
-        return res.send(buf);
-      }
-    }
-
-    if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
-      return res.status(400).send('Invalid file ID');
+    const fileId = req.query.id as string;
+    if (!fileId) {
+      return res.status(400).send('Missing file ID');
     }
 
     const driveEndpoints = [
-      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t&authuser=0`,
-      `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(fileId)}`,
+      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&authuser=0`,
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`,
     ];
 
     let finalResponse: any = null;
 
     for (const endpoint of driveEndpoints) {
       try {
-        const r = await fetch(endpoint, {
-          headers: buildHeaders(true),
+        let r = await fetch(endpoint, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            Accept: '*/*',
+          },
           redirect: 'follow',
         });
 
-        if (r.ok || r.status === 206) {
+        if (r.ok) {
           const contentType = (r.headers.get('content-type') || '').toLowerCase();
           if (contentType.includes('text/html')) {
             const html = await r.text();
             const confirmMatch = html.match(/confirm=([0-9A-Za-z_-]+)/);
             if (confirmMatch && confirmMatch[1]) {
-              const confirmedUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=${encodeURIComponent(confirmMatch[1])}`;
+              const confirmedUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=${confirmMatch[1]}`;
               const rConfirm = await fetch(confirmedUrl, {
-                headers: buildHeaders(true),
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                },
                 redirect: 'follow',
               });
-              if ((rConfirm.ok || rConfirm.status === 206) && !(rConfirm.headers.get('content-type') || '').toLowerCase().includes('text/html')) {
+              if (rConfirm.ok) {
                 finalResponse = rConfirm;
                 break;
               }
@@ -512,21 +414,15 @@ app.get('/api/proxy-audio', async (req, res) => {
       }
     }
 
-    if (!finalResponse || (!finalResponse.ok && finalResponse.status !== 206)) {
+    if (!finalResponse || !finalResponse.ok) {
       return res.status(404).send('Could not retrieve audio from Google Drive. Ensure file is shared as Public ("Anyone with the link").');
     }
 
     const contentType = finalResponse.headers.get('content-type') || 'audio/mpeg';
-    res.status(finalResponse.status === 206 ? 206 : 200);
     res.setHeader('Content-Type', contentType.includes('html') ? 'audio/mpeg' : contentType);
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Accept-Ranges', finalResponse.headers.get('accept-ranges') || 'bytes');
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=86400');
-
-    const cl = finalResponse.headers.get('content-length');
-    if (cl) res.setHeader('Content-Length', cl);
-    const cr = finalResponse.headers.get('content-range');
-    if (cr) res.setHeader('Content-Range', cr);
 
     const arrayBuffer = await finalResponse.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
