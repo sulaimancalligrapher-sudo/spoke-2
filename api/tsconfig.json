@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["node"],
+    "types": [],
     "lib": ["ES2022"],
     "skipLibCheck": true,
     "isolatedModules": true,
