@@ -1,18 +1,21 @@
 import { GoogleGenAI } from '@google/genai';
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+function parseJsonBody(req: any): Record<string, any> {
+  if (!req || req.body === undefined || req.body === null) return {};
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body || '{}');
+    } catch {
+      return {};
+    }
+  }
+  return typeof req.body === 'object' ? req.body : {};
+}
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -23,11 +26,33 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const { text, slow = false } = req.body || {};
+    const body = parseJsonBody(req);
+    const { text, slow = false, apiKey: bodyApiKey } = body;
 
     if (!text) {
       return res.status(400).json({ error: 'Text is required' });
     }
+
+    const effectiveApiKey =
+      (req.headers['x-gemini-key'] as string) ||
+      bodyApiKey ||
+      process.env.GEMINI_API_KEY;
+
+    if (!effectiveApiKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'مفتاح Gemini API غير متوفر في الخادم.',
+      });
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey: effectiveApiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
 
     const speedInstruction = slow
       ? 'انطق ببطء شديد وبوضوح فائق لكل حركة وسكون ومد لتعليم المبتدئين.'
