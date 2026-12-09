@@ -4,6 +4,26 @@
   "framework": "vite",
   "rewrites": [
     {
+      "source": "/api/proxy-audio",
+      "destination": "/api/media/audio"
+    },
+    {
+      "source": "/api/proxy-image",
+      "destination": "/api/media/image"
+    },
+    {
+      "source": "/api/proxy-video",
+      "destination": "/api/media/video"
+    },
+    {
+      "source": "/api/tts-stream",
+      "destination": "/api/media/tts-stream"
+    },
+    {
+      "source": "/api/archive/fetch-media",
+      "destination": "/api/media/archive"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
