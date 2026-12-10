@@ -41,6 +41,8 @@ import {
   getTranslatedWritingTopic,
   translateEvaluationFeedback,
   translateMatchingCompletionStatus,
+  getLiveBroadcastPhraseTranslation,
+  getTranslatedLiveProgramOrClassroomName,
 } from './translations';
 import { normalizeStudentLang } from './googleSheets';
 
@@ -4298,19 +4300,52 @@ export function buildStudentFullReportSummary(params: {
     id: cleanId,
     name: cleanName,
   });
-  const liveBroadcastRows = liveMatched.map((r) => ({
-    dateStr: r.dateStr || '',
-    sessionId: r.sessionId || '',
-    programName: r.programName || '',
-    classroomName: r.classroomName || '',
-    status: r.status || 'غائب',
-    joinedTimeStr: r.joinedTimeStr || '',
-    exercisesSolvedCount: r.exercisesSolvedCount ?? 0,
-    averageScore: r.averageScore ?? null,
-    finalEvaluation: r.finalEvaluation || '',
-    finalResultSummary: r.finalResultSummary || '',
-  }));
-  const liveBroadcastPresentCount = liveBroadcastRows.filter((r) => r.status === 'حاضر').length;
+  const liveBroadcastRows = liveMatched.map((r) => {
+    const rawStatus = (r.status || 'غائب').trim();
+    const normalizedStatus =
+      rawStatus === 'حاضر' || rawStatus === 'غائب'
+        ? rawStatus
+        : getLiveBroadcastPhraseTranslation(rawStatus, targetLang, transItems);
+    return {
+      dateStr: r.dateStr || '',
+      sessionId: r.sessionId || '',
+      programName: getTranslatedLiveProgramOrClassroomName(
+        r.programName,
+        'program',
+        targetLang,
+        transItems,
+        scopedSchedule.programs,
+        scopedSchedule.classrooms,
+        r.programId
+      ),
+      classroomName: getTranslatedLiveProgramOrClassroomName(
+        r.classroomName,
+        'classroom',
+        targetLang,
+        transItems,
+        scopedSchedule.programs,
+        scopedSchedule.classrooms,
+        r.classroomId
+      ),
+      status: normalizedStatus,
+      joinedTimeStr: r.joinedTimeStr || '',
+      exercisesSolvedCount: r.exercisesSolvedCount ?? 0,
+      averageScore: r.averageScore ?? null,
+      finalEvaluation: getLiveBroadcastPhraseTranslation(
+        r.finalEvaluation,
+        targetLang,
+        transItems
+      ),
+      finalResultSummary: getLiveBroadcastPhraseTranslation(
+        r.finalResultSummary,
+        targetLang,
+        transItems
+      ),
+    };
+  });
+  const liveBroadcastPresentCount = liveMatched.filter(
+    (r) => (r.status || '').trim() === 'حاضر'
+  ).length;
   const liveScoredRows = liveBroadcastRows.filter(
     (r) => typeof r.averageScore === 'number' && Number.isFinite(r.averageScore)
   );

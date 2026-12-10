@@ -19,8 +19,22 @@ import {
   BookOpen,
   Loader2,
   Filter,
+  Languages,
+  Sparkles,
+  Plus,
+  Trash2,
+  Wand2,
 } from 'lucide-react';
 import { LiveBroadcastAttendanceRecord } from '../types';
+import { CourseScheduleData } from '../utils/courseSchedule';
+import {
+  DEFAULT_TRANSLATIONS,
+  TranslationItem,
+  getLiveBroadcastDynamicTranslationId,
+  getLiveBroadcastPhraseTranslation,
+  translateBatchWithAI,
+  translateSingleWithAI,
+} from '../utils/translations';
 import {
   exportLiveBroadcastCsv,
   fetchLiveBroadcastAttendanceFromSpokeSheets,
@@ -35,12 +49,57 @@ interface LiveBroadcastAttendancePanelProps {
   webhookUrl: string;
   initialRecords?: LiveBroadcastAttendanceRecord[];
   onRecordsUpdated?: (records: LiveBroadcastAttendanceRecord[]) => void;
+  translations?: TranslationItem[];
+  onSaveTranslations?: (
+    updated: TranslationItem[]
+  ) => Promise<{ success: boolean; message: string } | void> | { success: boolean; message: string } | void;
+  courseSchedule?: CourseScheduleData;
+  geminiApiKey?: string;
+}
+
+const isLiveBroadcastTranslationItem = (item: TranslationItem): boolean =>
+  item.category === 'liveBroadcast' ||
+  item.id.startsWith('stats_live_') ||
+  item.id === 'stats_tab_live_broadcast' ||
+  item.id === 'stats_syncing_live_broadcast' ||
+  item.id.startsWith('live_phrase_') ||
+  item.id.startsWith('live_dyn_');
+
+function buildInitialLiveBroadcastTranslations(allTranslations: TranslationItem[] = []): TranslationItem[] {
+  const map = new Map<string, TranslationItem>();
+  DEFAULT_TRANSLATIONS.filter((d) => d.category === 'liveBroadcast').forEach((d) => {
+    map.set(d.id, { ...d });
+  });
+  allTranslations.forEach((item) => {
+    if (!isLiveBroadcastTranslationItem(item)) return;
+    const def = map.get(item.id);
+    if (def) {
+      map.set(item.id, {
+        ...def,
+        category: 'liveBroadcast',
+        ar: item.ar !== undefined ? item.ar : def.ar,
+        th: item.th !== undefined ? item.th : def.th,
+        en: item.en !== undefined ? item.en : def.en,
+      });
+    } else {
+      map.set(item.id, {
+        ...item,
+        category: 'liveBroadcast',
+        categoryLabel: item.categoryLabel || 'نصوص البث المباشر المخصصة',
+      });
+    }
+  });
+  return Array.from(map.values());
 }
 
 export const LiveBroadcastAttendancePanel: React.FC<LiveBroadcastAttendancePanelProps> = ({
   webhookUrl,
   initialRecords,
   onRecordsUpdated,
+  translations = [],
+  onSaveTranslations,
+  courseSchedule,
+  geminiApiKey,
 }) => {
   const [liveTeachUrl, setLiveTeachUrl] = useState<string>(
     () => getLocalLiveBroadcastSyncMeta().liveTeachWebAppUrl || ''
@@ -62,6 +121,9 @@ export const LiveBroadcastAttendancePanel: React.FC<LiveBroadcastAttendancePanel
     text: string;
   } | null>(null);
 
+  // Panel Sub-Tab ('attendance' | 'translations')
+  const [panelSubTab, setPanelSubTab] = useState<'attendance' | 'translations'>('attendance');
+
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDate, setSelectedDate] = useState('');
@@ -69,6 +131,320 @@ export const LiveBroadcastAttendancePanel: React.FC<LiveBroadcastAttendancePanel
   const [selectedClassroom, setSelectedClassroom] = useState('الكل');
   const [selectedStatus, setSelectedStatus] = useState<'الكل' | 'حاضر' | 'غائب'>('الكل');
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
+
+  // Live Broadcast Translations State (edited inside this panel)
+  const [liveTransItems, setLiveTransItems] = useState<TranslationItem[]>(() =>
+    buildInitialLiveBroadcastTranslations(translations)
+  );
+  const [transSearchQuery, setTransSearchQuery] = useState('');
+  const [transFilterMode, setTransFilterMode] = useState<'all' | 'incomplete' | 'dynamic'>('all');
+  const [newCustomArabicText, setNewCustomArabicText] = useState('');
+  const [translatingRowId, setTranslatingRowId] = useState<string | null>(null);
+  const [isBatchTranslating, setIsBatchTranslating] = useState(false);
+  const [isSavingTranslations, setIsSavingTranslations] = useState(false);
+  const [transFeedback, setTransFeedback] = useState<{
+    type: 'success' | 'warn' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setLiveTransItems((prev) => {
+      const mergedCloud = buildInitialLiveBroadcastTranslations(translations);
+      const prevMap = new Map<string, TranslationItem>();
+      prev.forEach((p) => prevMap.set(p.id, p));
+
+      const outMap = new Map<string, TranslationItem>();
+      mergedCloud.forEach((m) => {
+        const existing = prevMap.get(m.id);
+        outMap.set(
+          m.id,
+          existing
+            ? {
+                ...m,
+                ar: existing.ar !== undefined ? existing.ar : m.ar,
+                th: existing.th !== undefined ? existing.th : m.th,
+                en: existing.en !== undefined ? existing.en : m.en,
+              }
+            : m
+        );
+      });
+      // Keep unsaved newly extracted live_dyn_ items in local working copy
+      prev.forEach((p) => {
+        if (!outMap.has(p.id)) outMap.set(p.id, p);
+      });
+      return Array.from(outMap.values());
+    });
+  }, [translations]);
+
+  const missingTransCount = useMemo(
+    () => liveTransItems.filter((i) => i.ar.trim() && (!i.th.trim() || !i.en.trim())).length,
+    [liveTransItems]
+  );
+
+  const filteredLiveTransItems = useMemo(() => {
+    const q = transSearchQuery.trim().toLowerCase();
+    return liveTransItems.filter((item) => {
+      if (transFilterMode === 'incomplete') {
+        if (!item.ar.trim() || (item.th.trim() && item.en.trim())) return false;
+      } else if (transFilterMode === 'dynamic') {
+        if (!item.id.startsWith('live_dyn_') && !item.id.startsWith('live_phrase_')) return false;
+      }
+      if (!q) return true;
+      return (
+        item.ar.toLowerCase().includes(q) ||
+        item.th.toLowerCase().includes(q) ||
+        item.en.toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        (item.sheetSourceNote || '').toLowerCase().includes(q)
+      );
+    });
+  }, [liveTransItems, transSearchQuery, transFilterMode]);
+
+  const handleUpdateTransItem = (id: string, patch: Partial<TranslationItem>) => {
+    setLiveTransItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  };
+
+  const handleExtractTextsFromRecords = () => {
+    if (records.length === 0) {
+      setTransFeedback({
+        type: 'warn',
+        text: 'لا توجد سجلات بث مباشر محملة بعد لاستخراج نصوصها.',
+      });
+      return;
+    }
+
+    const existingArSet = new Set(
+      liveTransItems.map((it) => it.ar.trim()).filter(Boolean)
+    );
+    const existingIdSet = new Set(liveTransItems.map((it) => it.id));
+
+    const candidates: Array<{ text: string; note: string; defaultTh?: string; defaultEn?: string }> = [];
+    const seen = new Set<string>();
+
+    const pushCandidate = (
+      raw: string | undefined,
+      note: string,
+      kind?: 'program' | 'classroom',
+      explicitId?: string
+    ) => {
+      const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+      if (!clean || clean === '—' || clean === '-' || /^\d+(\.\d+)?%?$/.test(clean)) return;
+      if (seen.has(clean)) return;
+      seen.add(clean);
+
+      const dynId = getLiveBroadcastDynamicTranslationId(clean);
+      if (existingArSet.has(clean) || existingIdSet.has(dynId)) return;
+
+      let preTh = '';
+      let preEn = '';
+
+      if (kind === 'program' && courseSchedule?.programs) {
+        const p =
+          (explicitId ? courseSchedule.programs.find((x) => x.id === explicitId) : undefined) ||
+          courseSchedule.programs.find((x) => (x.name || '').trim().toLowerCase() === clean.toLowerCase());
+        if (p) {
+          preTh = (p.nameTh || '').trim();
+          preEn = (p.nameEn || '').trim();
+        }
+      } else if (kind === 'classroom' && courseSchedule?.classrooms) {
+        const c =
+          (explicitId ? courseSchedule.classrooms.find((x) => x.id === explicitId) : undefined) ||
+          courseSchedule.classrooms.find((x) => (x.name || '').trim().toLowerCase() === clean.toLowerCase());
+        if (c) {
+          preTh = (c.nameTh || '').trim();
+          preEn = (c.nameEn || '').trim();
+        }
+      }
+
+      if (!preTh) {
+        const autoTh = getLiveBroadcastPhraseTranslation(clean, 'th', liveTransItems);
+        if (autoTh && autoTh !== clean) preTh = autoTh;
+      }
+      if (!preEn) {
+        const autoEn = getLiveBroadcastPhraseTranslation(clean, 'en', liveTransItems);
+        if (autoEn && autoEn !== clean) preEn = autoEn;
+      }
+
+      candidates.push({ text: clean, note, defaultTh: preTh, defaultEn: preEn });
+    };
+
+    records.forEach((rec) => {
+      pushCandidate(rec.programName, 'اسم البرنامج من السجلات', 'program', rec.programId);
+      pushCandidate(rec.classroomName, 'اسم الفصل من السجلات', 'classroom', rec.classroomId);
+      pushCandidate(rec.finalEvaluation, 'التقييم النهائي من السجلات');
+      pushCandidate(rec.finalResultSummary, 'الناتج النهائي من السجلات');
+      pushCandidate(rec.quizSummary, 'تحدي الكويز من السجلات');
+      pushCandidate(rec.directQuestionsSummary, 'الأسئلة المباشرة من السجلات');
+      pushCandidate(rec.videoQuestionsSummary, 'أسئلة الفيديو من السجلات');
+    });
+
+    if (candidates.length === 0) {
+      setTransFeedback({
+        type: 'success',
+        text: 'جميع نصوص البرامج والفصول والتقييمات الموجودة في السجلات مضافة بالفعل في قائمة الترجمة.',
+      });
+      return;
+    }
+
+    const additions: TranslationItem[] = candidates.map((c) => ({
+      id: getLiveBroadcastDynamicTranslationId(c.text),
+      category: 'liveBroadcast',
+      categoryLabel: 'نصوص مستخرجة من سجلات البث المباشر',
+      isSheetLinked: true,
+      sheetSourceNote: c.note,
+      ar: c.text,
+      th: c.defaultTh || '',
+      en: c.defaultEn || '',
+    }));
+
+    setLiveTransItems((prev) => [...prev, ...additions]);
+    setTransFilterMode('all');
+    setTransFeedback({
+      type: 'success',
+      text: `تم استخراج (${additions.length}) نصاً جديداً من السجلات المجلوبة. يمكنك ترجمتها يدوياً أو بالذكاء الاصطناعي ثم حفظها.`,
+    });
+  };
+
+  const handleAddCustomPhrase = () => {
+    const clean = newCustomArabicText.trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    const dynId = getLiveBroadcastDynamicTranslationId(clean);
+    if (liveTransItems.some((i) => i.id === dynId || i.ar.trim() === clean)) {
+      setTransFeedback({ type: 'warn', text: 'هذا النص موجود بالفعل في قائمة الترجمة.' });
+      return;
+    }
+    const newItem: TranslationItem = {
+      id: dynId,
+      category: 'liveBroadcast',
+      categoryLabel: 'نص مخصص للبث المباشر',
+      isSheetLinked: true,
+      sheetSourceNote: 'مضاف يدوياً من لوحة البث المباشر',
+      ar: clean,
+      th: '',
+      en: '',
+    };
+    setLiveTransItems((prev) => [newItem, ...prev]);
+    setNewCustomArabicText('');
+    setTransFeedback({
+      type: 'success',
+      text: `تمت إضافة "${clean}" لقائمة الترجمة. ترجمها ثم اضغط حفظ ومزامنة.`,
+    });
+  };
+
+  const handleRemoveDynamicTransItem = (id: string) => {
+    if (!id.startsWith('live_dyn_')) return;
+    setLiveTransItems((prev) => prev.filter((it) => it.id !== id));
+  };
+
+  const handleTranslateSingleItem = async (item: TranslationItem) => {
+    if (!item.ar?.trim()) {
+      setTransFeedback({ type: 'warn', text: 'يرجى إدخال النص العربي أولاً.' });
+      return;
+    }
+    setTranslatingRowId(item.id);
+    setTransFeedback(null);
+    try {
+      const res = await translateSingleWithAI(item.ar, geminiApiKey);
+      handleUpdateTransItem(item.id, {
+        th: res.th || item.th,
+        en: res.en || item.en,
+      });
+      setTransFeedback({
+        type: 'success',
+        text: `تمت ترجمة "${item.ar.slice(0, 30)}" بنجاح — اضغط «حفظ ومزامنة في الشيت» لتثبيتها.`,
+      });
+    } catch (err: any) {
+      setTransFeedback({
+        type: 'error',
+        text: err?.message || 'تعذر الاتصال بمحرك الترجمة الذكية.',
+      });
+    } finally {
+      setTranslatingRowId(null);
+    }
+  };
+
+  const handleBatchTranslateMissing = async () => {
+    const targets = filteredLiveTransItems.filter(
+      (i) => i.ar?.trim() && (!i.th?.trim() || !i.en?.trim())
+    );
+    const effectiveTargets =
+      targets.length > 0 ? targets : filteredLiveTransItems.filter((i) => i.ar?.trim());
+    if (effectiveTargets.length === 0) {
+      setTransFeedback({ type: 'warn', text: 'لا توجد نصوص مطابقة للترجمة.' });
+      return;
+    }
+    setIsBatchTranslating(true);
+    setTransFeedback(null);
+    try {
+      const payload = effectiveTargets.map((i) => ({ id: i.id, text: i.ar }));
+      const results = await translateBatchWithAI(payload, geminiApiKey);
+      setLiveTransItems((prev) =>
+        prev.map((it) => {
+          const trRes = results[it.id];
+          if (!trRes) return it;
+          return {
+            ...it,
+            th: trRes.th || it.th,
+            en: trRes.en || it.en,
+          };
+        })
+      );
+      setTransFeedback({
+        type: 'success',
+        text: `تمت ترجمة (${effectiveTargets.length}) نصاً إلى التايلاندية والإنجليزية. اضغط «حفظ ومزامنة في الشيت» للحفظ السحابي.`,
+      });
+    } catch (err: any) {
+      setTransFeedback({
+        type: 'error',
+        text: err?.message || 'حدث خطأ أثناء الترجمة الجماعية بالذكاء الاصطناعي.',
+      });
+    } finally {
+      setIsBatchTranslating(false);
+    }
+  };
+
+  const handleSaveLiveTranslations = async () => {
+    if (!onSaveTranslations) {
+      setTransFeedback({ type: 'error', text: 'تعذر الوصول لوظيفة حفظ الترجمات.' });
+      return;
+    }
+    setIsSavingTranslations(true);
+    setTransFeedback(null);
+    try {
+      const map = new Map<string, TranslationItem>();
+      // Preserve all non-liveBroadcast categories from existing translations first
+      translations.forEach((t) => {
+        if (!isLiveBroadcastTranslationItem(t)) {
+          map.set(t.id, t);
+        }
+      });
+      // Apply all liveBroadcast items from this panel
+      liveTransItems.forEach((item) => {
+        map.set(item.id, { ...item, category: 'liveBroadcast' });
+      });
+
+      const mergedFull = Array.from(map.values());
+      const res = await onSaveTranslations(mergedFull);
+      if (res && typeof res === 'object' && 'success' in res) {
+        setTransFeedback({
+          type: res.success ? 'success' : 'warn',
+          text: res.message,
+        });
+      } else {
+        setTransFeedback({
+          type: 'success',
+          text: 'تم حفظ ومزامنة جميع ترجمات «حضور البث المباشر» بنجاح وتفعيلها فوراً للطلاب وتقارير PDF!',
+        });
+      }
+    } catch (err: any) {
+      setTransFeedback({
+        type: 'error',
+        text: err?.message || 'تعذر حفظ الترجمات في ورقة «الترجمة».',
+      });
+    } finally {
+      setIsSavingTranslations(false);
+    }
+  };
 
   const loadFromSpokeSheet = async () => {
     setIsLoadingSheet(true);
@@ -284,7 +660,49 @@ export const LiveBroadcastAttendancePanel: React.FC<LiveBroadcastAttendancePanel
           </div>
         </div>
 
-        {/* Live-teach Web App Connection & Sync Box */}
+        {/* Sub-Tabs inside Live Broadcast Section: Attendance Logs vs Inline Translations */}
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => setPanelSubTab('attendance')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              panelSubTab === 'attendance'
+                ? 'bg-teal-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>سجل الحضور والمزامنة ({records.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanelSubTab('translations')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              panelSubTab === 'translations'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100 border border-indigo-200/70'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>ترجمة نصوص البث المباشر ({liveTransItems.length})</span>
+            {missingTransCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  panelSubTab === 'translations'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-200 text-amber-950'
+                }`}
+              >
+                ناقص {missingTransCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {panelSubTab === 'attendance' && (
+          <>
+            {/* Live-teach Web App Connection & Sync Box */}
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
@@ -387,10 +805,268 @@ export const LiveBroadcastAttendancePanel: React.FC<LiveBroadcastAttendancePanel
               <span>{feedback.text}</span>
             </div>
           )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
 
-      {/* KPI Summary Cards */}
+      {panelSubTab === 'translations' ? (
+        <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/80 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Languages className="w-4 h-4 text-indigo-600" />
+                <span>ترجمة نصوص وعبارات «حضور البث المباشر» (🇸🇦 | 🇹🇭 | 🇬🇧)</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                جميع نصوص تبويب البث المباشر في إنجازات الطالب وتقرير PDF، بالإضافة لاستخراج أسماء البرامج والفصول
+                وعبارات التقييم من سجلات Live-teach وحفظها في ورقة «الترجمة».
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExtractTextsFromRecords}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 transition-colors cursor-pointer"
+                title="فحص السجلات المجلوبة واستخراج أسماء البرامج والفصول والتقييمات غير المترجمة"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>استخراج النصوص من السجلات ({records.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBatchTranslateMissing}
+                disabled={isBatchTranslating || filteredLiveTransItems.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-linear-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isBatchTranslating ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>{isBatchTranslating ? 'جاري الترجمة...' : 'ترجمة بالذكاء الاصطناعي'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveLiveTranslations}
+                disabled={isSavingTranslations}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isSavingTranslations ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>{isSavingTranslations ? 'جاري الحفظ...' : 'حفظ ومزامنة في ورقة «الترجمة»'}</span>
+              </button>
+            </div>
+          </div>
+
+          {transFeedback && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                transFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : transFeedback.type === 'warn'
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              {transFeedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{transFeedback.text}</span>
+            </div>
+          )}
+
+          {/* Search, Filter & Add Custom Phrase */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+            <div className="lg:col-span-5 relative">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={transSearchQuery}
+                onChange={(e) => setTransSearchQuery(e.target.value)}
+                placeholder="بحث في نصوص البث المباشر (عربي / تايلاندي / إنجليزي)..."
+                className="w-full pr-9 pl-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="lg:col-span-3 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTransFilterMode('all')}
+                className={`flex-1 py-2 px-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  transFilterMode === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                الكل ({liveTransItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTransFilterMode('incomplete')}
+                className={`flex-1 py-2 px-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  transFilterMode === 'incomplete'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                ناقص ({missingTransCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTransFilterMode('dynamic')}
+                className={`flex-1 py-2 px-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  transFilterMode === 'dynamic'
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                العبارات
+              </button>
+            </div>
+
+            <div className="lg:col-span-4 flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newCustomArabicText}
+                onChange={(e) => setNewCustomArabicText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomPhrase();
+                  }
+                }}
+                placeholder="إضافة عبارة/برنامج جديد للترجمة..."
+                className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomPhrase}
+                disabled={!newCustomArabicText.trim()}
+                className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-100/90 text-slate-700 border-b border-slate-200">
+                <tr>
+                  <th className="p-3 font-extrabold w-1/4">النص العربي 🇸🇦</th>
+                  <th className="p-3 font-extrabold w-1/3">التايلاندية (ภาษาไทย) 🇹🇭</th>
+                  <th className="p-3 font-extrabold w-1/3">الإنجليزية (English) 🇬🇧</th>
+                  <th className="p-3 font-extrabold text-center w-20">إجراء</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredLiveTransItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-10 text-center text-slate-400 text-xs">
+                      لا توجد نصوص مطابقة للبحث الحالي.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLiveTransItems.map((item) => {
+                    const isIncomplete = item.ar.trim() && (!item.th.trim() || !item.en.trim());
+                    const isDynamic = item.id.startsWith('live_dyn_');
+                    return (
+                      <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="p-2.5 align-top">
+                          <textarea
+                            rows={2}
+                            value={item.ar}
+                            onChange={(e) => handleUpdateTransItem(item.id, { ar: e.target.value })}
+                            readOnly={isDynamic}
+                            className={`w-full p-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 resize-y ${
+                              isDynamic ? 'bg-slate-100/80' : 'bg-slate-50 focus:bg-white focus:border-indigo-500'
+                            }`}
+                            dir="rtl"
+                          />
+                          <div className="flex flex-wrap items-center gap-1 mt-1">
+                            <span className="px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-[9px] font-bold">
+                              {item.categoryLabel || 'البث المباشر'}
+                            </span>
+                            {isIncomplete && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[9px] font-bold">
+                                ناقص ترجمة
+                              </span>
+                            )}
+                            {item.sheetSourceNote && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-bold">
+                                {item.sheetSourceNote}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="p-2.5 align-top">
+                          <textarea
+                            rows={2}
+                            value={item.th}
+                            onChange={(e) => handleUpdateTransItem(item.id, { th: e.target.value })}
+                            placeholder="พิมพ์คำแปลภาษาไทย..."
+                            className="w-full p-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs text-slate-900 resize-y"
+                            dir="ltr"
+                          />
+                        </td>
+                        <td className="p-2.5 align-top">
+                          <textarea
+                            rows={2}
+                            value={item.en}
+                            onChange={(e) => handleUpdateTransItem(item.id, { en: e.target.value })}
+                            placeholder="Type English translation..."
+                            className="w-full p-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs text-slate-900 resize-y"
+                            dir="ltr"
+                          />
+                        </td>
+                        <td className="p-2.5 align-middle text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleTranslateSingleItem(item)}
+                              disabled={translatingRowId === item.id || isBatchTranslating}
+                              className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 cursor-pointer disabled:opacity-50"
+                              title="ترجمة بالذكاء الاصطناعي"
+                            >
+                              {translatingRowId === item.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-4 h-4" />
+                              )}
+                            </button>
+                            {isDynamic && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDynamicTransItem(item.id)}
+                                className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                                title="حذف النص المضاف"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* KPI Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs text-center">
           <div className="text-[11px] font-bold text-slate-500 flex items-center justify-center gap-1">
@@ -686,6 +1362,8 @@ export const LiveBroadcastAttendancePanel: React.FC<LiveBroadcastAttendancePanel
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

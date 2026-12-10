@@ -78,6 +78,8 @@ import {
   getTranslatedCatchSubject,
   translateMatchingCompletionStatus,
   translateMatchingFormulaString,
+  getLiveBroadcastPhraseTranslation,
+  getTranslatedLiveProgramOrClassroomName,
 } from '../utils/translations';
 import {
   STUDENT_AUDIO_DRIVE_FOLDER_ID,
@@ -227,6 +229,7 @@ interface StatsModalProps {
   defaultTab?: 'pronunciation' | 'matching' | 'dictation' | 'catch' | 'video' | 'liveBroadcast';
   currentLang?: SupportedLang;
   translations?: TranslationItem[];
+  courseSchedule?: CourseScheduleData;
   t?: (id: string, fallback?: string) => string;
 }
 
@@ -251,6 +254,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   defaultTab = 'pronunciation',
   currentLang = 'ar',
   translations,
+  courseSchedule,
   t,
 }) => {
   const tr = (id: string, fallback: string) => (t ? t(id, fallback) : fallback);
@@ -1397,15 +1401,71 @@ export const StatsModal: React.FC<StatsModalProps> = ({
               ) : (
                 studentLiveBroadcastRows.map((rec, idx) => {
                   const isPresent = rec.status === 'حاضر';
+                  const localizedProgram = getTranslatedLiveProgramOrClassroomName(
+                    rec.programName,
+                    'program',
+                    currentLang,
+                    translations,
+                    courseSchedule?.programs,
+                    courseSchedule?.classrooms,
+                    rec.programId
+                  );
+                  const localizedClassroom = getTranslatedLiveProgramOrClassroomName(
+                    rec.classroomName,
+                    'classroom',
+                    currentLang,
+                    translations,
+                    courseSchedule?.programs,
+                    courseSchedule?.classrooms,
+                    rec.classroomId
+                  );
+                  const localizedStatus = isPresent
+                    ? tr('stats_live_status_present', 'حاضر')
+                    : rec.status === 'غائب' || !rec.status
+                    ? tr('stats_live_status_absent', 'غائب')
+                    : getLiveBroadcastPhraseTranslation(rec.status, currentLang, translations);
+                  const localizedFinalEval = getLiveBroadcastPhraseTranslation(
+                    rec.finalEvaluation,
+                    currentLang,
+                    translations
+                  );
+                  const localizedQuizSummary = getLiveBroadcastPhraseTranslation(
+                    rec.quizSummary,
+                    currentLang,
+                    translations
+                  );
+                  const localizedFinalResult = getLiveBroadcastPhraseTranslation(
+                    rec.finalResultSummary,
+                    currentLang,
+                    translations
+                  );
+                  const localizedDirectQ = getLiveBroadcastPhraseTranslation(
+                    rec.directQuestionsSummary,
+                    currentLang,
+                    translations
+                  );
+                  const localizedVideoQ = getLiveBroadcastPhraseTranslation(
+                    rec.videoQuestionsSummary,
+                    currentLang,
+                    translations
+                  );
+                  const localizedAnswersDetails = getLiveBroadcastPhraseTranslation(
+                    rec.answersDetails,
+                    currentLang,
+                    translations
+                  );
+
                   return (
                     <div
                       key={rec.id || `${rec.sessionId}_${idx}`}
+                      dir={currentLang === 'ar' ? 'rtl' : 'ltr'}
                       className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-extrabold text-slate-900 truncate">
-                            {[rec.programName, rec.classroomName].filter(Boolean).join(' · ') || 'جلسة بث مباشر'}
+                            {[localizedProgram, localizedClassroom].filter(Boolean).join(' · ') ||
+                              tr('stats_live_default_title', 'جلسة بث مباشر')}
                           </div>
                           <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                             {rec.dateStr || '—'}
@@ -1421,7 +1481,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                                 : 'bg-rose-100 text-rose-800'
                             }`}
                           >
-                            {isPresent ? 'حاضر' : rec.status || 'غائب'}
+                            {localizedStatus}
                           </span>
                           {rec.averageScore !== null && rec.averageScore !== undefined && (
                             <span className="px-2.5 py-1 rounded-xl bg-teal-600 text-white font-mono font-extrabold">
@@ -1433,49 +1493,63 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <span className="text-[10px] text-slate-400 block">التمارين المحلولة</span>
+                          <span className="text-[10px] text-slate-400 block">
+                            {tr('stats_live_solved_label', 'التمارين المحلولة')}
+                          </span>
                           <span className="font-mono font-bold text-slate-800">
                             {rec.exercisesSolvedCount ?? 0}
                           </span>
                         </div>
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <span className="text-[10px] text-slate-400 block">التقييم النهائي</span>
+                          <span className="text-[10px] text-slate-400 block">
+                            {tr('stats_live_eval_label', 'التقييم النهائي')}
+                          </span>
                           <span className="font-bold text-slate-800">
-                            {rec.finalEvaluation || '—'}
+                            {localizedFinalEval || '—'}
                           </span>
                         </div>
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <span className="text-[10px] text-slate-400 block">تحدي الكويز</span>
-                          <span className="font-bold text-slate-800 truncate block">
-                            {rec.quizSummary || '—'}
+                          <span className="text-[10px] text-slate-400 block">
+                            {tr('stats_live_quiz_label', 'تحدي الكويز')}
+                          </span>
+                          <span className="font-bold text-slate-800 truncate block" title={localizedQuizSummary}>
+                            {localizedQuizSummary || '—'}
                           </span>
                         </div>
                         <div className="p-2 rounded-xl bg-white border border-slate-200">
-                          <span className="text-[10px] text-slate-400 block">الناتج النهائي</span>
-                          <span className="font-bold text-slate-800 truncate block">
-                            {rec.finalResultSummary || '—'}
+                          <span className="text-[10px] text-slate-400 block">
+                            {tr('stats_live_result_label', 'الناتج النهائي')}
+                          </span>
+                          <span className="font-bold text-slate-800 truncate block" title={localizedFinalResult}>
+                            {localizedFinalResult || '—'}
                           </span>
                         </div>
                       </div>
 
-                      {(rec.directQuestionsSummary || rec.videoQuestionsSummary || rec.answersDetails) && (
+                      {(localizedDirectQ || localizedVideoQ || localizedAnswersDetails) && (
                         <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-600 space-y-1">
-                          {rec.directQuestionsSummary && (
+                          {localizedDirectQ && (
                             <div>
-                              <strong className="text-slate-700">الأسئلة المباشرة:</strong>{' '}
-                              {rec.directQuestionsSummary}
+                              <strong className="text-slate-700">
+                                {tr('stats_live_direct_q_label', 'الأسئلة المباشرة')}:
+                              </strong>{' '}
+                              {localizedDirectQ}
                             </div>
                           )}
-                          {rec.videoQuestionsSummary && (
+                          {localizedVideoQ && (
                             <div>
-                              <strong className="text-slate-700">أسئلة الفيديو:</strong>{' '}
-                              {rec.videoQuestionsSummary}
+                              <strong className="text-slate-700">
+                                {tr('stats_live_video_q_label', 'أسئلة الفيديو')}:
+                              </strong>{' '}
+                              {localizedVideoQ}
                             </div>
                           )}
-                          {rec.answersDetails && (
+                          {localizedAnswersDetails && (
                             <div className="whitespace-pre-wrap break-words leading-relaxed">
-                              <strong className="text-slate-700">تفاصيل الدرجات:</strong>{' '}
-                              {rec.answersDetails}
+                              <strong className="text-slate-700">
+                                {tr('stats_live_details_label', 'تفاصيل الدرجات')}:
+                              </strong>{' '}
+                              {localizedAnswersDetails}
                             </div>
                           )}
                         </div>

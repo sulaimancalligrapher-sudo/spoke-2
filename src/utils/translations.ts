@@ -2,7 +2,7 @@ export type SupportedLang = 'ar' | 'th' | 'en';
 
 export interface TranslationItem {
   id: string; // unique key e.g. 'home_title'
-  category: 'home' | 'lessons' | 'practice' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'schedule'; // 1- نافذة التسجيل والرئيسية | 2- صفحة الدروس | 3- تسجيل الصوت والنتائج | 4- تمرين وصل الكلمات (2) | 5- تمرين الإملاء (3) | 6- تمرين الكتابة (4) | 7- تحدي الصيد AR (صيد) | 8- الفيديو التفاعلي (فيديو_الأسئلة) | 9- جدول الدروس (الجدول_اليومي)
+  category: 'home' | 'lessons' | 'practice' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'schedule' | 'liveBroadcast'; // 1- نافذة التسجيل والرئيسية | 2- صفحة الدروس | 3- تسجيل الصوت والنتائج | 4- تمرين وصل الكلمات (2) | 5- تمرين الإملاء (3) | 6- تمرين الكتابة (4) | 7- تحدي الصيد AR (صيد) | 8- الفيديو التفاعلي (فيديو_الأسئلة) | 9- جدول الدروس (الجدول_اليومي) | 10- حضور البث المباشر
   categoryLabel: string;
   ar: string; // النص العربي الأصلي
   th: string; // الترجمة التايلاندية
@@ -5997,6 +5997,281 @@ export const DEFAULT_TRANSLATIONS: TranslationItem[] = [
     th: 'กำลังบันทึกการเข้าเรียน...',
     en: 'Confirming attendance...',
   },
+  // ==========================================
+  // الموضع العاشر: حضور ودرجات البث المباشر (liveBroadcast)
+  // ==========================================
+  {
+    id: 'stats_tab_live_broadcast',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'البث المباشر',
+    th: 'เรียนสด',
+    en: 'Live Broadcast',
+  },
+  {
+    id: 'stats_live_verified_sheet',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: '(موثق في ورقة حضور البث المباشر)',
+    th: '(บันทึกในชีต حضور البث المباشر)',
+    en: '(Verified in Live Broadcast sheet)',
+  },
+  {
+    id: 'stats_syncing_live_broadcast',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'جاري مزامنة حضور ودرجات البث المباشر...',
+    th: 'กำลังซิงค์ข้อมูลการเข้าเรียนสดและคะแนน...',
+    en: 'Syncing live broadcast attendance & grades...',
+  },
+  {
+    id: 'stats_live_total_sessions',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'جلسات البث',
+    th: 'คาบเรียนสด',
+    en: 'Live Sessions',
+  },
+  {
+    id: 'stats_live_present_count',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'مرات الحضور',
+    th: 'จำนวนเข้าเรียน',
+    en: 'Present',
+  },
+  {
+    id: 'stats_live_avg_score',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'متوسط الدرجات',
+    th: 'คะแนนเฉลี่ย',
+    en: 'Average Score',
+  },
+  {
+    id: 'stats_live_empty',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'لا توجد جلسات بث مباشر مسجلة لك حتى الآن.',
+    th: 'ยังไม่มีประวัติการเข้าเรียนสดของคุณในขณะนี้',
+    en: 'No live broadcast sessions recorded for you yet.',
+  },
+  {
+    id: 'stats_live_default_title',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'جلسة بث مباشر',
+    th: 'คาบเรียนถ่ายทอดสด',
+    en: 'Live Broadcast Session',
+  },
+  {
+    id: 'stats_live_status_present',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'حاضر',
+    th: 'มาเรียน',
+    en: 'Present',
+  },
+  {
+    id: 'stats_live_status_absent',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'غائب',
+    th: 'ขาดเรียน',
+    en: 'Absent',
+  },
+  {
+    id: 'stats_live_solved_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'التمارين المحلولة',
+    th: 'แบบฝึกหัดที่ทำ',
+    en: 'Solved Exercises',
+  },
+  {
+    id: 'stats_live_eval_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'التقييم النهائي',
+    th: 'ผลประเมินรวม',
+    en: 'Final Evaluation',
+  },
+  {
+    id: 'stats_live_quiz_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'تحدي الكويز',
+    th: 'ควิซท้าทาย',
+    en: 'Quiz Challenge',
+  },
+  {
+    id: 'stats_live_result_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'الناتج النهائي',
+    th: 'สรุปผลลัพธ์',
+    en: 'Final Result',
+  },
+  {
+    id: 'stats_live_direct_q_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'الأسئلة المباشرة',
+    th: 'คำถามสด',
+    en: 'Direct Questions',
+  },
+  {
+    id: 'stats_live_video_q_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'أسئلة الفيديو',
+    th: 'คำถามวิดีโอ',
+    en: 'Video Questions',
+  },
+  {
+    id: 'stats_live_details_label',
+    category: 'liveBroadcast',
+    categoryLabel: 'حضور البث المباشر (Live-teach)',
+    ar: 'تفاصيل الدرجات',
+    th: 'รายละเอียดคะแนน',
+    en: 'Score Details',
+  },
+  {
+    id: 'live_phrase_excellent_honor',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'ممتاز مع مرتبة الشرف',
+    th: 'ดีเยี่ยม (เกียรตินิยม)',
+    en: 'Excellent with Honors',
+  },
+  {
+    id: 'live_phrase_excellent',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'ممتاز',
+    th: 'ดีเยี่ยม',
+    en: 'Excellent',
+  },
+  {
+    id: 'live_phrase_very_good',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'جيد جداً',
+    th: 'ดีมาก',
+    en: 'Very Good',
+  },
+  {
+    id: 'live_phrase_good',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'جيد',
+    th: 'ดี',
+    en: 'Good',
+  },
+  {
+    id: 'live_phrase_acceptable',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'مقبول',
+    th: 'พอใช้',
+    en: 'Acceptable',
+  },
+  {
+    id: 'live_phrase_needs_improve',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'يحتاج تحسين',
+    th: 'ควรปรับปรุง',
+    en: 'Needs Improvement',
+  },
+  {
+    id: 'live_phrase_weak',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'ضعيف',
+    th: 'ต้องพัฒนาเพิ่มเติม',
+    en: 'Weak',
+  },
+  {
+    id: 'live_phrase_outstanding',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'مشارك متميز',
+    th: 'ผู้เรียนดีเด่น',
+    en: 'Outstanding Participant',
+  },
+  {
+    id: 'live_phrase_active',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'مشارك نشيط',
+    th: 'ผู้เรียนขยัน',
+    en: 'Active Participant',
+  },
+  {
+    id: 'live_phrase_completed',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'مكتمل',
+    th: 'เสร็จสมบูรณ์',
+    en: 'Completed',
+  },
+  {
+    id: 'live_phrase_not_participated',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'لم يشارك',
+    th: 'ไม่ได้เข้าร่วม',
+    en: 'Did Not Participate',
+  },
+  {
+    id: 'live_phrase_none',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'لا يوجد',
+    th: 'ไม่มีข้อมูล',
+    en: 'None',
+  },
+  {
+    id: 'live_phrase_not_available',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'غير متوفر',
+    th: 'ไม่ระบุ',
+    en: 'N/A',
+  },
+  {
+    id: 'live_phrase_sent',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'تم الإرسال',
+    th: 'ส่งแล้ว',
+    en: 'Sent',
+  },
+  {
+    id: 'live_phrase_not_sent',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'لم يُرسل',
+    th: 'ยังไม่ได้ส่ง',
+    en: 'Not Sent',
+  },
+  {
+    id: 'live_phrase_correct',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'صحيح',
+    th: 'ถูกต้อง',
+    en: 'Correct',
+  },
+  {
+    id: 'live_phrase_wrong',
+    category: 'liveBroadcast',
+    categoryLabel: 'عبارات تقييم البث المباشر',
+    ar: 'خطأ',
+    th: 'ไม่ถูกต้อง',
+    en: 'Incorrect',
+  },
   // تبويب الفيديو والتصحيح في سجل الإنجازات + نافذة تصحيحات وملاحظات المعلم
   {
     id: 'stats_tab_video',
@@ -7494,4 +7769,211 @@ export function getTranslatedCatchQuestionText(
   return clean;
 }
 
+// ==========================================
+// Live Broadcast Attendance (Live-teach) Dynamic Helpers
+// ==========================================
+
+export function getLiveBroadcastDynamicTranslationId(rawText: string): string {
+  return `live_dyn_${(rawText || '').trim().replace(/\s+/g, ' ')}`;
+}
+
+const BUILTIN_LIVE_BROADCAST_PHRASES: Record<string, { th: string; en: string }> = {
+  'حاضر': { th: 'มาเรียน', en: 'Present' },
+  'غائب': { th: 'ขาดเรียน', en: 'Absent' },
+  'ممتاز مع مرتبة الشرف': { th: 'ดีเยี่ยม (เกียรตินิยม)', en: 'Excellent with Honors' },
+  'ممتاز': { th: 'ดีเยี่ยม', en: 'Excellent' },
+  'جيد جداً': { th: 'ดีมาก', en: 'Very Good' },
+  'جيد جدا': { th: 'ดีมาก', en: 'Very Good' },
+  'جيد': { th: 'ดี', en: 'Good' },
+  'مقبول': { th: 'พอใช้', en: 'Acceptable' },
+  'يحتاج تحسين': { th: 'ควรปรับปรุง', en: 'Needs Improvement' },
+  'يحتاج إلى تحسين': { th: 'ควรปรับปรุง', en: 'Needs Improvement' },
+  'ضعيف': { th: 'ต้องพัฒนาเพิ่มเติม', en: 'Weak' },
+  'مشارك متميز': { th: 'ผู้เรียนดีเด่น', en: 'Outstanding Participant' },
+  'مشارك نشيط': { th: 'ผู้เรียนขยัน', en: 'Active Participant' },
+  'مكتمل': { th: 'เสร็จสมบูรณ์', en: 'Completed' },
+  'غير مكتمل': { th: 'ยังไม่เสร็จ', en: 'Incomplete' },
+  'لم يشارك': { th: 'ไม่ได้เข้าร่วม', en: 'Did Not Participate' },
+  'لا يوجد': { th: 'ไม่มีข้อมูล', en: 'None' },
+  'لا توجد إجابات': { th: 'ยังไม่มีคำตอบ', en: 'No Answers' },
+  'لا توجد إجابات مسجلة': { th: 'ยังไม่มีคำตอบที่บันทึกไว้', en: 'No Recorded Answers' },
+  'غير متوفر': { th: 'ไม่ระบุ', en: 'N/A' },
+  'تم الإرسال': { th: 'ส่งแล้ว', en: 'Sent' },
+  'لم يُرسل': { th: 'ยังไม่ได้ส่ง', en: 'Not Sent' },
+  'لم يرسل': { th: 'ยังไม่ได้ส่ง', en: 'Not Sent' },
+  'تعذر الإرسال': { th: 'ส่งไม่สำเร็จ', en: 'Send Failed' },
+  'متصل': { th: 'เชื่อมต่อแล้ว', en: 'Connected' },
+  'غير مربوط': { th: 'ยังไม่เชื่อมต่อ', en: 'Not Linked' },
+  'صحيح': { th: 'ถูกต้อง', en: 'Correct' },
+  'صحيحة': { th: 'ถูกต้อง', en: 'Correct' },
+  'خطأ': { th: 'ไม่ถูกต้อง', en: 'Incorrect' },
+  'منجز': { th: 'เสร็จสิ้น', en: 'Done' },
+};
+
+function resolveSingleLiveBroadcastPhrase(
+  rawText: string,
+  lang: SupportedLang,
+  items: TranslationItem[] = DEFAULT_TRANSLATIONS
+): string {
+  const clean = (rawText || '').trim();
+  if (!clean || clean === '—' || clean === '-') return clean;
+
+  const dynId = getLiveBroadcastDynamicTranslationId(clean);
+  const matchedItem =
+    items.find((i) => i.id === dynId) ||
+    items.find((i) => i.category === 'liveBroadcast' && i.ar?.trim() === clean) ||
+    items.find((i) => i.ar?.trim() === clean);
+
+  if (matchedItem) {
+    if (lang === 'ar') return matchedItem.ar?.trim() || clean;
+    if (lang === 'th' && matchedItem.th?.trim()) return matchedItem.th.trim();
+    if (lang === 'en' && matchedItem.en?.trim()) return matchedItem.en.trim();
+  }
+
+  if (lang === 'ar') return clean;
+
+  const builtin = BUILTIN_LIVE_BROADCAST_PHRASES[clean];
+  if (builtin) {
+    return lang === 'th' ? builtin.th : builtin.en;
+  }
+
+  // Fallback to general evaluation feedback translator if exact phrase matches
+  const evalTranslated = translateEvaluationFeedback(clean, lang, items);
+  if (evalTranslated && evalTranslated !== clean) {
+    return evalTranslated;
+  }
+
+  // Smart token translation for structured Live-teach summary text
+  let out = clean;
+  const wordRules: Array<[RegExp, string, string]> = [
+    [/الأسئلة المباشرة/g, 'คำถามสด', 'Direct Questions'],
+    [/أسئلة الفيديو/g, 'คำถามวิดีโอ', 'Video Questions'],
+    [/تحدي الكويز/g, 'ควิซท้าทาย', 'Quiz Challenge'],
+    [/الناتج النهائي/g, 'สรุปผลลัพธ์', 'Final Result'],
+    [/التقييم النهائي/g, 'ผลประเมินรวม', 'Final Evaluation'],
+    [/متوسط الدرجات/g, 'คะแนนเฉลี่ย', 'Average Score'],
+    [/إجابات صحيحة/g, 'ตอบถูก', 'Correct Answers'],
+    [/إجابة صحيحة/g, 'ตอบถูก', 'Correct Answer'],
+    [/إجابات خاطئة/g, 'ตอบผิด', 'Wrong Answers'],
+    [/إجابة خاطئة/g, 'ตอบผิด', 'Wrong Answer'],
+    [/التمارين المحلولة/g, 'แบบฝึกหัดที่ทำ', 'Solved Exercises'],
+    [/لم يشارك/g, 'ไม่ได้เข้าร่วม', 'Did Not Participate'],
+    [/لا توجد إجابات/g, 'ยังไม่มีคำตอบ', 'No Answers'],
+    [/لا يوجد/g, 'ไม่มีข้อมูล', 'None'],
+    [/غير متوفر/g, 'ไม่ระบุ', 'N/A'],
+    [/تم الإرسال/g, 'ส่งแล้ว', 'Sent'],
+    [/لم يُرسل|لم يرسل/g, 'ยังไม่ได้ส่ง', 'Not Sent'],
+    [/ممتاز/g, 'ดีเยี่ยม', 'Excellent'],
+    [/جيد جداً|جيد جدا/g, 'ดีมาก', 'Very Good'],
+    [/جيد/g, 'ดี', 'Good'],
+    [/مقبول/g, 'พอใช้', 'Acceptable'],
+    [/يحتاج تحسين|يحتاج إلى تحسين/g, 'ควรปรับปรุง', 'Needs Improvement'],
+    [/ضعيف/g, 'ต้องพัฒนาเพิ่มเติม', 'Weak'],
+    [/مكتمل/g, 'เสร็จสมบูรณ์', 'Completed'],
+    [/حاضر/g, 'มาเรียน', 'Present'],
+    [/غائب/g, 'ขาดเรียน', 'Absent'],
+    [/صحيحة|صحيح/g, 'ถูกต้อง', 'Correct'],
+    [/خاطئة|خطأ/g, 'ไม่ถูกต้อง', 'Incorrect'],
+    [/أسئلة|سؤال/g, 'ข้อ', 'Questions'],
+    [/تمارين|تمرين/g, 'แบบฝึกหัด', 'Exercises'],
+    [/نقاط|نقطة/g, 'คะแนน', 'pts'],
+    [/درجة/g, 'คะแนน', 'Score'],
+    [/الكويز|كويز/g, 'ควิซ', 'Quiz'],
+    [/(\d+)\s+من\s+(\d+)/g, '$1/$2', '$1/$2'],
+  ];
+
+  for (const [regex, thVal, enVal] of wordRules) {
+    out = out.replace(regex, lang === 'th' ? thVal : enVal);
+  }
+  return out;
+}
+
+export function getLiveBroadcastPhraseTranslation(
+  rawText: string | undefined | null,
+  lang: SupportedLang,
+  items: TranslationItem[] = DEFAULT_TRANSLATIONS
+): string {
+  const clean = String(rawText ?? '').trim();
+  if (!clean) return '';
+
+  // 1. Check whole-string match first
+  const dynId = getLiveBroadcastDynamicTranslationId(clean);
+  const directMatch =
+    items.find((i) => i.id === dynId) ||
+    items.find((i) => i.category === 'liveBroadcast' && i.ar?.trim() === clean) ||
+    items.find((i) => i.ar?.trim() === clean);
+  if (directMatch) {
+    if (lang === 'ar') return directMatch.ar?.trim() || clean;
+    if (lang === 'th' && directMatch.th?.trim()) return directMatch.th.trim();
+    if (lang === 'en' && directMatch.en?.trim()) return directMatch.en.trim();
+  }
+
+  if (lang === 'ar') return clean;
+
+  if (BUILTIN_LIVE_BROADCAST_PHRASES[clean]) {
+    return lang === 'th'
+      ? BUILTIN_LIVE_BROADCAST_PHRASES[clean].th
+      : BUILTIN_LIVE_BROADCAST_PHRASES[clean].en;
+  }
+
+  // 2. Preserve multi-line details cleanly
+  if (clean.includes('\n')) {
+    return clean
+      .split(/\r?\n/)
+      .map((line) => getLiveBroadcastPhraseTranslation(line, lang, items))
+      .join('\n');
+  }
+
+  // 3. Compound segments separated by bullets / pipes / em-dashes / dashes
+  if (/\s+(?:•|\||—|–|-)\s+/.test(clean)) {
+    const parts = clean.split(/(\s+(?:•|\||—|–|-)\s+)/);
+    return parts
+      .map((part, idx) =>
+        idx % 2 === 1 ? part : resolveSingleLiveBroadcastPhrase(part, lang, items)
+      )
+      .join('');
+  }
+
+  return resolveSingleLiveBroadcastPhrase(clean, lang, items);
+}
+
+export function getTranslatedLiveProgramOrClassroomName(
+  rawName: string | undefined | null,
+  kind: 'program' | 'classroom',
+  lang: SupportedLang,
+  items: TranslationItem[] = DEFAULT_TRANSLATIONS,
+  schedulePrograms?: Array<{ id?: string; name?: string; nameTh?: string; nameEn?: string }>,
+  scheduleClassrooms?: Array<{ id?: string; name?: string; nameTh?: string; nameEn?: string }>,
+  explicitId?: string
+): string {
+  const clean = String(rawName ?? '').trim();
+  if (!clean) return '';
+
+  // 1. Admin liveBroadcast item override first
+  const dynId = getLiveBroadcastDynamicTranslationId(clean);
+  const foundItem =
+    items.find((i) => i.id === dynId) ||
+    items.find((i) => i.category === 'liveBroadcast' && i.ar?.trim() === clean);
+  if (foundItem) {
+    if (lang === 'ar' && foundItem.ar?.trim()) return foundItem.ar.trim();
+    if (lang === 'th' && foundItem.th?.trim()) return foundItem.th.trim();
+    if (lang === 'en' && foundItem.en?.trim()) return foundItem.en.trim();
+  }
+
+  if (lang === 'ar') return clean;
+
+  // 2. CourseSchedule program / classroom built-in localization
+  const list = kind === 'program' ? schedulePrograms || [] : scheduleClassrooms || [];
+  const cleanLower = clean.toLowerCase();
+  const matched =
+    (explicitId ? list.find((x) => String(x.id || '').trim() === explicitId.trim()) : undefined) ||
+    list.find((x) => String(x.name || '').trim().toLowerCase() === cleanLower);
+  if (matched) {
+    if (lang === 'th' && matched.nameTh?.trim()) return matched.nameTh.trim();
+    if (lang === 'en' && matched.nameEn?.trim()) return matched.nameEn.trim();
+  }
+
+  // 3. Fallback to general live phrase translator
+  return getLiveBroadcastPhraseTranslation(clean, lang, items);
+}
 

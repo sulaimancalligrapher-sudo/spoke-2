@@ -60,7 +60,8 @@ export type UnifiedTranslationSubTab =
   | 'writing'
   | 'catch'
   | 'video'
-  | 'schedule';
+  | 'schedule'
+  | 'liveBroadcast';
 
 interface TranslationManagerProps {
   translations: TranslationItem[];
@@ -133,6 +134,10 @@ const CATEGORY_BADGE_META: Record<
     label: 'الجدول اليومي (6)',
     badgeCls: 'bg-lime-100 text-lime-900 border-lime-200',
   },
+  liveBroadcast: {
+    label: 'حضور البث المباشر',
+    badgeCls: 'bg-teal-100 text-teal-900 border-teal-200',
+  },
 };
 
 export const TranslationManager: React.FC<TranslationManagerProps> = ({
@@ -197,6 +202,14 @@ export const TranslationManager: React.FC<TranslationManagerProps> = ({
             inferredCategory = 'video';
           } else if (item.id.startsWith('schedule_') || item.id.startsWith('attendance_') || item.id === 'nav_schedule_btn') {
             inferredCategory = 'schedule';
+          } else if (
+            item.id.startsWith('stats_live_') ||
+            item.id === 'stats_tab_live_broadcast' ||
+            item.id === 'stats_syncing_live_broadcast' ||
+            item.id.startsWith('live_phrase_') ||
+            item.id.startsWith('live_dyn_')
+          ) {
+            inferredCategory = 'liveBroadcast';
           } else if (item.id.startsWith('dictation_')) {
             inferredCategory = 'dictation';
           } else {
@@ -575,6 +588,7 @@ export const TranslationManager: React.FC<TranslationManagerProps> = ({
       catch: 0,
       video: 0,
       schedule: 0,
+      liveBroadcast: 0,
     };
     items.forEach((i) => {
       counts[i.category] = (counts[i.category] || 0) + 1;
@@ -1411,6 +1425,7 @@ export const TranslationManager: React.FC<TranslationManagerProps> = ({
                   <option value="catch">تحدي الصيد AR ({categoryCounts.catch})</option>
                   <option value="video">الفيديو التفاعلي ({categoryCounts.video})</option>
                   <option value="schedule">الجدول اليومي والحضور ({categoryCounts.schedule})</option>
+                  <option value="liveBroadcast">حضور البث المباشر ({categoryCounts.liveBroadcast})</option>
                 </select>
               </div>
             ) : activeTab === 'lessons' ? (

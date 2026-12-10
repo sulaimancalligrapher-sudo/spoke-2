@@ -5000,6 +5000,7 @@ export default function App() {
         }
         currentLang={currentLang}
         translations={translations}
+        courseSchedule={courseSchedule}
         t={t}
       />
 

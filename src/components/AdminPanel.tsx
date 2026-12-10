@@ -3407,6 +3407,10 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
           webhookUrl={sheetsConfig.webhookUrl}
           initialRecords={liveBroadcastAttendance}
           onRecordsUpdated={onUpdateLiveBroadcastAttendance}
+          translations={translations}
+          onSaveTranslations={onUpdateTranslations}
+          courseSchedule={courseSchedule}
+          geminiApiKey={geminiApiKey}
         />
       )}
 
