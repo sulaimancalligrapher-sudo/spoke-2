@@ -835,7 +835,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
       setBanner({
         success: res.success,
         text: res.tgNotifiedStudent
-          ? `${res.message} (تم إرسال إشعار القبول والترقية للطالب عبر تيليغرام)`
+          ? `${res.message} (تم إرسال إشعار القبول والترقية للمشترك عبر تيليغرام)`
           : res.message,
       });
 
@@ -1272,7 +1272,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">
-                  عنوان شريط الترحيب لطالب المرحلة الأولى:
+                  عنوان شريط الترحيب لمشترك المرحلة الأولى:
                 </label>
                 <input
                   type="text"
@@ -1284,7 +1284,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
 
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">
-                  نص الإرشادات التمهيدية لطالب المرحلة الأولى:
+                  نص الإرشادات التمهيدية لمشترك المرحلة الأولى:
                 </label>
                 <input
                   type="text"
@@ -1327,7 +1327,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                   }
                   className="rounded border-slate-300 text-emerald-700"
                 />
-                <span>إشعار الطالب عبر تيليغرام عند تحويله إلى برنامج المرحلة الثانية</span>
+                <span>إشعار المشترك عبر تيليغرام عند تحويله إلى برنامج المرحلة الثانية</span>
               </label>
             </div>
 

@@ -25,6 +25,7 @@ import {
   DEFAULT_STORE_HERO_IMAGE,
   DEFAULT_STORE_SETTINGS,
 } from './storeSeed';
+export { DEFAULT_STORE_SETTINGS };
 import {
   getLocalProgramRequests,
   saveLocalProgramRequests,

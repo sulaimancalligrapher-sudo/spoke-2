@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbx9cuLsRhh24IlFQDWahXSp6dRY7zvB0q6mfyT1mPpoLR1j8CJNX-b2nw3ECieIB1BmNQ/exec';
+  'https://script.google.com/macros/s/AKfycbw6wSHWWxMxgqIjhsBOPnSjbB_YWLXYPj1p0YS2lQFS-Kp9WKrt6lUEgEk4CAx8SeUHRA/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -5246,8 +5246,8 @@ var DEFAULT_TG_TEMPLATES_GS = {
   student_attendance_late: "⚠️ <b>تنبيه: تم تسجيل حضورك متأخراً</b>\\nالطالب: {studentName}\\nالحصة: <b>{sessionTitle}</b> (موعدها {scheduledTime})\\nوقت دخولك: <code>{time}</code> (تأخير {minutesDelta} دقيقة).",
   student_attendance_absent: "❌ <b>إشعار غياب عن حصة اليوم</b>\\nمرحباً يا {studentName}، لم يُسجَّل حضورك في حصة <b>{sessionTitle}</b> ({programName}) بتاريخ {date} الساعة {scheduledTime}.\\nيمكنك الدخول للمنصة لتأكيد حضورك أو مراجعة الدرس.",
   student_pdf_issued: "🎉 <b>مبارك للطالب/ة: {studentName}</b> (ID: <code>{studentId}</code>)\\nتم إصدار <b>{docType}</b> في برنامج «{programName}» ({classroomName}).\\nالتقدير: <b>{grade}</b> — النسبة العامة: <b>{overallPct}</b>.\\nتاريخ الإصدار: {issuedDate}.",
-  admin_new_registration: "<b>طلب تسجيل طالب جديد (المرحلة 1)</b>\\nالاسم: <b>{studentName}</b>\\nرقم التسجيل (ID): <code>{studentId}</code>\\nالقسم المبدئي: {programName}\\nالهاتف: {phone}\\nالبريد: {email}\\nتيليغرام: {telegramUsername}\\n{answersSummary}",
-  admin_program_request: "<b>طلب التحاق ببرنامج تدريبي</b>\\nالمشترك: <b>{studentName}</b>\\nرقم المشترك (ID): <code>{studentId}</code>\\nالبرنامج المطلوب: <b>{programName}</b>\\nملاحظة: {notes}",
+  admin_new_registration: "<b>طلب تسجيل مشترك جديد (المرحلة 1)</b>\\nالاسم: <b>{studentName}</b>\\nرقم التسجيل (ID): <code>{studentId}</code>\\nالقسم المبدئي: {programName}\\nالهاتف: {phone}\\nالبريد: {email}\\nتيليغرام: {telegramUsername}\\n{answersSummary}",
+  admin_program_request: "<b>طلب التحاق ببرنامج تدريبي</b>\\nالمشترك: <b>{studentName}</b>\\nرقم المشترك (ID): <code>{studentId}</code>\\nالبرنامج المطلوب: <b>{programName}</b>\\nالهاتف: {phone}\\nتيليغرام: {telegramUsername}\\nالبريد: {email}\\nملاحظة: {notes}",
   admin_store_order: "<b>طلب جديد في المتجر ({orderId})</b>\\nالعميل: <b>{customerName}</b>\\nالجوال: <code>{phone}</code>\\nالمدينة: {city}\\nالدفع: {paymentMethod}\\n<b>المنتجات:</b>\\n{itemsSummary}\\nالإجمالي النهائي: <b>{total} {currency}</b>",
   admin_store_program_enroll: "<b>طلب التحاق ببرنامج من المتجر ({requestId})</b>\\nالبرنامج: <b>{programName}</b>\\nالمتدرب: <b>{studentName}</b> ({studentId})\\nالجوال: <code>{phone}</code>\\nالرسوم: {priceLabel}\\nملاحظة: {notes}",
   admin_homework_submitted: "📝 <b>تسليم واجب جديد</b>\\nالطالب: <b>{studentName}</b> (ID: <code>{studentId}</code>)\\nالدرس: {lessonTitle}\\nالنوع: {actionLabel}",
@@ -5319,8 +5319,8 @@ function writeTelegramConfigGS(ss, cfg) {
 }
 
 var DEFAULT_TG_TEMPLATES_TH_GS = {
-  student_welcome: "ยินดีต้อนรับคุณ {studentName}! เชื่อมต่อบัญชีของคุณเรียบร้อยแล้ว เพื่อรับการแจ้งเตือนบทเรียนและผลการตรวจจากครู\\nรหัสผู้เรียน: <code>{studentId}</code>",
-  student_id_not_found: "ไม่พบรหัสผู้เรียน ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี",
+  student_welcome: "ยินดีต้อนรับคุณ {studentName}! เชื่อมต่อบัญชีของคุณเรียบร้อยแล้ว เพื่อรับการแจ้งเตือนบทเรียนและผลการตรวจจากครู\\nรหัสสมาชิก: <code>{studentId}</code>",
+  student_id_not_found: "ไม่พบรหัสสมาชิก ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี",
   student_disabled: "ขออภัยคุณ {studentName} บัญชีนี้ถูกปิดใช้งานชั่วคราว กรุณาติดต่อฝ่ายบริหาร",
   student_stage_transfer: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคุณได้รับการอนุมัติและย้ายเข้าสู่หลักสูตร: <b>{programName}</b> เรียบร้อยแล้ว\\nสามารถเข้าสู่หน้าส่วนตัวเพื่อเริ่มฝึกฝนได้ทันที",
   student_program_request_received: "📩 <b>ได้รับคำขอสมัครเรียนของคุณแล้ว</b>\\nสวัสดีคุณ {studentName} เราได้รับคำขอเข้าร่วมหลักสูตร <b>{programName}</b> (รหัสคำขอ: <code>{requestId}</code>) เรียบร้อยแล้ว\\nขณะนี้อยู่ระหว่าง <b>รอการตรวจสอบ</b> และจะติดต่อกลับโดยเร็ว",
@@ -5338,8 +5338,8 @@ var DEFAULT_TG_TEMPLATES_TH_GS = {
 };
 
 var DEFAULT_TG_TEMPLATES_EN_GS = {
-  student_welcome: "Welcome, {studentName}! Your account has been linked successfully to receive lesson alerts and teacher feedback.\\nStudent ID: <code>{studentId}</code>",
-  student_id_not_found: "Student ID ({studentId}) was not found. Please send a valid Student ID to link your account.",
+  student_welcome: "Welcome, {studentName}! Your account has been linked successfully to receive lesson alerts and teacher feedback.\\nSubscriber ID: <code>{studentId}</code>",
+  student_id_not_found: "Subscriber ID ({studentId}) was not found. Please send a valid Subscriber ID to link your account.",
   student_disabled: "Sorry {studentName}, this account is currently disabled. Please contact the administration.",
   student_stage_transfer: "<b>Congratulations, {studentName}!</b>\\nYou have been approved and transferred to: <b>{programName}</b>.\\nYou can now sign in to your page and start training.",
   student_program_request_received: "📩 <b>Enrollment Request Received</b>\\nHello {studentName}, we received your request to join <b>{programName}</b> (Ref: <code>{requestId}</code>).\\nYour request is currently <b>pending review</b> and we will contact you soon.",
@@ -9353,6 +9353,7 @@ function readPortalDataGS(ss) {
       seatsLeft: extra.seatsLeft !== undefined && extra.seatsLeft !== null && extra.seatsLeft !== "" ? Number(extra.seatsLeft) : undefined,
       showSeats: extra.showSeats !== undefined ? Boolean(extra.showSeats) : true,
       enrollmentMode: extra.enrollmentMode || "open",
+      postStartAction: extra.postStartAction || undefined,
       announcementMessage: extra.announcementMessage || undefined,
       announcementMessageEn: extra.announcementMessageEn || undefined,
       announcementMessageTh: extra.announcementMessageTh || undefined,
@@ -9504,6 +9505,7 @@ function writePortalDataGS(ss, dataObj) {
       seatsLeft: it.seatsLeft !== undefined && it.seatsLeft !== null ? Number(it.seatsLeft) : undefined,
       showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
       enrollmentMode: it.enrollmentMode || "open",
+      postStartAction: it.postStartAction || "",
       announcementMessage: it.announcementMessage || "",
       announcementMessageEn: it.announcementMessageEn || "",
       announcementMessageTh: it.announcementMessageTh || "",
@@ -9758,6 +9760,7 @@ function readProgramRequestsGS(ss) {
       adminNotes: String(row[11] || "").trim() || undefined,
       phone: extraStore.phone || undefined,
       telegramUsername: extraStore.telegramUsername || undefined,
+      email: extraStore.email || undefined,
       paymentMethod: extraStore.paymentMethod || undefined,
       bankReference: extraStore.bankReference || undefined,
       pricePaid: extraStore.pricePaid !== undefined ? Number(extraStore.pricePaid) : undefined,
@@ -13302,7 +13305,7 @@ function doPost(e) {
           var admMailOpts = {
             to: notifyEmailAddr,
             name: portalTitleMail,
-            subject: "تسجيل طالب جديد: " + regStudentName + " (ID: " + newRegId + ")",
+            subject: "تسجيل مشترك جديد: " + regStudentName + " (ID: " + newRegId + ")",
             body: mailBody
           };
           if (regEmail && regEmail.indexOf("@") !== -1) {
@@ -13332,7 +13335,7 @@ function doPost(e) {
             subHeader: "ยืนยันการลงทะเบียนและข้อมูลเข้าสู่ระบบ",
             greeting: "สวัสดีคุณ ",
             intro: "การลงทะเบียนของคุณในระดับเตรียมความพร้อม (<strong>" + escHtmlMail(stage1ProgramName) + "</strong>) เสร็จสมบูรณ์แล้ว โปรดเก็บข้อมูลด้านล่างไว้สำหรับการเข้าสู่ระบบ:",
-            idTitle: "รหัสประจำตัวผู้เรียนของคุณ (Student ID)",
+            idTitle: "รหัสสมาชิกของคุณ (Subscriber ID)",
             nameLbl: "ชื่อที่ลงทะเบียน: ",
             tgTitle: "1 · เชื่อมต่อบอท Telegram เพื่อรับการแจ้งเตือนและผลตรวจ",
             tgDesc: "เปิดลิงก์หรือสแกน QR Code แล้วกด Start ในบอท:",
@@ -13341,30 +13344,30 @@ function doPost(e) {
             loginDesc: "เริ่มต้นบทเรียนและแบบฝึกหัดผ่านลิงก์หรือสแกน QR Code:",
             loginBtn: "เข้าสู่แพลตฟอร์มทันที",
             footer: "ข้อความอัตโนมัติจาก " + escHtmlMail(portalTitleMail) + " — กรุณาเก็บรักษาไว้",
-            subj: portalTitleMail + " — ยืนยันการลงทะเบียนและรหัสผู้เรียน (" + newRegId + ")",
-            txtHi: "ยินดีต้อนรับคุณ " + regStudentName + " สู่ " + portalTitleMail + "!\\n\\nลงทะเบียนสำเร็จในระดับเตรียมความพร้อม (" + stage1ProgramName + ")\\nรหัสผู้เรียน (ID): " + newRegId
+            subj: portalTitleMail + " — ยืนยันการลงทะเบียนและรหัสสมาชิก (" + newRegId + ")",
+            txtHi: "ยินดีต้อนรับคุณ " + regStudentName + " สู่ " + portalTitleMail + "!\\n\\nลงทะเบียนสำเร็จในระดับเตรียมความพร้อม (" + stage1ProgramName + ")\\nรหัสสมาชิก (ID): " + newRegId
           } : regLang === "en" ? {
             dir: "ltr",
             subHeader: "Registration Confirmation & Quick Access",
             greeting: "Hello ",
             intro: "Your registration in the introductory stage (<strong>" + escHtmlMail(stage1ProgramName) + "</strong>) is confirmed. Keep your login details below:",
-            idTitle: "Your Student ID",
+            idTitle: "Your Subscriber ID",
             nameLbl: "Registered Name: ",
             tgTitle: "1 · Link Telegram Bot for Alerts & Teacher Feedback",
             tgDesc: "Open the link or scan the QR code, then tap Start in the bot:",
             tgBtn: "Open Telegram Bot Now",
-            loginTitle: "2 · Direct Login to Your Student Page",
+            loginTitle: "2 · Direct Login to Your Private Page",
             loginDesc: "Access your lessons and exercises via link or QR code:",
             loginBtn: "Enter Platform Now",
             footer: "Automated message from " + escHtmlMail(portalTitleMail) + " — Please keep for your records.",
-            subj: portalTitleMail + " — Registration Confirmed & Student ID (" + newRegId + ")",
-            txtHi: "Welcome " + regStudentName + " to " + portalTitleMail + "!\\n\\nYour registration is confirmed (" + stage1ProgramName + ").\\nStudent ID: " + newRegId
+            subj: portalTitleMail + " — Registration Confirmed & Subscriber ID (" + newRegId + ")",
+            txtHi: "Welcome " + regStudentName + " to " + portalTitleMail + "!\\n\\nYour registration is confirmed (" + stage1ProgramName + ").\\nSubscriber ID: " + newRegId
           } : {
             dir: "rtl",
             subHeader: "تأكيد التسجيل وبيانات الدخول السريع",
             greeting: "مرحباً بك يا ",
             intro: "تم اعتماد تسجيلك في المرحلة التمهيدية (<strong>" + escHtmlMail(stage1ProgramName) + "</strong>). احتفظ ببياناتك أدناه للدخول في أي وقت:",
-            idTitle: "رقم التسجيل الخاص بك (Student ID)",
+            idTitle: "رقم المشترك الخاص بك (Subscriber ID)",
             nameLbl: "الاسم المسجل: ",
             tgTitle: "١ · ربط تيليغرام لمتابعة المعلم والإشعارات",
             tgDesc: "افتح الرابط أو امسح رمز QR ثم اضغط (بدء / Start) داخل البوت:",
@@ -13592,7 +13595,7 @@ function doPost(e) {
           success: false,
           portalHandled: true,
           notFound: true,
-          error: "لم نتمكن من مطابقة الاسم ورقم المشترك في السجل. إذا كنت طالباً جديداً يرجى تعبئة استمارة التسجيل أولاً."
+          error: "لم نتمكن من مطابقة الاسم ورقم المشترك في السجل. إذا كنت مشتركاً جديداً يرجى تعبئة استمارة التسجيل أولاً."
         })).setMimeType(ContentService.MimeType.JSON);
       }
       if (isRegistrantDisabledGS(foundReg.status)) {
@@ -13613,7 +13616,7 @@ function doPost(e) {
       var stuNote = String(data.studentNote || "").trim();
       var reqSource = String(data.source || "portal").trim();
 
-      // منع إعادة الإرسال إذا كان للطالب طلب قائم في ورقة طلبات_البرامج لنفس البرنامج
+      // منع إعادة الإرسال إذا كان للمشترك طلب قائم في ورقة طلبات_البرامج لنفس البرنامج
       if (prSheet.getLastRow() >= 2) {
         var existingRowsPr = prSheet.getRange(2, 1, prSheet.getLastRow() - 1, Math.max(12, prSheet.getLastColumn())).getValues();
         for (var ei = existingRowsPr.length - 1; ei >= 0; ei--) {
@@ -13660,12 +13663,48 @@ function doPost(e) {
         }
       }
 
+      // جلب بيانات تواصل المشترك (الهاتف + البريد + معرف تيليغرام) من طلبات_التسجيل وتيليغرام_الطلاب
+      var foundPhonePr = String(data.phone || "").trim();
+      var foundTgUserPr = String(data.telegramUsername || "").trim();
+      var foundEmailPr = String(data.email || "").trim();
+      try {
+        var allSubsPr = readRegistrationSubmissionsGS(ss);
+        for (var spIdx = 0; spIdx < allSubsPr.length; spIdx++) {
+          if (normRegDigitsGS(allSubsPr[spIdx].registrationId) === foundReg.id) {
+            if (!foundPhonePr && allSubsPr[spIdx].phone) foundPhonePr = String(allSubsPr[spIdx].phone).trim();
+            if (!foundTgUserPr && allSubsPr[spIdx].telegramUsername) foundTgUserPr = String(allSubsPr[spIdx].telegramUsername).trim();
+            if (!foundEmailPr && allSubsPr[spIdx].email) foundEmailPr = String(allSubsPr[spIdx].email).trim();
+            break;
+          }
+        }
+      } catch (subLookupErr) {}
+      if (!foundTgUserPr) {
+        try {
+          var tgSheetPr = getTelegramUsersSheet(ss);
+          if (tgSheetPr && tgSheetPr.getLastRow() >= 2) {
+            var tgRowsPr = tgSheetPr.getRange(2, 1, tgSheetPr.getLastRow() - 1, Math.max(4, tgSheetPr.getLastColumn())).getValues();
+            for (var tgi = 0; tgi < tgRowsPr.length; tgi++) {
+              if (normRegDigitsGS(tgRowsPr[tgi][0]) === foundReg.id && String(tgRowsPr[tgi][3] || "").trim()) {
+                foundTgUserPr = String(tgRowsPr[tgi][3]).trim();
+                break;
+              }
+            }
+          }
+        } catch (tgLookupErr) {}
+      }
+      if (foundTgUserPr && foundTgUserPr.charAt(0) !== "@") {
+        foundTgUserPr = "@" + foundTgUserPr;
+      }
+
       var prId = "PR-" + new Date().getTime().toString().slice(-6);
       var nowPr = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Riyadh", "yyyy/MM/dd HH:mm");
       var isWaitlistPr = Boolean(data.isWaitlist);
       var extraPrMeta = {
         targetClassroomId: targetClsId,
         targetClassroomName: targetClsName,
+        phone: foundPhonePr || undefined,
+        telegramUsername: foundTgUserPr || undefined,
+        email: foundEmailPr || undefined,
         source: reqSource,
         isWaitlist: isWaitlistPr
       };
@@ -13694,10 +13733,27 @@ function doPost(e) {
           studentName: foundReg.name,
           studentId: foundReg.id,
           programName: admPrTitle,
+          phone: foundPhonePr || "غير متوفر",
+          telegramUsername: foundTgUserPr || "غير مربوط",
+          email: foundEmailPr || "غير متوفر",
           notes: stuNote || "لا توجد ملاحظة"
         });
         if (admPrObj.enabled) {
-          sendTelegramBotMessageGS(ss, tgCfgPr.adminChatId, admPrObj.text, "");
+          var admMsgPr = admPrObj.text;
+          var extraContactLines = [];
+          if (foundPhonePr && admMsgPr.indexOf(foundPhonePr) === -1) {
+            extraContactLines.push("📱 الجوال: <code>" + foundPhonePr + "</code>");
+          }
+          if (foundTgUserPr && admMsgPr.indexOf(foundTgUserPr) === -1) {
+            extraContactLines.push("✈️ تيليغرام: " + foundTgUserPr);
+          }
+          if (foundEmailPr && admMsgPr.indexOf(foundEmailPr) === -1) {
+            extraContactLines.push("✉️ البريد: " + foundEmailPr);
+          }
+          if (extraContactLines.length > 0) {
+            admMsgPr += "\\n" + extraContactLines.join("\\n");
+          }
+          sendTelegramBotMessageGS(ss, tgCfgPr.adminChatId, admMsgPr, "");
         }
       }
 

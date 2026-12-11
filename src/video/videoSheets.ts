@@ -147,15 +147,15 @@ export interface TelegramTemplateMeta {
 }
 
 export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
-  // ======================== رسائل الطلاب ========================
+  // ======================== رسائل المشتركين ========================
   {
     key: 'student_welcome',
     audience: 'student',
-    labelAr: 'ترحيب ربط البوت بالطالب',
-    descriptionAr: 'تُرسل للطالب فور إرسال رقم المشترك (ID) أو الضغط على رابط الربط في البوت.',
+    labelAr: 'ترحيب ربط البوت بالمشترك',
+    descriptionAr: 'تُرسل للمشترك فور إرسال رقم المشترك (ID) أو الضغط على رابط الربط في البوت.',
     defaultEnabled: true,
     variables: [
-      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{studentName}', label: 'اسم المشترك' },
       { token: '{studentId}', label: 'رقم المشترك' },
     ],
     defaultText:
@@ -174,19 +174,19 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     key: 'student_disabled',
     audience: 'student',
     labelAr: 'تنبيه الحساب المعطّل',
-    descriptionAr: 'تُرسل إذا حاول طالب موقوف حسابه ربط البوت.',
+    descriptionAr: 'تُرسل إذا حاول مشترك موقوف حسابه ربط البوت.',
     defaultEnabled: true,
-    variables: [{ token: '{studentName}', label: 'اسم الطالب' }],
+    variables: [{ token: '{studentName}', label: 'اسم المشترك' }],
     defaultText: 'عذراً {studentName}، هذا الحساب معطّل حالياً. يرجى التواصل مع الإدارة.',
   },
   {
     key: 'student_stage_transfer',
     audience: 'student',
-    labelAr: 'ترقية ونقل الطالب إلى برنامج',
-    descriptionAr: 'تُرسل للطالب عند تحويله من المرحلة التمهيدية إلى برنامجه الأساسي.',
+    labelAr: 'ترقية ونقل المشترك إلى برنامج',
+    descriptionAr: 'تُرسل للمشترك عند تحويله من المرحلة التمهيدية إلى برنامجه الأساسي.',
     defaultEnabled: true,
     variables: [
-      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{studentName}', label: 'اسم المشترك' },
       { token: '{studentId}', label: 'رقم المشترك' },
       { token: '{programName}', label: 'اسم البرنامج' },
     ],
@@ -197,10 +197,10 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     key: 'student_program_request_received',
     audience: 'student',
     labelAr: 'تأكيد استلام طلب الالتحاق ببرنامج',
-    descriptionAr: 'تُرسل للطالب المشترك فور إرسال طلبه للانضمام إلى برنامج تدريبي (قيد الانتظار).',
+    descriptionAr: 'تُرسل للمشترك فور إرسال طلبه للانضمام إلى برنامج تدريبي (قيد الانتظار).',
     defaultEnabled: true,
     variables: [
-      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{studentName}', label: 'اسم المشترك' },
       { token: '{studentId}', label: 'رقم المشترك' },
       { token: '{programName}', label: 'اسم البرنامج' },
       { token: '{requestId}', label: 'رقم الطلب' },
@@ -212,10 +212,10 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     key: 'student_program_approved',
     audience: 'student',
     labelAr: 'قبول طلب الالتحاق ببرنامج',
-    descriptionAr: 'تُرسل للطالب عند موافقة الإدارة على طلبه في صفحة طلبات البرامج.',
+    descriptionAr: 'تُرسل للمشترك عند موافقة الإدارة على طلبه في صفحة طلبات البرامج.',
     defaultEnabled: true,
     variables: [
-      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{studentName}', label: 'اسم المشترك' },
       { token: '{studentId}', label: 'رقم المشترك' },
       { token: '{programName}', label: 'اسم البرنامج' },
     ],
@@ -420,22 +420,25 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
       { token: '{answersSummary}', label: 'ملخص الإجابات' },
     ],
     defaultText:
-      '<b>طلب تسجيل طالب جديد (المرحلة 1)</b>\nالاسم: <b>{studentName}</b>\nرقم التسجيل (ID): <code>{studentId}</code>\nالقسم المبدئي: {programName}\nالهاتف: {phone}\nالبريد: {email}\nتيليغرام: {telegramUsername}\n{answersSummary}',
+      '<b>طلب تسجيل مشترك جديد (المرحلة 1)</b>\nالاسم: <b>{studentName}</b>\nرقم التسجيل (ID): <code>{studentId}</code>\nالقسم المبدئي: {programName}\nالهاتف: {phone}\nالبريد: {email}\nتيليغرام: {telegramUsername}\n{answersSummary}',
   },
   {
     key: 'admin_program_request',
     audience: 'admin',
     labelAr: 'تنبيه طلب الالتحاق ببرنامج',
-    descriptionAr: 'يُرسل للإدارة عندما يطلب مشترك حالي الانتقال إلى برنامج جديد.',
+    descriptionAr: 'يُرسل للإدارة عندما يطلب مشترك حالي الانتقال إلى برنامج جديد، مرفقاً ببيانات التواصل.',
     defaultEnabled: true,
     variables: [
       { token: '{studentName}', label: 'اسم المشترك' },
       { token: '{studentId}', label: 'رقم المشترك' },
       { token: '{programName}', label: 'البرنامج المطلوب' },
+      { token: '{phone}', label: 'رقم الجوال' },
+      { token: '{telegramUsername}', label: 'معرف تيليغرام' },
+      { token: '{email}', label: 'البريد الإلكتروني' },
       { token: '{notes}', label: 'ملاحظة المشترك' },
     ],
     defaultText:
-      '<b>طلب التحاق ببرنامج تدريبي</b>\nالمشترك: <b>{studentName}</b>\nرقم المشترك (ID): <code>{studentId}</code>\nالبرنامج المطلوب: <b>{programName}</b>\nملاحظة: {notes}',
+      '<b>طلب التحاق ببرنامج تدريبي</b>\nالمشترك: <b>{studentName}</b>\nرقم المشترك (ID): <code>{studentId}</code>\nالبرنامج المطلوب: <b>{programName}</b>\nالهاتف: {phone}\nتيليغرام: {telegramUsername}\nالبريد: {email}\nملاحظة: {notes}',
   },
   {
     key: 'admin_store_order',
@@ -531,12 +534,12 @@ export const DEFAULT_STUDENT_TG_TRANSLATIONS: Partial<
   Record<TelegramTemplateKey, { th: string; en: string }>
 > = {
   student_welcome: {
-    th: 'ยินดีต้อนรับคุณ {studentName}! เชื่อมต่อบัญชีของคุณเรียบร้อยแล้ว เพื่อรับการแจ้งเตือนบทเรียนและผลการตรวจจากครู\nรหัสผู้เรียน: <code>{studentId}</code>',
-    en: 'Welcome, {studentName}! Your account has been linked successfully to receive lesson alerts and teacher feedback.\nStudent ID: <code>{studentId}</code>',
+    th: 'ยินดีต้อนรับคุณ {studentName}! เชื่อมต่อบัญชีของคุณเรียบร้อยแล้ว เพื่อรับการแจ้งเตือนบทเรียนและผลการตรวจจากครู\nรหัสสมาชิก: <code>{studentId}</code>',
+    en: 'Welcome, {studentName}! Your account has been linked successfully to receive lesson alerts and teacher feedback.\nSubscriber ID: <code>{studentId}</code>',
   },
   student_id_not_found: {
-    th: 'ไม่พบรหัสผู้เรียน ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี',
-    en: 'Student ID ({studentId}) was not found. Please send a valid Student ID to link your account.',
+    th: 'ไม่พบรหัสสมาชิก ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี',
+    en: 'Subscriber ID ({studentId}) was not found. Please send a valid Subscriber ID to link your account.',
   },
   student_disabled: {
     th: 'ขออภัยคุณ {studentName} บัญชีนี้ถูกปิดใช้งานชั่วคราว กรุณาติดต่อฝ่ายบริหาร',

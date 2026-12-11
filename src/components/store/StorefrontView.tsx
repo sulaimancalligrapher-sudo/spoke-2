@@ -500,8 +500,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               const theme = resolveProgramCardVisuals(prog.cardColorTheme, portalSettings);
               const waitlistBadgeLabel =
                 lang === 'th' ? 'รายชื่อรอ' : lang === 'en' ? 'Waitlist' : 'قائمة انتظار';
-              const announcementBadgeLabel =
-                lang === 'th' ? 'ประกาศเท่านั้น' : lang === 'en' ? 'Announcement' : 'إعلان فقط';
+              const announcementBadgeLabel = enrollState.isExpiredEnded
+                ? lang === 'th'
+                  ? 'ปิดรับสมัครแล้ว'
+                  : lang === 'en'
+                  ? 'Ended'
+                  : 'انتهى التسجيل'
+                : lang === 'th'
+                ? 'ประกาศเท่านั้น'
+                : lang === 'en'
+                ? 'Announcement'
+                : 'إعلان فقط';
 
               return (
                 <article
@@ -526,7 +535,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           {progBadge}
                         </span>
                         {enrollState.isAnnouncement && (
-                          <span className="px-2 py-0.5 rounded-lg border border-purple-300 bg-purple-100 text-purple-900">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg border ${
+                              enrollState.isExpiredEnded
+                                ? 'border-rose-300 bg-rose-100 text-rose-900'
+                                : 'border-purple-300 bg-purple-100 text-purple-900'
+                            }`}
+                          >
                             {announcementBadgeLabel}
                           </span>
                         )}

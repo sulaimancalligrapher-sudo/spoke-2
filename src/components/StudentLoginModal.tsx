@@ -380,7 +380,7 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
                   <QrCode className="w-4 h-4 text-emerald-400" />
-                  <span>{tr('login_qr_modal_title', 'قارئ بطاقة الطالب (QR)')}</span>
+                  <span>{tr('login_qr_modal_title', 'قارئ بطاقة المشترك (QR)')}</span>
                 </div>
                 <button
                   type="button"
@@ -404,7 +404,7 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
               <p className="text-[11px] text-slate-300 leading-relaxed text-center">
                 {tr(
                   'login_qr_modal_hint',
-                  'وجّه الكاميرا نحو رمز QR الخاص بالطالب وسيتم تعبئة الاسم والرقم والدخول تلقائياً.'
+                  'وجّه الكاميرا نحو رمز QR الخاص بالمشترك وسيتم تعبئة الاسم والرقم والدخول تلقائياً.'
                 )}
               </p>
             </div>
@@ -494,7 +494,7 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
                   className="w-full py-2.5 px-4 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold rounded-2xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4 text-emerald-600" />
-                  <span>طالب جديد؟ افتح استمارة التسجيل والالتحاق</span>
+                  <span>مشترك جديد؟ افتح استمارة التسجيل والالتحاق</span>
                 </button>
               )}
 

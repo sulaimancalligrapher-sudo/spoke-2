@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Link2,
   Megaphone,
   MessageCircle,
   RefreshCw,
@@ -21,6 +23,7 @@ import type {
 } from '../../types';
 import type { SupportedLang } from '../../utils/translations';
 import {
+  buildProgramShareUrl,
   buildTelegramBotStartLink,
   formatProgramDurationByLang,
   getLocalProgramCardReceipt,
@@ -100,7 +103,17 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
   const [studentId, setStudentId] = useState(initialReceipt?.studentId || '');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const programShareUrl = buildProgramShareUrl(program);
+
+  const handleCopyShareLink = () => {
+    if (!programShareUrl) return;
+    navigator.clipboard?.writeText(programShareUrl).then(() => {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    }).catch(() => {});
+  };
   const [receiptState, setReceiptState] = useState<{
     status: ProgramRequestStatus;
     requestId: string;
@@ -185,10 +198,10 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
         setErrorMsg(
           res.error ||
             (lang === 'th'
-              ? 'ไม่พบชื่อหรือรหัสผู้เรียน (ID) นี้ในระบบ หากเป็นผู้เรียนใหม่กรุณาใช้ปุ่มลงทะเบียนผู้เรียนใหม่ด้านบน'
+              ? 'ไม่พบชื่อหรือรหัสสมาชิก (ID) นี้ในระบบ หากเป็นสมาชิกใหม่กรุณาใช้ปุ่มลงทะเบียนสมาชิกใหม่ด้านบน'
               : lang === 'en'
-              ? 'Name and Subscriber ID do not match our records. If you are new, please use the New Student Registration button above.'
-              : 'الاسم أو رقم الاشتراك (ID) غير مطابق لسجلاتنا. إذا كنت طالباً جديداً اضغط على زر «طالب جديد؟ سجّل الآن» أعلاه.')
+              ? 'Name and Subscriber ID do not match our records. If you are new, please use the New Subscriber Registration button above.'
+              : 'الاسم أو رقم الاشتراك (ID) غير مطابق لسجلاتنا. إذا كنت مشتركاً جديداً اضغط على زر «سجّل كمشترك جديد الآن» أعلاه.')
         );
         return;
       }
@@ -223,10 +236,10 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
             </h3>
             <p className="text-xs text-emerald-900 leading-relaxed">
               {lang === 'th'
-                ? 'บัญชีของคุณเปิดใช้งานสำหรับหลักสูตรนี้เรียบร้อยแล้ว สามารถเข้าเรียนผ่านพอร์ทัลผู้เรียนได้ทันที'
+                ? 'บัญชีของคุณเปิดใช้งานสำหรับหลักสูตรนี้เรียบร้อยแล้ว สามารถเข้าใช้งานผ่านพอร์ทัลสมาชิกได้ทันที'
                 : lang === 'en'
-                ? 'Your enrollment has already been approved. You can access your classes from the Student Portal.'
-                : 'تم اعتماد التحاقك بهذا البرنامج مسبقاً، ويمكنك متابعة حصصك وجدولك مباشرة من بوابة الطالب.'}
+                ? 'Your enrollment has already been approved. You can access your classes from the Subscriber Portal.'
+                : 'تم اعتماد التحاقك بهذا البرنامج مسبقاً، ويمكنك متابعة حصصك وجدولك مباشرة من بوابة المشترك.'}
             </p>
             {receiptState.requestId && (
               <div className="text-[11px] font-mono font-bold text-emerald-800">
@@ -469,14 +482,52 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
         className="relative w-full max-w-4xl rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          className={`absolute top-4 ${lang === 'ar' ? 'left-4' : 'right-4'} z-10 rounded-xl border border-slate-200 bg-white/95 p-2 text-slate-800 hover:bg-slate-100 cursor-pointer`}
-          aria-label={tUi('close_label')}
+        <div
+          className={`absolute top-4 ${lang === 'ar' ? 'left-4' : 'right-4'} z-10 flex items-center gap-1.5`}
         >
-          <X className="h-5 w-5" />
-        </button>
+          {programShareUrl && (
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="rounded-xl border border-slate-200 bg-white/95 px-2.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300 inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title={
+                lang === 'th'
+                  ? 'คัดลอกลิงก์หลักสูตร'
+                  : lang === 'en'
+                  ? 'Copy Program Link'
+                  : 'نسخ رابط البرنامج المباشر'
+              }
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="h-4 w-4 text-emerald-700" />
+                  <span className="text-emerald-800">
+                    {lang === 'th' ? 'คัดลอกแล้ว' : lang === 'en' ? 'Copied' : 'تم النسخ'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-4 w-4" />
+                  <span className="hidden sm:inline">
+                    {lang === 'th'
+                      ? 'แชร์ลิงก์'
+                      : lang === 'en'
+                      ? 'Copy Link'
+                      : 'نسخ الرابط'}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-slate-200 bg-white/95 p-2 text-slate-800 hover:bg-slate-100 cursor-pointer"
+            aria-label={tUi('close_label')}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12">
           {/* Info Column */}
@@ -610,20 +661,58 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
           <div className="md:col-span-6 p-6 md:p-7 flex flex-col justify-center space-y-4">
             {isAnnouncement ? (
               <div className="space-y-4 py-3">
-                <div className="rounded-2xl border border-purple-200 bg-purple-50/90 p-5 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-800 flex items-center justify-center mx-auto">
+                <div
+                  className={`rounded-2xl border p-5 text-center space-y-3 ${
+                    enrollState.isExpiredEnded
+                      ? 'border-rose-200 bg-rose-50/90'
+                      : 'border-purple-200 bg-purple-50/90'
+                  }`}
+                >
+                  <div
+                    className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                      enrollState.isExpiredEnded
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-purple-100 text-purple-800'
+                    }`}
+                  >
                     <Megaphone className="h-6 w-6" />
                   </div>
-                  <h3 className="text-lg font-extrabold text-purple-950">
-                    {lang === 'th'
+                  <h3
+                    className={`text-lg font-extrabold ${
+                      enrollState.isExpiredEnded ? 'text-rose-950' : 'text-purple-950'
+                    }`}
+                  >
+                    {enrollState.isExpiredEnded
+                      ? lang === 'th'
+                        ? 'ปิดรับสมัครสำหรับรอบนี้แล้ว'
+                        : lang === 'en'
+                        ? 'Registration Closed for This Cohort'
+                        : 'انتهى التسجيل للدفعة الحالية'
+                      : lang === 'th'
                       ? 'ประกาศหลักสูตร'
                       : lang === 'en'
                       ? 'Program Announcement'
                       : 'إعلان البرنامج'}
                   </h3>
-                  <p className="text-sm text-purple-950/90 leading-relaxed whitespace-pre-line">
-                    {customAnnouncementText}
-                  </p>
+                  {enrollState.isExpiredEnded && (
+                    <p className="text-xs font-bold text-rose-900">
+                      {lang === 'th'
+                        ? `รอบนี้เริ่มเมื่อวันที่ ${enrollState.parsedStartIsoDate} จึงปิดรับสมัครเรียบร้อยแล้ว`
+                        : lang === 'en'
+                        ? `This cohort started on ${enrollState.parsedStartIsoDate}, so enrollment is now closed.`
+                        : `بدأ هذا البرنامج في ${enrollState.parsedStartIsoDate}، وأُغلق باب التسجيل للدفعة الحالية.`}
+                    </p>
+                  )}
+                  {(!enrollState.isExpiredEnded ||
+                    Boolean(getLocalizedItemField(program, 'announcementMessage', lang))) && (
+                    <p
+                      className={`text-sm leading-relaxed whitespace-pre-line ${
+                        enrollState.isExpiredEnded ? 'text-rose-950/90' : 'text-purple-950/90'
+                      }`}
+                    >
+                      {customAnnouncementText}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-2">
@@ -660,9 +749,9 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
                     <div className="text-xs text-emerald-950 font-bold leading-snug">
                       {lang === 'th'
-                        ? 'ยังไม่มีรหัสผู้เรียน? สมัครเป็นผู้เรียนใหม่ได้ทันที'
+                        ? 'ยังไม่มีรหัสสมาชิก? สมัครเป็นสมาชิกใหม่ได้ทันที'
                         : lang === 'en'
-                        ? 'New student without an ID yet?'
+                        ? 'New subscriber without an ID yet?'
                         : 'مشترك جديد وليس لديك رقم اشتراك؟'}
                     </div>
                     <button
@@ -676,9 +765,9 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>
                         {lang === 'th'
-                          ? 'ลงทะเบียนผู้เรียนใหม่'
+                          ? 'ลงทะเบียนสมาชิกใหม่'
                           : lang === 'en'
-                          ? 'Register New Student'
+                          ? 'Register New Subscriber'
                           : 'سجّل كمشترك جديد الآن'}
                       </span>
                     </button>
@@ -693,7 +782,13 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                       <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950 leading-relaxed flex items-start gap-2">
                         <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                         <span>
-                          {lang === 'th'
+                          {enrollState.isExpiredWaitlist
+                            ? lang === 'th'
+                              ? `รอบนี้เริ่มเมื่อ ${enrollState.parsedStartIsoDate} แล้ว — คุณสามารถลงชื่อในรายชื่อรอสำหรับรอบถัดไปได้เลย`
+                              : lang === 'en'
+                              ? `This cohort began on ${enrollState.parsedStartIsoDate} — submit your request to join the Waitlist for the next cohort.`
+                              : `بدأ هذا الموعد في ${enrollState.parsedStartIsoDate} — يمكنك إرسال طلبك للانضمام في قائمة الانتظار للدفعة القادمة وسنتواصل معك.`
+                            : lang === 'th'
                             ? 'กลุ่มนี้เต็มแล้วในขณะนี้ — คุณสามารถส่งคำขอลงทะเบียนในรายชื่อรอ และเราจะติดต่อกลับทันทีที่มีที่นั่งว่าง'
                             : lang === 'en'
                             ? 'Seats in this cohort are currently full — submit your request to join the Waitlist and we will contact you soon.'

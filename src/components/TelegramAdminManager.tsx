@@ -687,7 +687,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                 {tgConfig.enabled ? 'مفعّل' : 'غير مفعّل'}
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
-                {activeUsersCount} / {tgUsers.length} طالب نشط
+                {activeUsersCount} / {tgUsers.length} مشترك نشط
               </span>
             </h2>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
@@ -886,7 +886,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-700">رسالة الترحيب عند ربط الطالب للبوت</label>
+              <label className="text-xs font-bold text-slate-700">رسالة الترحيب عند ربط المشترك للبوت</label>
               <textarea
                 rows={2}
                 value={tgConfig.welcomeMessage || ''}
@@ -929,7 +929,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                   }
                   className="w-4 h-4 rounded accent-sky-600"
                 />
-                <span>إشعار الطالب تلقائياً عند تصحيح واجب الفيديو</span>
+                <span>إشعار المشترك تلقائياً عند تصحيح واجب الفيديو</span>
               </label>
 
               <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
@@ -1019,7 +1019,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
             <div className="space-y-4">
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">
-                  تخصيص برقم الطالب للربط التلقائي (اختياري)
+                  تخصيص برقم المشترك للربط التلقائي (اختياري)
                 </label>
                 <input
                   type="text"
@@ -1042,7 +1042,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                 <div className="flex-1 min-w-0 w-full space-y-2.5 text-center sm:text-right">
                   <div className="text-xs font-extrabold text-slate-800">
                     {normalizeDigits(qrStudentId)
-                      ? `رابط ربط مباشر للطالب #${normalizeDigits(qrStudentId)}`
+                      ? `رابط ربط مباشر للمشترك #${normalizeDigits(qrStudentId)}`
                       : `الرابط المباشر لبوت تيليغرام (@${cleanBotUsername})`}
                   </div>
                   <div
@@ -1120,7 +1120,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                     </option>
                   )}
                   {tgUsers.length > 0 && (
-                    <optgroup label="إرسال لطالب محدد">
+                    <optgroup label="إرسال لمشترك محدد">
                       {tgUsers.map((u) => (
                         <option key={`${u.studentId}-${u.chatId}`} value={`CHAT:${u.chatId}`}>
                           {u.studentName} (ID: {u.studentId})
@@ -1134,7 +1134,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
               {targetValue === 'CUSTOM_CHAT' && (
                 <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 space-y-1.5">
                   <label className="block text-[11px] font-extrabold text-sky-900">
-                    أدخل Telegram Chat ID المستهدف (يمكن استخدام Chat ID المشرف أو الطالب للتجربة):
+                    أدخل Telegram Chat ID المستهدف (يمكن استخدام Chat ID المشرف أو المشترك للتجربة):
                   </label>
                   <input
                     type="text"
@@ -1149,14 +1149,14 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
 
               {targetValue === 'ALL' && activeUsersCount === 0 && (
                 <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 leading-relaxed">
-                  تنبيه: لا يوجد طلاب مربوطون في ورقة <code className="font-mono">تيليغرام_الطلاب</code> بعد. اطلب من الطالب فتح البوت عبر رابط QR وإرسال رقم اشتراكه، أو اختر «إرسال مباشر لـ Chat ID» للتجربة الفورية.
+                  تنبيه: لا يوجد مشتركون مربوطون في ورقة <code className="font-mono">تيليغرام_الطلاب</code> بعد. اطلب من المشترك فتح البوت عبر رابط QR وإرسال رقم اشتراكه، أو اختر «إرسال مباشر لـ Chat ID» للتجربة الفورية.
                 </div>
               )}
 
               {targetValue === 'SELECTED' && tgUsers.length > 0 && (
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 max-h-36 overflow-y-auto space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 pb-1 border-b border-slate-200">
-                    <span>اختر الطلاب المراد إرسال الإشعار لهم:</span>
+                    <span>اختر المشتركين المراد إرسال الإشعار لهم:</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1226,7 +1226,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                 rows={3}
                 value={messageText}
                 onChange={(e) => setMessageText(e.target.value)}
-                placeholder="اكتب نص الإشعار أو التذكير للطلاب (يدعم تنسيق <b>عريض</b>)..."
+                placeholder="اكتب نص الإشعار أو التذكير للمشتركين (يدعم تنسيق <b>عريض</b>)..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs"
               />
 
@@ -1259,7 +1259,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
                 <Users className="w-5 h-5 text-indigo-600" />
-                <span>الطلاب المربوطون ({tgUsers.length})</span>
+                <span>المشتركون المربوطون ({tgUsers.length})</span>
               </h3>
 
               <button
@@ -1268,7 +1268,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                 className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>{showManualLink ? 'إغلاق الربط اليدوي' : 'ربط طالب يدوياً'}</span>
+                <span>{showManualLink ? 'إغلاق الربط اليدوي' : 'ربط مشترك يدوياً'}</span>
               </button>
             </div>
 
@@ -1277,7 +1277,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                 onSubmit={handleManualLinkSubmit}
                 className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-3"
               >
-                <div className="text-xs font-extrabold text-indigo-900">ربط أو تحديث طالب يدوياً</div>
+                <div className="text-xs font-extrabold text-indigo-900">ربط أو تحديث مشترك يدوياً</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
                     type="text"
@@ -1291,7 +1291,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                     type="text"
                     value={manualName}
                     onChange={(e) => setManualName(e.target.value)}
-                    placeholder="اسم الطالب"
+                    placeholder="اسم المشترك"
                     className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
                   />
                   <input
@@ -1317,7 +1317,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                   disabled={savingManual}
                   className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
                 >
-                  {savingManual ? 'جاري الحفظ...' : 'حفظ وربط الطالب'}
+                  {savingManual ? 'جاري الحفظ...' : 'حفظ وربط المشترك'}
                 </button>
               </form>
             )}
@@ -1335,7 +1335,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
 
             {filteredUsers.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">
-                لا يوجد طلاب مربوطون في ورقة «تيليغرام_الطلاب» حتى الآن.
+                لا يوجد مشتركون مربوطون في ورقة «تيليغرام_الطلاب» حتى الآن.
               </div>
             ) : (
               <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
@@ -1359,7 +1359,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-extrabold text-xs text-slate-900 truncate">
-                            {u.studentName || `طالب #${u.studentId}`}
+                            {u.studentName || `مشترك #${u.studentId}`}
                           </span>
                           <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-amber-300 font-mono text-[10px] font-bold">
                             #{u.studentId}
@@ -1377,7 +1377,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleToggleUserNotify(u)}
-                          title={enabled ? 'إيقاف الإشعارات لهذا الطالب' : 'تفعيل الإشعارات'}
+                          title={enabled ? 'إيقاف الإشعارات لهذا المشترك' : 'تفعيل الإشعارات'}
                           className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
                             enabled
                               ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
@@ -1391,7 +1391,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                         <button
                           type="button"
                           onClick={() => setTargetValue(`CHAT:${u.chatId}`)}
-                          title="إرسال رسالة مباشرة لهذا الطالب"
+                          title="إرسال رسالة مباشرة لهذا المشترك"
                           className="p-1.5 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-slate-200 cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
@@ -1401,7 +1401,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => copyText(key, deepLink)}
-                            title="نسخ رابط الربط السريع للطالب"
+                            title="نسخ رابط الربط السريع للمشترك"
                             className="p-1.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 cursor-pointer"
                           >
                             {copiedKey === key ? (
@@ -1459,7 +1459,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                التحكم الكامل في رسائل تيليغرام التلقائية (الطلاب والإدارة)
+                التحكم الكامل في رسائل تيليغرام التلقائية (المشتركين والإدارة)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                 خصّص نص كل إشعار أو فعّله/عطّله لكل حدث تلقائي — انقر على أي متغير لإدراجه، ثم اضغط «حفظ جميع القوالب».
@@ -1474,7 +1474,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                   { id: 'all', label: `الكل (${TELEGRAM_TEMPLATE_META.length})` },
                   {
                     id: 'student',
-                    label: `رسائل الطلاب (${TELEGRAM_TEMPLATE_META.filter((m) => m.audience === 'student').length})`,
+                    label: `رسائل المشتركين (${TELEGRAM_TEMPLATE_META.filter((m) => m.audience === 'student').length})`,
                   },
                   {
                     id: 'admin',
@@ -1551,7 +1551,7 @@ export const TelegramAdminManager: React.FC<TelegramAdminManagerProps> = ({
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
-                        {isStudentTpl ? 'للطالب' : 'للإدارة'}
+                        {isStudentTpl ? 'للمشترك' : 'للإدارة'}
                       </span>
                       <span className="text-xs sm:text-sm font-extrabold text-slate-900">
                         {meta.labelAr}

@@ -47,14 +47,14 @@ export const UnifiedAccessModal: React.FC<UnifiedAccessModalProps> = ({
     currentLang === 'en'
       ? 'Start immediately with Phase 1 introductory access & get your ID'
       : currentLang === 'th'
-      ? 'รับรหัสผู้เรียนทันทีและเริ่มต้นในส่วนแนะนำเบื้องต้น'
+      ? 'รับรหัสสมาชิกทันทีและเริ่มต้นในส่วนแนะนำเบื้องต้น'
       : 'أنشئ رقم التسجيل الخاص بك فوراً وادخل للقسم التمهيدي';
 
   const loginHint =
     currentLang === 'en'
-      ? 'Sign in with your Name & Student ID to enter your workspace'
+      ? 'Sign in with your Name & Subscriber ID to enter your workspace'
       : currentLang === 'th'
-      ? 'เข้าสู่ระบบด้วยชื่อและรหัสผู้เรียนของคุณ'
+      ? 'เข้าสู่ระบบด้วยชื่อและรหัสสมาชิกของคุณ'
       : 'سجّل الدخول بالاسم ورقم التسجيل (ID) لمتابعة دروسك';
 
   return (

@@ -14,6 +14,7 @@ import {
   GraduationCap,
   Languages,
   LayoutDashboard,
+  Link2,
   Loader2,
   MapPin,
   Package,
@@ -36,6 +37,7 @@ import type {
   PortalProgramEnrollmentMode,
   PortalProgramFilterRule,
   PortalProgramFilterTab,
+  PortalProgramPostStartAction,
   PortalPublicData,
   ProgramRequestRecord,
   StoreBanner,
@@ -58,10 +60,13 @@ import {
 import {
   DEFAULT_PORTAL_UI_TEXTS,
   DEFAULT_PROGRAM_FILTER_TABS,
+  buildProgramShareUrl,
   formatProgramDurationByLang,
   getAvailableProgramCardColors,
   getProgramEnrollmentState,
+  getTodayLocalYmd,
   isHexColorDark,
+  parseProgramStartIsoDate,
   resolveProgramCardVisuals,
   savePortalDataToSheets,
   suggestAccentForBgHex,
@@ -133,6 +138,13 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ success: boolean; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTextWithFeedback = (key: string, text: string) => {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    }).catch(() => {});
+  };
 
   // Products state
   const [productQuery, setProductQuery] = useState('');
@@ -474,6 +486,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     const updatedCard: PortalContentItem = {
       ...editingProgCard,
       section: 'programs',
+      slug: (editingProgCard.slug || editingProgCard.id || '').trim(),
       price: parsedPrice,
       compareAtPrice: parsedCompare && parsedCompare > 0 ? parsedCompare : null,
       targetClassroomName: selectedClsObj?.name || editingProgCard.targetClassroomName || undefined,
@@ -482,6 +495,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       seatsLeft: computedSeatsLeft,
       showSeats: editingProgCard.showSeats !== false,
       enrollmentMode: editingProgCard.enrollmentMode || 'open',
+      postStartAction: editingProgCard.postStartAction || 'announcement_ended',
       announcementMessage: editingProgCard.announcementMessage?.trim() || undefined,
       announcementMessageEn: editingProgCard.announcementMessageEn?.trim() || undefined,
       announcementMessageTh: editingProgCard.announcementMessageTh?.trim() || undefined,
@@ -808,7 +822,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     if (status === 'approved' && !chosenProgId) {
       setBanner({
         success: false,
-        text: 'يرجى تحديد البرنامج الدراسي من قائمة الجدول قبل الاعتماد حتى يتم تفعيل حساب الطالب عليه.',
+        text: 'يرجى تحديد البرنامج الدراسي من قائمة الجدول قبل الاعتماد حتى يتم تفعيل حساب المشترك عليه.',
       });
       return;
     }
@@ -1539,6 +1553,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     seatsLeft: 30,
                     showSeats: true,
                     enrollmentMode: 'open',
+                    postStartAction: 'announcement_ended',
                     announcementMessage: '',
                     filterTabIds: [],
                     syllabus: [],
@@ -1615,14 +1630,18 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/85 text-slate-800 border border-slate-300/60">
                             {colorInfo.label}
                           </span>
-                          {enrollState.isAnnouncement && (
+                          {enrollState.isExpiredEnded ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-100 text-rose-900 border border-rose-300">
+                              انتهى التسجيل (تجاوز تاريخ البدء)
+                            </span>
+                          ) : enrollState.isAnnouncement ? (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
                               إعلان فقط (بدون تسجيل)
                             </span>
-                          )}
+                          ) : null}
                           {enrollState.isWaitlist && (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-200 text-amber-950 border border-amber-400">
-                              قائمة انتظار
+                              {enrollState.isExpiredWaitlist ? 'انتظار (بعد تاريخ البدء)' : 'قائمة انتظار'}
                             </span>
                           )}
                           {prog.showSeats === false && (
@@ -1685,6 +1704,24 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
+                            onClick={() => copyTextWithFeedback(`prog_${prog.id}`, buildProgramShareUrl(prog))}
+                            className="px-2 py-1.5 rounded-xl bg-white border border-slate-300 hover:border-sky-600 text-[11px] font-bold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                            title="نسخ الرابط المباشر للبرنامج"
+                          >
+                            {copiedKey === `prog_${prog.id}` ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                <span className="text-emerald-800">تم النسخ</span>
+                              </>
+                            ) : (
+                              <>
+                                <Link2 className="w-3.5 h-3.5 text-sky-700" />
+                                <span>رابط</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
                               const initTotal = prog.seatsTotal ?? 30;
                               setIsAddingNewProg(false);
@@ -1697,10 +1734,12 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               setEditingProgOrigSeatsTotal(initTotal);
                               setEditingProgCard({
                                 ...prog,
+                                slug: prog.slug || prog.id,
                                 showOnHome: prog.showOnHome !== false,
                                 showInStore: prog.showInStore !== false,
                                 showSeats: prog.showSeats !== false,
                                 enrollmentMode: prog.enrollmentMode || 'open',
+                                postStartAction: prog.postStartAction || 'announcement_ended',
                                 announcementMessage: prog.announcementMessage || '',
                                 cardColorTheme: prog.cardColorTheme || 'white',
                                 price: prog.price ?? 0,
@@ -1824,10 +1863,25 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-slate-600 flex flex-wrap gap-3">
+                          <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
                             <span>البرنامج: <strong>{req.targetProgramTitle}</strong></span>
+                            {req.phone && (
+                              <span dir="ltr" className="font-mono text-emerald-900 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                📱 {req.phone}
+                              </span>
+                            )}
+                            {req.telegramUsername && (
+                              <span dir="ltr" className="font-mono text-sky-900 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
+                                @{req.telegramUsername.replace(/^@/, '')}
+                              </span>
+                            )}
+                            {req.email && (
+                              <span dir="ltr" className="font-mono text-slate-700 bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                ✉️ {req.email}
+                              </span>
+                            )}
                             {req.studentNote && (
-                              <span className="text-slate-700">ملاحظة الطالب: {req.studentNote}</span>
+                              <span className="text-slate-700">ملاحظة المشترك: {req.studentNote}</span>
                             )}
                           </div>
                         </div>
@@ -1896,7 +1950,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               onRefreshProgramRequests();
                             }}
                             className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-700 cursor-pointer"
-                            title="حذف الطلب (يتيح للطالب إعادة التقديم)"
+                            title="حذف الطلب (يتيح للمشترك إعادة التقديم)"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -3106,7 +3160,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">الفصل المرتبط (يدخل الطالب إليه تلقائياً)</label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">الفصل المرتبط (يدخل المشترك إليه تلقائياً)</label>
                   <select
                     disabled={!editingProgCard.targetProgramId}
                     value={editingProgCard.targetClassroomId || ''}
@@ -3307,6 +3361,114 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       )}
                     </>
                   )}
+                </div>
+              </div>
+
+              {/* Post-Start-Date Behavior + Direct Shareable Link */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-xs font-extrabold text-slate-800">
+                      بعد تاريخ البدء (من اليوم التالي لتاريخ البدء المحدد)
+                    </label>
+                    {(() => {
+                      const iso = parseProgramStartIsoDate(editingProgCard.startDate);
+                      if (!iso) {
+                        return (
+                          <span className="text-[10px] text-slate-500">
+                            يعمل مع تواريخ YYYY-MM-DD
+                          </span>
+                        );
+                      }
+                      const expired = getTodayLocalYmd() > iso;
+                      return (
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                            expired
+                              ? 'bg-rose-100 text-rose-900'
+                              : 'bg-emerald-100 text-emerald-900'
+                          }`}
+                        >
+                          {expired ? `انتهى (${iso})` : `ساري حتى (${iso})`}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'announcement_ended', title: 'إغلاق (انتهى التسجيل)' },
+                        { id: 'waitlist_next', title: 'تحويل لقائمة انتظار' },
+                        { id: 'keep_open', title: 'إبقاء التسجيل مفتوحاً' },
+                      ] as { id: PortalProgramPostStartAction; title: string }[]
+                    ).map((opt) => {
+                      const active = (editingProgCard.postStartAction || 'announcement_ended') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setEditingProgCard({ ...editingProgCard, postStartAction: opt.id })
+                          }
+                          className={`px-2.5 py-2 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                            active
+                              ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-slate-800">
+                      رابط البرنامج المباشر (يفتح تفاصيل البطاقة فوراً)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyTextWithFeedback('modal_prog_link', buildProgramShareUrl(editingProgCard))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === 'modal_prog_link' ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>تم النسخ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>نسخ الرابط</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      dir="ltr"
+                      value={editingProgCard.slug || ''}
+                      onChange={(e) =>
+                        setEditingProgCard({
+                          ...editingProgCard,
+                          slug: e.target.value.replace(/\s+/g, '-'),
+                        })
+                      }
+                      placeholder={editingProgCard.id}
+                      className="w-36 shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                      title="المعرّف المختصر للرابط"
+                    />
+                    <div
+                      dir="ltr"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-mono text-slate-600 truncate select-all"
+                    >
+                      {buildProgramShareUrl(editingProgCard)}
+                    </div>
+                  </div>
                 </div>
               </div>
 

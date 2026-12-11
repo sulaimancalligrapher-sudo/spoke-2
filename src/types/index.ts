@@ -647,6 +647,7 @@ export interface PortalCustomCardColor {
 }
 
 export type PortalProgramEnrollmentMode = 'open' | 'announcement' | 'waitlist';
+export type PortalProgramPostStartAction = 'announcement_ended' | 'waitlist_next' | 'keep_open';
 export type PortalProgramDurationUnit = 'days' | 'weeks' | 'months';
 export type PortalProgramFilterRule =
   | 'all'
@@ -733,6 +734,7 @@ export interface PortalContentItem {
   seatsLeft?: number;
   showSeats?: boolean;
   enrollmentMode?: PortalProgramEnrollmentMode;
+  postStartAction?: PortalProgramPostStartAction;
   announcementMessage?: string;
   announcementMessageEn?: string;
   announcementMessageTh?: string;
@@ -874,6 +876,7 @@ export interface ProgramRequestRecord {
   // بيانات إضافية عند التسجيل من المتجر (مدفوع أو مجاني)
   phone?: string;
   telegramUsername?: string;
+  email?: string;
   paymentMethod?: 'cod' | 'bank_transfer' | 'free';
   bankReference?: string;
   pricePaid?: number;

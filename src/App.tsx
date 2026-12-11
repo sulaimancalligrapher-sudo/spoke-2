@@ -61,7 +61,7 @@ import { PublicPortalView } from './components/PublicPortalView';
 import { StorePortalShell } from './components/store/StorePortalShell';
 import { PortalRegistrationModal } from './components/PortalRegistrationModal';
 import { UnifiedAccessModal } from './components/UnifiedAccessModal';
-import { ProgramRequestModal } from './components/ProgramRequestModal';
+import { StoreProgramModal } from './components/store/StoreProgramModal';
 import { MarkingWorkspace } from './components/marking/MarkingWorkspace';
 import { StudentCorrectionsModal } from './components/marking/StudentCorrectionsModal';
 import { StudentBagDownloadPortal } from './components/StudentBagDownloadPortal';
@@ -78,11 +78,14 @@ import {
   getLocalizedPortalSetting,
 } from './utils/portalSheets';
 import {
+  DEFAULT_STORE_SETTINGS,
   fetchStoreDataFromSheets,
   getLocalStoreCart,
   getLocalStoreData,
+  saveLocalStoreCart,
   saveLocalStoreData,
 } from './utils/storeSheets';
+import { getStoreUiText } from './utils/storeI18n';
 import {
   AttendanceRecord,
   CourseScheduleData,
@@ -1144,6 +1147,8 @@ export default function App() {
           if (qp) slugFromUrl = qp.trim();
         }
         if (slugFromUrl) {
+          setStoreRouteMode('none');
+          setIsPortalPreview(true);
           handledProgramSlugRef.current = null;
           setHighlightedProgramSlug(slugFromUrl);
         }
@@ -1169,17 +1174,16 @@ export default function App() {
     if (!matched) return;
 
     handledProgramSlugRef.current = highlightedProgramSlug;
+    setStoreRouteMode('none');
+    setIsUnifiedAccessOpen(false);
+    setIsRegistrationModalOpen(false);
+    setIsLoginModalOpen(false);
     window.setTimeout(() => {
       const el = document.getElementById(`portal-prog-${matched.slug || matched.id}`);
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 150);
 
-    if (matched.actionType === 'open_register') {
-      setRegistrationPreselectedProgram(matched.title);
-      setIsRegistrationModalOpen(true);
-    } else if (matched.actionType !== 'none') {
-      setActiveProgramRequestItem(matched);
-    }
+    setActiveProgramRequestItem(matched);
   }, [highlightedProgramSlug, portalData.items]);
 
   // Load from local storage
@@ -3435,33 +3439,55 @@ export default function App() {
           }}
         />
 
-        <ProgramRequestModal
-          isOpen={Boolean(activeProgramRequestItem)}
-          onClose={() => {
-            setActiveProgramRequestItem(null);
-            if (window.location.hash.toLowerCase().startsWith('#program=')) {
-              window.history.replaceState(null, '', window.location.pathname + window.location.search);
-              setHighlightedProgramSlug(undefined);
-              handledProgramSlugRef.current = null;
-            }
-          }}
-          programItem={activeProgramRequestItem}
-          webhookUrl={sheetsConfig.webhookUrl}
-          currentLang={currentLang}
-          onSwitchToRegister={(prefillName, progTitle) => {
-            setActiveProgramRequestItem(null);
-            setRegistrationPrefilledName(prefillName);
-            setRegistrationPreselectedProgram(progTitle);
-            setIsRegistrationModalOpen(true);
-          }}
-          onEnterStudentWorkspace={(student) => {
-            setActiveProgramRequestItem(null);
-            setIsPortalPreview(false);
-            setStoreRouteMode('none');
-            setCurrentView('landing');
-            handleLoginSuccess(student);
-          }}
-        />
+        {activeProgramRequestItem && (
+          <StoreProgramModal
+            program={activeProgramRequestItem}
+            settings={storeData?.settings || DEFAULT_STORE_SETTINGS}
+            recommendedProducts={(storeData?.products || []).filter(
+              (p) =>
+                p.is_active &&
+                Array.isArray(activeProgramRequestItem.recommendedProductIds) &&
+                activeProgramRequestItem.recommendedProductIds.includes(p.id)
+            )}
+            botUsername={portalData.settings.telegramBotUsername || getSavedPortalBotUsername()}
+            webhookUrl={sheetsConfig.webhookUrl}
+            lang={currentLang}
+            source="portal"
+            onAddToCart={(prod) => {
+              if (prod.stock <= 0) return;
+              const chosenVariant =
+                prod.variants && prod.variants.length > 0 ? prod.variants[0].label : '';
+              const key = `${prod.id}::${chosenVariant}`;
+              const existingCart = getLocalStoreCart();
+              const existing = existingCart.find((x) => x.key === key);
+              const nextCart = existing
+                ? existingCart.map((x) =>
+                    x.key === key ? { ...x, qty: Math.min(prod.stock, x.qty + 1) } : x
+                  )
+                : [...existingCart, { key, product: prod, variant: chosenVariant, qty: 1 }];
+              saveLocalStoreCart(nextCart);
+              setActiveProgramRequestItem(null);
+              setStoreEntryToast(
+                getStoreUiText(storeData?.settings || DEFAULT_STORE_SETTINGS, 'toast_added', currentLang)
+              );
+              setStoreRouteMode('store');
+            }}
+            onEnrolled={() => {}}
+            onOpenStage1Onboarding={(programTitle) => {
+              setActiveProgramRequestItem(null);
+              setRegistrationPreselectedProgram(programTitle);
+              setIsRegistrationModalOpen(true);
+            }}
+            onClose={() => {
+              setActiveProgramRequestItem(null);
+              if (window.location.hash.toLowerCase().startsWith('#program=')) {
+                window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                setHighlightedProgramSlug(undefined);
+                handledProgramSlugRef.current = null;
+              }
+            }}
+          />
+        )}
 
         <StudentLoginModal
           isOpen={isLoginModalOpen}

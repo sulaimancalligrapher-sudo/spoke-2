@@ -824,12 +824,17 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
             : currentLang === 'en'
             ? 'Waitlist'
             : 'قائمة انتظار';
-        const announcementBadgeLabel =
-          currentLang === 'th'
-            ? 'ประกาศเท่านั้น'
+        const announcementBadgeLabel = enrollState.isExpiredEnded
+          ? currentLang === 'th'
+            ? 'ปิดรับสมัครแล้ว'
             : currentLang === 'en'
-            ? 'Announcement'
-            : 'إعلان فقط';
+            ? 'Ended'
+            : 'انتهى التسجيل'
+          : currentLang === 'th'
+          ? 'ประกาศเท่านั้น'
+          : currentLang === 'en'
+          ? 'Announcement'
+          : 'إعلان فقط';
 
         return (
           <article
@@ -859,7 +864,13 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                     {badgeText}
                   </span>
                   {enrollState.isAnnouncement && (
-                    <span className="px-2 py-0.5 rounded-lg border border-purple-300 bg-purple-100 text-purple-900">
+                    <span
+                      className={`px-2 py-0.5 rounded-lg border ${
+                        enrollState.isExpiredEnded
+                          ? 'border-rose-300 bg-rose-100 text-rose-900'
+                          : 'border-purple-300 bg-purple-100 text-purple-900'
+                      }`}
+                    >
                       {announcementBadgeLabel}
                     </span>
                   )}

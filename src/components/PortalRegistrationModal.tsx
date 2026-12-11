@@ -90,7 +90,7 @@ const REG_UI = {
     camConfirm: 'اعتماد ورفع الصورة',
     camSnap: 'التقاط الآن',
     camSwitch: 'تبديل الكاميرا',
-    langLabel: 'لغة واجهة الطالب والتقارير المفضلة (PDF / البريد / تيليغرام)',
+    langLabel: 'لغة واجهة المشترك والتقارير المفضلة (PDF / البريد / تيليغرام)',
   },
   en: {
     title: 'Academy Registration Application',
@@ -106,7 +106,7 @@ const REG_UI = {
     removeFile: 'Remove',
     submitBtn: 'Submit Registration & Generate ID',
     submittingBtn: 'Submitting & sending notifications...',
-    haveAccount: 'Already have a Student ID? Sign In',
+    haveAccount: 'Already have a Subscriber ID? Sign In',
     successBadge: 'Registration Complete — Stage 1',
     successTitle: 'Welcome! Your introductory account is ready',
     successSubtitle:
@@ -128,11 +128,11 @@ const REG_UI = {
     camConfirm: 'Use Photo',
     camSnap: 'Capture',
     camSwitch: 'Switch Camera',
-    langLabel: 'Preferred Student Language (Reports, Certificates, Email & Telegram)',
+    langLabel: 'Preferred Subscriber Language (Reports, Certificates, Email & Telegram)',
   },
   th: {
     title: 'แบบฟอร์มสมัครเรียนและลงทะเบียน',
-    subtitle: 'กรอกข้อมูลเพื่อรับรหัสผู้เรียนและเข้าสู่หน้าทดลองเบื้องต้นได้ทันที',
+    subtitle: 'กรอกข้อมูลเพื่อรับรหัสสมาชิกและเข้าสู่หน้าทดลองเบื้องต้นได้ทันที',
     required: 'จำเป็น',
     optional: 'ไม่บังคับ',
     guideLink: 'คำแนะนำ',

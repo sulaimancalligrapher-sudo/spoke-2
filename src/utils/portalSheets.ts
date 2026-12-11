@@ -6,6 +6,7 @@ import {
   PortalProgramDurationUnit,
   PortalProgramEnrollmentMode,
   PortalProgramFilterTab,
+  PortalProgramPostStartAction,
   PortalPublicData,
   PortalSectionConfig,
   PortalSettingsConfig,
@@ -96,8 +97,8 @@ export const DEFAULT_PORTAL_UI_TEXTS: Record<string, PortalUiTextEntry> = {
   unified_auth_title: { ar: 'مرحباً بك في بوابة المنصة', en: 'Welcome to the Academy Portal', th: 'ยินดีต้อนรับสู่พอร์ทัลสถาบัน', visible: true },
   unified_auth_subtitle: {
     ar: 'اختر تسجيل مشترك جديد للبدء الفوري بالمرحلة التمهيدية، أو دخول المشتركين إذا كان لديك رقم تسجيل (ID).',
-    en: 'Choose New Subscriber Registration to start immediately, or Subscriber Sign In if you already have a Student ID.',
-    th: 'เลือกสมัครสมาชิกใหม่เพื่อเริ่มทันที หรือเข้าสู่ระบบผู้เรียนหากคุณมีรหัสผู้เรียนแล้ว',
+    en: 'Choose New Subscriber Registration to start immediately, or Subscriber Sign In if you already have a Subscriber ID.',
+    th: 'เลือกสมัครสมาชิกใหม่เพื่อเริ่มทันที หรือเข้าสู่ระบบสมาชิกหากคุณมีรหัสสมาชิกแล้ว',
     visible: true,
   },
   unified_auth_register_btn: { ar: 'تسجيل مشترك جديد', en: 'New Subscriber Registration', th: 'สมัครสมาชิกใหม่', visible: true },
@@ -493,6 +494,33 @@ export function resolveProgramCardVisuals(
   };
 }
 
+export function getTodayLocalYmd(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseProgramStartIsoDate(raw?: string): string | null {
+  const normalized = normalizeDigits(String(raw || '')).trim().replace(/\//g, '-');
+  const m = normalized.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(year, month - 1, day);
+  if (
+    check.getFullYear() !== year ||
+    check.getMonth() !== month - 1 ||
+    check.getDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 export interface ProgramEnrollmentState {
   mode: PortalProgramEnrollmentMode;
   showSeats: boolean;
@@ -500,6 +528,10 @@ export interface ProgramEnrollmentState {
   isAnnouncement: boolean;
   isWaitlist: boolean;
   isFullWaitlist: boolean;
+  isExpiredEnded: boolean;
+  isExpiredWaitlist: boolean;
+  parsedStartIsoDate?: string;
+  postStartAction: PortalProgramPostStartAction;
 }
 
 export function getProgramEnrollmentState(prog: PortalContentItem): ProgramEnrollmentState {
@@ -510,13 +542,26 @@ export function getProgramEnrollmentState(prog: PortalContentItem): ProgramEnrol
       : prog.seatsTotal !== undefined
       ? Math.max(0, Number(prog.seatsTotal) || 0)
       : 15;
-  const isAnnouncement = prog.enrollmentMode === 'announcement';
+  const parsedStartIsoDate = parseProgramStartIsoDate(prog.startDate) || undefined;
+  const postStartAction: PortalProgramPostStartAction =
+    prog.postStartAction === 'waitlist_next' || prog.postStartAction === 'keep_open'
+      ? prog.postStartAction
+      : 'announcement_ended';
+
+  const isAfterStartDate = Boolean(parsedStartIsoDate && getTodayLocalYmd() > parsedStartIsoDate);
+  const isManualAnnouncement = prog.enrollmentMode === 'announcement';
+  const isExpiredEnded =
+    !isManualAnnouncement && isAfterStartDate && postStartAction === 'announcement_ended';
+  const isExpiredWaitlist =
+    !isManualAnnouncement && isAfterStartDate && postStartAction === 'waitlist_next';
+
+  const isAnnouncement = isManualAnnouncement || isExpiredEnded;
   // عندما يكون showSeats === false يصبح التسجيل مفتوحاً بلا حد ولا يتحول تلقائياً لقائمة انتظار عند نفاد المقاعد
   const isFullWaitlist = !isAnnouncement && showSeats && seatsLeft <= 0;
   const isExplicitWaitlist = !isAnnouncement && prog.enrollmentMode === 'waitlist';
   const mode: PortalProgramEnrollmentMode = isAnnouncement
     ? 'announcement'
-    : isExplicitWaitlist || isFullWaitlist
+    : isExplicitWaitlist || isExpiredWaitlist || isFullWaitlist
     ? 'waitlist'
     : 'open';
 
@@ -527,6 +572,10 @@ export function getProgramEnrollmentState(prog: PortalContentItem): ProgramEnrol
     isAnnouncement,
     isWaitlist: mode === 'waitlist',
     isFullWaitlist,
+    isExpiredEnded,
+    isExpiredWaitlist,
+    parsedStartIsoDate,
+    postStartAction,
   };
 }
 
@@ -722,7 +771,7 @@ export const DEFAULT_PORTAL_ITEMS: PortalContentItem[] = [
     titleEn: 'Calligrapher Tools & Studio',
     titleTh: 'อุปกรณ์และสตูดิโอฝึกหัด',
     subtitle: 'أقلام القصب والحبر والورق المصقول',
-    description: 'تهيئة الطالب لاختيار الأدوات المناسبة وضبط الجلسة والزاوية الصحيحة للكتابة.',
+    description: 'تهيئة المشترك لاختيار الأدوات المناسبة وضبط الجلسة والزاوية الصحيحة للكتابة.',
     mediaUrl: heroCalligraphyImg,
     galleryImages: [heroCalligraphyImg, aboutStudioImg],
     badgeText: 'أدوات وورش',
@@ -750,7 +799,7 @@ export const DEFAULT_PORTAL_ITEMS: PortalContentItem[] = [
 export const DEFAULT_REGISTRATION_QUESTIONS: RegistrationQuestion[] = [
   {
     id: 'q_full_name',
-    label: 'الاسم الكامل للطالب / المشترك',
+    label: 'الاسم الكامل للمشترك',
     labelEn: 'Full Name',
     labelTh: 'ชื่อ-นามสกุล',
     type: 'text',
@@ -988,7 +1037,7 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       metaSecondaryEn: it.metaSecondaryEn ? String(it.metaSecondaryEn).trim() : undefined,
       metaSecondaryTh: it.metaSecondaryTh ? String(it.metaSecondaryTh).trim() : undefined,
       actionType: it.actionType || defaultAction,
-      slug: it.slug ? String(it.slug).trim() : undefined,
+      slug: it.slug ? String(it.slug).trim() : (it.section === 'programs' ? String(it.id || `pitem_${idx + 1}`).trim() : undefined),
       targetProgramId: it.targetProgramId ? String(it.targetProgramId).trim() : undefined,
       targetClassroomId: it.targetClassroomId ? String(it.targetClassroomId).trim() : undefined,
       targetClassroomName: it.targetClassroomName ? String(it.targetClassroomName).trim() : undefined,
@@ -1021,6 +1070,12 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
       enrollmentMode:
         it.enrollmentMode === 'announcement' || it.enrollmentMode === 'waitlist' ? it.enrollmentMode : 'open',
+      postStartAction:
+        it.postStartAction === 'waitlist_next' || it.postStartAction === 'keep_open'
+          ? it.postStartAction
+          : it.postStartAction === 'announcement_ended'
+          ? 'announcement_ended'
+          : undefined,
       announcementMessage: it.announcementMessage ? String(it.announcementMessage).trim() : undefined,
       announcementMessageEn: it.announcementMessageEn ? String(it.announcementMessageEn).trim() : undefined,
       announcementMessageTh: it.announcementMessageTh ? String(it.announcementMessageTh).trim() : undefined,
@@ -1397,6 +1452,7 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
                   durationUnit: srvItem.durationUnit || loc.durationUnit,
                   showSeats: loc.showSeats !== undefined ? loc.showSeats : srvItem.showSeats,
                   enrollmentMode: loc.enrollmentMode || srvItem.enrollmentMode,
+                  postStartAction: srvItem.postStartAction || loc.postStartAction,
                   announcementMessage: loc.announcementMessage || srvItem.announcementMessage,
                   announcementMessageEn: loc.announcementMessageEn || srvItem.announcementMessageEn,
                   announcementMessageTh: loc.announcementMessageTh || srvItem.announcementMessageTh,
