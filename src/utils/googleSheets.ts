@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbw6wSHWWxMxgqIjhsBOPnSjbB_YWLXYPj1p0YS2lQFS-Kp9WKrt6lUEgEk4CAx8SeUHRA/exec';
+  'https://script.google.com/macros/s/AKfycby22EeYCkdQW-hmw3Tq6wj4JdfiYNeg_8CSgff26WJLXc7elh9ZySsd7hsAe2URmUV_GA/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -8581,6 +8581,7 @@ function readCourseScheduleGS(ss) {
   var settings = { lockFutureDays: true, courseTitle: "جدول الدورة اليومي" };
   var programs = [];
   var classrooms = [];
+  var customSchedules = [];
 
   if (gSheet && gSheet.getLastRow() > 1) {
     var gRows = gSheet.getRange(2, 1, gSheet.getLastRow() - 1, Math.max(6, gSheet.getLastColumn())).getValues();
@@ -8619,6 +8620,9 @@ function readCourseScheduleGS(ss) {
             if (Array.isArray(parsedSettings.classrooms)) {
               classrooms = parsedSettings.classrooms;
             }
+            if (Array.isArray(parsedSettings.customSchedules)) {
+              customSchedules = parsedSettings.customSchedules;
+            }
             settingsLoaded = true;
           }
         } catch (se) {}
@@ -8653,7 +8657,7 @@ function readCourseScheduleGS(ss) {
     }
   }
 
-  return { groups: groups, days: days, settings: settings, programs: programs, classrooms: classrooms };
+  return { groups: groups, days: days, settings: settings, programs: programs, classrooms: classrooms, customSchedules: customSchedules };
 }
 
 function writeCourseScheduleGS(ss, payload) {
@@ -8663,6 +8667,7 @@ function writeCourseScheduleGS(ss, payload) {
   var days = Array.isArray(payload.days) ? payload.days : [];
   var programs = Array.isArray(payload.programs) ? payload.programs : (payload.settings && Array.isArray(payload.settings.programs) ? payload.settings.programs : []);
   var classrooms = Array.isArray(payload.classrooms) ? payload.classrooms : (payload.settings && Array.isArray(payload.settings.classrooms) ? payload.settings.classrooms : []);
+  var customSchedules = Array.isArray(payload.customSchedules) ? payload.customSchedules : (payload.settings && Array.isArray(payload.settings.customSchedules) ? payload.settings.customSchedules : []);
   var settings = payload.settings || { lockFutureDays: true, courseTitle: "جدول الدورة اليومي" };
   var settingsPayload = {
     lockFutureDays: settings.lockFutureDays !== undefined ? Boolean(settings.lockFutureDays) : true,
@@ -8686,7 +8691,8 @@ function writeCourseScheduleGS(ss, payload) {
     defaultLiveUrl: String(settings.defaultLiveUrl || ""),
     defaultClassroomLocation: String(settings.defaultClassroomLocation || ""),
     programs: programs,
-    classrooms: classrooms
+    classrooms: classrooms,
+    customSchedules: customSchedules
   };
 
   if (gSheet.getLastRow() > 1) {
@@ -8861,6 +8867,18 @@ function runAttendanceSchedulerGS(ss, overrideNow) {
     }
   }
   var allClassrooms = Array.isArray(sched.classrooms) ? sched.classrooms : [];
+  var allCustomSchedules = Array.isArray(sched.customSchedules) ? sched.customSchedules : [];
+  var customStudentByProgAndId = {};
+  for (var csi = 0; csi < allCustomSchedules.length; csi++) {
+    var cp = allCustomSchedules[csi];
+    if (!cp || cp.enabled === false) continue;
+    var cpProgId = String(cp.programId || defaultProgId).trim() || defaultProgId;
+    var cpSids = Array.isArray(cp.studentIds) ? cp.studentIds : [];
+    for (var csj = 0; csj < cpSids.length; csj++) {
+      var nSid = normRegDigitsGS(cpSids[csj]);
+      if (nSid) customStudentByProgAndId[cpProgId + "_" + nSid] = true;
+    }
+  }
   var allRegs = readAllRegistrantsGS(getIDRegistrantsSheet(ss));
   var attSheet = getAttendanceSheetGS(ss);
   var scriptProps = PropertiesService.getScriptProperties();
@@ -8945,13 +8963,14 @@ function runAttendanceSchedulerGS(ss, overrideNow) {
         sessionTitle = gNames.length > 0 ? gNames.join(" + ") : "حصة اليوم";
       }
 
-      // المشتركون التابعون لهذا البرنامج وهذا الفصل والمفعلون
+      // المشتركون التابعون لهذا البرنامج وهذا الفصل والمفعلون (باستثناء أصحاب الجداول الخاصة المفعلة)
       var progStudents = [];
       for (var ri = 0; ri < allRegs.length; ri++) {
         var st = allRegs[ri];
         if (isRegistrantDisabledGS(st.status)) continue;
         var stPid = String(st.programId || defaultProgId).trim() || defaultProgId;
         var stCid = String(st.classroomId || defaultClsId).trim() || defaultClsId;
+        if (customStudentByProgAndId[stPid + "_" + normRegDigitsGS(st.id)]) continue;
         if (stPid === prog.id && (stCid === cls.id || (progClassrooms.length === 1 && !st.classroomId))) {
           progStudents.push(st);
         }
@@ -9051,6 +9070,174 @@ function runAttendanceSchedulerGS(ss, overrideNow) {
         scriptProps.setProperty(absFlagKey, "1");
         details.push(cohortDisplayName + ": تم تسجيل " + absentNames.length + " حالة غياب");
       }
+    }
+  }
+
+  // معالجة الجداول الخاصة (للمشتركين الأفراد أو الإخوة خارج الفصول)
+  for (var cpi = 0; cpi < allCustomSchedules.length; cpi++) {
+    var plan = allCustomSchedules[cpi];
+    if (!plan || plan.enabled === false) continue;
+    var planPid = String(plan.programId || defaultProgId).trim() || defaultProgId;
+    var planProg = null;
+    for (var ppi = 0; ppi < programs.length; ppi++) {
+      if (programs[ppi].id === planPid) {
+        planProg = programs[ppi];
+        break;
+      }
+    }
+    var planPSet = (planProg && planProg.settings) ? planProg.settings : (sched.settings || {});
+    var planSet = (plan.settings && typeof plan.settings === "object") ? plan.settings : planPSet;
+    var cTz = (overrideNow && overrideNow.timezone) ? String(overrideNow.timezone).trim() : (String(planSet.timezone || planPSet.timezone || "").trim() || ss.getSpreadsheetTimeZone() || "Asia/Bangkok");
+    var cNowObj = new Date();
+    var cTodayISO = (overrideNow && overrideNow.date) ? formatSheetDateISO(overrideNow.date) : Utilities.formatDate(cNowObj, cTz, "yyyy-MM-dd");
+    var cNowHHmm = (overrideNow && overrideNow.time) ? formatSheetTimeHHmmGS(overrideNow.time, cTz) : Utilities.formatDate(cNowObj, cTz, "HH:mm");
+    var cArchDate = formatSheetDateISO(planSet.archiveDate || planPSet.archiveDate || "");
+    if (cArchDate && cTodayISO >= cArchDate) continue;
+    var cNowMins = parseHHmmToMinutesGS(cNowHHmm);
+    if (cNowMins === null) continue;
+
+    var planDays = Array.isArray(plan.days) ? plan.days : [];
+    var cTodayDay = null;
+    for (var cdi = 0; cdi < planDays.length; cdi++) {
+      if (formatSheetDateISO(planDays[cdi].date) === cTodayISO) {
+        cTodayDay = planDays[cdi];
+        break;
+      }
+    }
+    if (!cTodayDay) continue;
+
+    var cEffStart = formatSheetTimeHHmmGS(cTodayDay.startTime || planSet.defaultStartTime || planPSet.defaultStartTime || "", cTz);
+    if (!cEffStart) continue;
+    var cStartMins = parseHHmmToMinutesGS(cEffStart);
+    if (cStartMins === null) continue;
+
+    var cEffDuration = Number(cTodayDay.durationMinutes || planSet.durationMinutes || planPSet.durationMinutes || 60) || 60;
+    var cRemBefore = (planSet.reminderMinutesBefore !== undefined && planSet.reminderMinutesBefore !== null) ? Number(planSet.reminderMinutesBefore) : 15;
+    var cAbsGrace = (planSet.absenceGraceMinutes !== undefined && planSet.absenceGraceMinutes !== null) ? Number(planSet.absenceGraceMinutes) : 30;
+    var customDisplayName = (planProg && planProg.name ? planProg.name + " · " : "") + "جدول خاص: " + (plan.name || plan.id);
+
+    var cSessionTitle = String(cTodayDay.customTitle || "").trim();
+    if (!cSessionTitle) {
+      var cgNames = [];
+      var cgIds = Array.isArray(cTodayDay.groupIds) ? cTodayDay.groupIds : (cTodayDay.groupId ? [cTodayDay.groupId] : []);
+      for (var cgi = 0; cgi < cgIds.length; cgi++) {
+        for (var cgj = 0; cgj < sched.groups.length; cgj++) {
+          if (sched.groups[cgj].id === cgIds[cgi]) {
+            cgNames.push(sched.groups[cgj].name);
+            break;
+          }
+        }
+      }
+      cSessionTitle = cgNames.length > 0 ? cgNames.join(" + ") : "حصة اليوم";
+    }
+
+    var targetSidSet = {};
+    var pSidList = Array.isArray(plan.studentIds) ? plan.studentIds : [];
+    for (var psi = 0; psi < pSidList.length; psi++) {
+      var pSidNorm = normRegDigitsGS(pSidList[psi]);
+      if (pSidNorm) targetSidSet[pSidNorm] = true;
+    }
+    var planStudents = [];
+    for (var pri = 0; pri < allRegs.length; pri++) {
+      var pst = allRegs[pri];
+      if (isRegistrantDisabledGS(pst.status)) continue;
+      if (targetSidSet[normRegDigitsGS(pst.id)]) {
+        planStudents.push(pst);
+      }
+    }
+    if (planStudents.length === 0) continue;
+
+    var cRemFlagKey = "ATT_REM_CUSTOM_" + plan.id + "_" + cTodayISO;
+    var cAlreadyReminded = scriptProps.getProperty(cRemFlagKey) === "1";
+    var cRemWindowStart = cStartMins - Math.max(0, cRemBefore);
+    var cRemWindowEnd = cStartMins + 30;
+    if (planSet.autoSendReminders && !cAlreadyReminded && cNowMins >= cRemWindowStart && cNowMins <= cRemWindowEnd && tgCfg.enabled && tgCfg.botToken) {
+      var cSentHere = 0;
+      for (var csi2 = 0; csi2 < planStudents.length; csi2++) {
+        var cStu = planStudents[csi2];
+        var cStuChat = findStudentTelegramChatIdGS(ss, cStu.id, cStu.name);
+        if (!cStuChat) continue;
+        var cRemMsgObj = renderTelegramTemplateGS(ss, tgCfg, "student_class_reminder", {
+          studentName: cStu.name,
+          studentId: cStu.id,
+          programName: customDisplayName,
+          sessionTitle: cSessionTitle,
+          scheduledTime: cEffStart,
+          date: cTodayISO
+        });
+        if (cRemMsgObj.enabled && sendTelegramBotMessageGS(ss, cStuChat, cRemMsgObj.text, "").ok) {
+          cSentHere++;
+          remindersSent++;
+        }
+      }
+      scriptProps.setProperty(cRemFlagKey, "1");
+      details.push(customDisplayName + ": تم إرسال " + cSentHere + " تذكير حصة");
+    }
+
+    var cAbsFlagKey = "ATT_ABS_CUSTOM_" + plan.id + "_" + cTodayISO;
+    var cAlreadyAbsDone = scriptProps.getProperty(cAbsFlagKey) === "1";
+    var cAbsCutoffMins = cStartMins + cEffDuration + Math.max(0, cAbsGrace);
+    if (planSet.autoMarkAbsent && !cAlreadyAbsDone && cNowMins >= cAbsCutoffMins) {
+      var cTodayAttList = readAttendanceRecordsGS(ss, "", cTodayISO);
+      var cCheckedInIds = {};
+      for (var cai2 = 0; cai2 < cTodayAttList.length; cai2++) {
+        cCheckedInIds[cTodayAttList[cai2].studentId] = true;
+      }
+      var cAbsentNames = [];
+      var cCreatedStamp = Utilities.formatDate(cNowObj, cTz, "yyyy/MM/dd HH:mm:ss");
+      for (var csi3 = 0; csi3 < planStudents.length; csi3++) {
+        var cAstu = planStudents[csi3];
+        if (cCheckedInIds[cAstu.id]) continue;
+        attSheet.appendRow([
+          cTodayISO,
+          cEffStart,
+          cAstu.id,
+          cAstu.name,
+          cSessionTitle,
+          cTodayDay.dayType || "lesson",
+          "تلقائي (غياب)",
+          "scheduler",
+          cCreatedStamp,
+          "absent",
+          0,
+          cEffStart,
+          planPid,
+          plan.id
+        ]);
+        absencesMarked++;
+        cAbsentNames.push("• " + cAstu.name + " (ID: " + cAstu.id + ")");
+        if (tgCfg.enabled && tgCfg.botToken) {
+          var cAstuChat = findStudentTelegramChatIdGS(ss, cAstu.id, cAstu.name);
+          if (cAstuChat) {
+            var cAbsMsgObj = renderTelegramTemplateGS(ss, tgCfg, "student_attendance_absent", {
+              studentName: cAstu.name,
+              studentId: cAstu.id,
+              programName: customDisplayName,
+              sessionTitle: cSessionTitle,
+              scheduledTime: cEffStart,
+              date: cTodayISO
+            });
+            if (cAbsMsgObj.enabled) {
+              sendTelegramBotMessageGS(ss, cAstuChat, cAbsMsgObj.text, "");
+            }
+          }
+        }
+      }
+      if (tgCfg.enabled && tgCfg.botToken && tgCfg.adminChatId && cAbsentNames.length > 0) {
+        var cSumObj = renderTelegramTemplateGS(ss, tgCfg, "admin_daily_absence_summary", {
+          programName: customDisplayName,
+          sessionTitle: cSessionTitle,
+          date: cTodayISO,
+          scheduledTime: cEffStart,
+          absentCount: cAbsentNames.length,
+          absentList: cAbsentNames.join("\\n")
+        });
+        if (cSumObj.enabled && sendTelegramBotMessageGS(ss, tgCfg.adminChatId, cSumObj.text, "").ok) {
+          adminSummariesSent++;
+        }
+      }
+      scriptProps.setProperty(cAbsFlagKey, "1");
+      details.push(customDisplayName + ": تم تسجيل " + cAbsentNames.length + " حالة غياب");
     }
   }
 
@@ -10946,13 +11133,14 @@ function doGet(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    // (ج-12) جلب بيانات المجموعات والجدول اليومي للدورة والبرامج التدريبية والفصول (GET)
+    // (ج-12) جلب بيانات المجموعات والجدول اليومي للدورة والبرامج التدريبية والفصول والجداول الخاصة (GET)
     if (e && e.parameter && e.parameter.action === "get_course_schedule") {
       var schedData = readCourseScheduleGS(ss);
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         programs: schedData.programs || [],
         classrooms: schedData.classrooms || [],
+        customSchedules: schedData.customSchedules || [],
         groups: schedData.groups,
         days: schedData.days,
         settings: schedData.settings
@@ -11996,13 +12184,14 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
     
-    // (S) نقاط نهاية قسم المجموعات والجدول اليومي للدورة والبرامج التدريبية والفصول (POST)
+    // (S) نقاط نهاية قسم المجموعات والجدول اليومي للدورة والبرامج التدريبية والفصول والجداول الخاصة (POST)
     if (data.action === "get_course_schedule") {
       var schedRes = readCourseScheduleGS(ss);
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         programs: schedRes.programs || [],
         classrooms: schedRes.classrooms || [],
+        customSchedules: schedRes.customSchedules || [],
         groups: schedRes.groups,
         days: schedRes.days,
         settings: schedRes.settings
@@ -12393,33 +12582,62 @@ function doPost(e) {
         })).setMimeType(ContentService.MimeType.JSON);
       }
 
-      // البحث في الجدول السحابي إذا لم يُمرّر scheduledTime
+      // البحث في الجدول السحابي (الخاص أولاً ثم الفصول والبرامج) إذا لم يُمرّر scheduledTime
       if (!attSchedTime) {
         try {
           var csAtt = readCourseScheduleGS(ss);
           var progsAtt = Array.isArray(csAtt.programs) ? csAtt.programs : [];
           var clssAtt = Array.isArray(csAtt.classrooms) ? csAtt.classrooms : [];
-          for (var cai = 0; cai < clssAtt.length; cai++) {
-            if (attClsId && clssAtt[cai].id === attClsId && clssAtt[cai].settings) {
-              if (clssAtt[cai].settings.defaultStartTime) attSchedTime = formatSheetTimeHHmmGS(clssAtt[cai].settings.defaultStartTime, tzAtt);
-              if (clssAtt[cai].settings.graceMinutes !== undefined) attGrace = Number(clssAtt[cai].settings.graceMinutes);
-              break;
-            }
-          }
-          if (!attSchedTime) {
-            for (var pai = 0; pai < progsAtt.length; pai++) {
-              if (progsAtt[pai].id === attProgId && progsAtt[pai].settings) {
-                if (progsAtt[pai].settings.defaultStartTime) attSchedTime = formatSheetTimeHHmmGS(progsAtt[pai].settings.defaultStartTime, tzAtt);
-                if (progsAtt[pai].settings.graceMinutes !== undefined) attGrace = Number(progsAtt[pai].settings.graceMinutes);
+          var customsAtt = Array.isArray(csAtt.customSchedules) ? csAtt.customSchedules : [];
+          var matchedCustomPlan = null;
+          for (var cpiAtt = 0; cpiAtt < customsAtt.length; cpiAtt++) {
+            var cpAtt = customsAtt[cpiAtt];
+            if (!cpAtt || cpAtt.enabled === false) continue;
+            if (attProgId && cpAtt.programId && cpAtt.programId !== attProgId) continue;
+            var cpSidsAtt = Array.isArray(cpAtt.studentIds) ? cpAtt.studentIds : [];
+            for (var csiAtt = 0; csiAtt < cpSidsAtt.length; csiAtt++) {
+              if (normRegDigitsGS(cpSidsAtt[csiAtt]) === attSid) {
+                matchedCustomPlan = cpAtt;
                 break;
               }
             }
+            if (matchedCustomPlan) break;
           }
-          for (var dai = 0; dai < csAtt.days.length; dai++) {
-            var dAtt = csAtt.days[dai];
-            if (dAtt.date === attDate && (!dAtt.programId || dAtt.programId === attProgId) && (!attClsId || !dAtt.classroomId || dAtt.classroomId === attClsId) && dAtt.startTime) {
-              attSchedTime = formatSheetTimeHHmmGS(dAtt.startTime, tzAtt);
-              break;
+          if (matchedCustomPlan) {
+            if (matchedCustomPlan.settings) {
+              if (matchedCustomPlan.settings.defaultStartTime) attSchedTime = formatSheetTimeHHmmGS(matchedCustomPlan.settings.defaultStartTime, tzAtt);
+              if (matchedCustomPlan.settings.graceMinutes !== undefined) attGrace = Number(matchedCustomPlan.settings.graceMinutes);
+            }
+            var cpDaysAtt = Array.isArray(matchedCustomPlan.days) ? matchedCustomPlan.days : [];
+            for (var cdiAtt = 0; cdiAtt < cpDaysAtt.length; cdiAtt++) {
+              if (formatSheetDateISO(cpDaysAtt[cdiAtt].date) === attDate && cpDaysAtt[cdiAtt].startTime) {
+                attSchedTime = formatSheetTimeHHmmGS(cpDaysAtt[cdiAtt].startTime, tzAtt);
+                break;
+              }
+            }
+          } else {
+            for (var cai = 0; cai < clssAtt.length; cai++) {
+              if (attClsId && clssAtt[cai].id === attClsId && clssAtt[cai].settings) {
+                if (clssAtt[cai].settings.defaultStartTime) attSchedTime = formatSheetTimeHHmmGS(clssAtt[cai].settings.defaultStartTime, tzAtt);
+                if (clssAtt[cai].settings.graceMinutes !== undefined) attGrace = Number(clssAtt[cai].settings.graceMinutes);
+                break;
+              }
+            }
+            if (!attSchedTime) {
+              for (var pai = 0; pai < progsAtt.length; pai++) {
+                if (progsAtt[pai].id === attProgId && progsAtt[pai].settings) {
+                  if (progsAtt[pai].settings.defaultStartTime) attSchedTime = formatSheetTimeHHmmGS(progsAtt[pai].settings.defaultStartTime, tzAtt);
+                  if (progsAtt[pai].settings.graceMinutes !== undefined) attGrace = Number(progsAtt[pai].settings.graceMinutes);
+                  break;
+                }
+              }
+            }
+            for (var dai = 0; dai < csAtt.days.length; dai++) {
+              var dAtt = csAtt.days[dai];
+              if (dAtt.date === attDate && (!dAtt.programId || dAtt.programId === attProgId) && (!attClsId || !dAtt.classroomId || dAtt.classroomId === attClsId) && dAtt.startTime) {
+                attSchedTime = formatSheetTimeHHmmGS(dAtt.startTime, tzAtt);
+                break;
+              }
             }
           }
         } catch (csErr) {}

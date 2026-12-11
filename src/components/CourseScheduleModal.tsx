@@ -190,6 +190,7 @@ interface CourseScheduleModalProps {
   isAdminAuthenticated?: boolean;
   initialProgramId?: string;
   initialClassroomId?: string;
+  initialCustomPlanId?: string;
   currentLang: SupportedLang;
   translations: TranslationItem[];
   t: (id: string, fallback?: string) => string;
@@ -268,6 +269,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
   isAdminAuthenticated = false,
   initialProgramId,
   initialClassroomId,
+  initialCustomPlanId,
   currentLang,
   translations,
   t,
@@ -298,6 +300,9 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
   const [adminSelectedClassroomId, setAdminSelectedClassroomId] = useState<string>(
     initialClassroomId || ''
   );
+  const [adminSelectedCustomPlanId, setAdminSelectedCustomPlanId] = useState<string>(
+    initialCustomPlanId || ''
+  );
   const [pdfPreview, setPdfPreview] = useState<{
     title: string;
     html: string;
@@ -309,8 +314,9 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
     if (isOpen && isAdminAuthenticated) {
       setAdminSelectedProgramId(initialProgramId || '');
       setAdminSelectedClassroomId(initialClassroomId || '');
+      setAdminSelectedCustomPlanId(initialCustomPlanId || '');
     }
-  }, [isOpen, isAdminAuthenticated, initialProgramId, initialClassroomId]);
+  }, [isOpen, isAdminAuthenticated, initialProgramId, initialClassroomId, initialCustomPlanId]);
 
   const normalizedSchedule = useMemo(
     () => normalizeCourseScheduleData(schedule),
@@ -325,9 +331,40 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
     ? adminSelectedClassroomId || initialClassroomId
     : currentStudent?.classroomId;
 
-  const { programs, activeProgram, classrooms, activeClassroom, scopedSchedule } = useMemo(
-    () => getScheduleForProgram(normalizedSchedule, effectiveProgramId, effectiveClassroomId),
-    [normalizedSchedule, effectiveProgramId, effectiveClassroomId]
+  const effectiveCustomPlanId = isAdminAuthenticated
+    ? adminSelectedCustomPlanId || undefined
+    : undefined;
+
+  const {
+    programs,
+    activeProgram,
+    classrooms,
+    activeClassroom,
+    activeCustomPlan,
+    scopedSchedule,
+  } = useMemo(
+    () =>
+      getScheduleForProgram(normalizedSchedule, effectiveProgramId, effectiveClassroomId, {
+        studentId: isAdminAuthenticated ? undefined : currentStudent?.id,
+        customPlanId: effectiveCustomPlanId,
+        includeDisabledCustom: isAdminAuthenticated,
+      }),
+    [
+      normalizedSchedule,
+      effectiveProgramId,
+      effectiveClassroomId,
+      isAdminAuthenticated,
+      currentStudent?.id,
+      effectiveCustomPlanId,
+    ]
+  );
+
+  const programCustomPlans = useMemo(
+    () =>
+      (normalizedSchedule.customSchedules || []).filter(
+        (plan) => plan.programId === activeProgram.id
+      ),
+    [normalizedSchedule.customSchedules, activeProgram.id]
   );
 
   const isProgramEnded = useMemo(
@@ -495,10 +532,20 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
     () =>
       buildStudentFullReportSummary({
         student: {
-          id: currentStudent?.id || (isAdminAuthenticated ? 'معاينة' : '—'),
-          name: currentStudent?.name || (isAdminAuthenticated ? 'طالب (معاينة المعلم)' : 'طالب'),
+          id:
+            currentStudent?.id ||
+            (isAdminAuthenticated
+              ? activeCustomPlan?.studentIds[0] || 'معاينة'
+              : '—'),
+          name:
+            currentStudent?.name ||
+            (isAdminAuthenticated
+              ? activeCustomPlan
+                ? `معاينة: ${activeCustomPlan.name}`
+                : 'مشترك (معاينة الإدارة)'
+              : 'مشترك'),
           programId: activeProgram.id,
-          classroomId: activeClassroom.id,
+          classroomId: activeCustomPlan ? activeCustomPlan.id : activeClassroom.id,
           photoUrl: currentStudent?.photoUrl,
           handwrittenNameUrl: currentStudent?.handwrittenNameUrl,
           preferredLang: currentLang,
@@ -872,10 +919,16 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                     {activeProgram.name}
                   </span>
                 )}
-                {classrooms.length > 1 && (
-                  <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-indigo-500/20 text-indigo-100 border border-indigo-400/40">
-                    {activeClassroom.name}
+                {activeCustomPlan ? (
+                  <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-fuchsia-500/25 text-fuchsia-100 border border-fuchsia-400/50">
+                    جدول خاص: {activeCustomPlan.name}
                   </span>
+                ) : (
+                  classrooms.length > 1 && (
+                    <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-indigo-500/20 text-indigo-100 border border-indigo-400/40">
+                      {activeClassroom.name}
+                    </span>
+                  )
                 )}
               </div>
               <p className="text-[11px] text-slate-300 truncate">
@@ -901,8 +954,9 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
           </button>
         </div>
 
-        {/* Admin Preview Program & Classroom Switcher when > 1 program or classroom exists */}
-        {isAdminAuthenticated && (programs.length > 1 || classrooms.length > 1) && (
+        {/* Admin Preview Program, Classroom & Custom Schedule Switcher */}
+        {isAdminAuthenticated &&
+          (programs.length > 1 || classrooms.length > 1 || programCustomPlans.length > 0) && (
           <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 space-y-2 shrink-0">
             {programs.length > 1 && (
               <div className="flex flex-wrap items-center gap-2">
@@ -919,6 +973,7 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                       onClick={() => {
                         setAdminSelectedProgramId(prog.id);
                         setAdminSelectedClassroomId('');
+                        setAdminSelectedCustomPlanId('');
                       }}
                       className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
                         isAct
@@ -938,12 +993,15 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                   الفصل:
                 </span>
                 {classrooms.map((cls) => {
-                  const isAct = cls.id === activeClassroom.id;
+                  const isAct = !activeCustomPlan && cls.id === activeClassroom.id;
                   return (
                     <button
                       key={cls.id}
                       type="button"
-                      onClick={() => setAdminSelectedClassroomId(cls.id)}
+                      onClick={() => {
+                        setAdminSelectedCustomPlanId('');
+                        setAdminSelectedClassroomId(cls.id);
+                      }}
                       className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
                         isAct
                           ? 'bg-indigo-600 text-white border-indigo-600'
@@ -951,6 +1009,33 @@ export const CourseScheduleModal: React.FC<CourseScheduleModalProps> = ({
                       }`}
                     >
                       {cls.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {programCustomPlans.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-extrabold text-fuchsia-700">
+                  جداول خاصة:
+                </span>
+                {programCustomPlans.map((plan) => {
+                  const isAct = activeCustomPlan?.id === plan.id;
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      onClick={() =>
+                        setAdminSelectedCustomPlanId(isAct ? '' : plan.id)
+                      }
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
+                        isAct
+                          ? 'bg-fuchsia-600 text-white border-fuchsia-600'
+                          : 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-200 hover:bg-fuchsia-100'
+                      }`}
+                    >
+                      {plan.name}
+                      {plan.enabled === false ? ' (متوقف)' : ''}
                     </button>
                   );
                 })}

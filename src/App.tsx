@@ -413,6 +413,7 @@ export default function App() {
     undefined
   );
   const [schedulePreviewClassroomId, setSchedulePreviewClassroomId] = useState<string>('');
+  const [schedulePreviewCustomPlanId, setSchedulePreviewCustomPlanId] = useState<string>('');
 
   // Isolated Public Portal & 2-Stage Registration State (محتوى_البوابة_العامة / أسئلة_التسجيل)
   const [portalData, setPortalData] = useState<PortalPublicData>(() => getLocalPortalData());
@@ -484,9 +485,26 @@ export default function App() {
     ? (schedulePreviewClassroomId || undefined)
     : currentStudent?.classroomId;
 
+  const activeScheduleOptions = useMemo(
+    () => ({
+      studentId: isAdminAuthenticated ? undefined : currentStudent?.id,
+      customPlanId: isAdminAuthenticated
+        ? schedulePreviewCustomPlanId || undefined
+        : undefined,
+      includeDisabledCustom: isAdminAuthenticated,
+    }),
+    [isAdminAuthenticated, currentStudent?.id, schedulePreviewCustomPlanId]
+  );
+
   const activeScopedSchedule = useMemo(
-    () => getScheduleForProgram(courseSchedule, activeStudentProgramId, activeStudentClassroomId),
-    [courseSchedule, activeStudentProgramId, activeStudentClassroomId]
+    () =>
+      getScheduleForProgram(
+        courseSchedule,
+        activeStudentProgramId,
+        activeStudentClassroomId,
+        activeScheduleOptions
+      ),
+    [courseSchedule, activeStudentProgramId, activeStudentClassroomId, activeScheduleOptions]
   );
 
   // Daily Class Attendance Check-in State (سجل_الحضور)
@@ -510,9 +528,17 @@ export default function App() {
         undefined,
         activeStudentProgramId,
         isAdminAuthenticated,
-        activeStudentClassroomId
+        activeStudentClassroomId,
+        activeScheduleOptions.studentId,
+        activeScheduleOptions.customPlanId
       ),
-    [courseSchedule, activeStudentProgramId, isAdminAuthenticated, activeStudentClassroomId]
+    [
+      courseSchedule,
+      activeStudentProgramId,
+      isAdminAuthenticated,
+      activeStudentClassroomId,
+      activeScheduleOptions,
+    ]
   );
 
   const hasTodayScheduleLesson = useMemo(() => {
@@ -1982,8 +2008,9 @@ export default function App() {
         timezone: todayScheduleSummary.timezone,
         programId: todayScheduleSummary.programId,
         programName: todayScheduleSummary.programName,
-        classroomId: activeScopedSchedule.activeClassroom?.id,
-        classroomName: activeScopedSchedule.activeClassroom?.name,
+        classroomId: todayScheduleSummary.classroomId || activeScopedSchedule.activeClassroom?.id,
+        classroomName:
+          todayScheduleSummary.classroomName || activeScopedSchedule.activeClassroom?.name,
       });
       setAttendanceRecords(getLocalAttendanceRecords());
       if (res.success) {
@@ -2294,6 +2321,8 @@ export default function App() {
         videoLessons,
         programId: activeStudentProgramId,
         classroomId: activeStudentClassroomId,
+        studentId: activeScheduleOptions.studentId,
+        customPlanId: activeScheduleOptions.customPlanId,
       }),
     [
       courseSchedule,
@@ -2307,6 +2336,7 @@ export default function App() {
       videoLessons,
       activeStudentProgramId,
       activeStudentClassroomId,
+      activeScheduleOptions,
     ]
   );
 
@@ -3203,9 +3233,10 @@ export default function App() {
             setCourseSchedule(next);
             saveLocalCourseSchedule(next);
           }}
-          onOpenSchedulePreview={(progId, clsId) => {
+          onOpenSchedulePreview={(progId, clsId, customPlanId) => {
             setSchedulePreviewProgramId(progId);
             setSchedulePreviewClassroomId(clsId || '');
+            setSchedulePreviewCustomPlanId(customPlanId || '');
             handleBackToStudent();
             setIsScheduleModalOpen(true);
           }}
@@ -3675,7 +3706,8 @@ export default function App() {
             {/* Admin Program & Classroom Preview Bar on Home Page */}
             {isAdminAuthenticated &&
               ((activeScopedSchedule.programs?.length || 0) > 1 ||
-                (activeScopedSchedule.classrooms?.length || 0) > 1) && (
+                (activeScopedSchedule.classrooms?.length || 0) > 1 ||
+                (courseSchedule.customSchedules?.length || 0) > 0) && (
               <div className="max-w-4xl w-full mx-auto bg-white rounded-2xl border border-indigo-200 shadow-xs px-4 py-2.5 flex flex-col gap-2">
                 {(activeScopedSchedule.programs?.length || 0) > 1 && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3693,6 +3725,7 @@ export default function App() {
                             onClick={() => {
                               setSchedulePreviewProgramId(prog.id);
                               setSchedulePreviewClassroomId('');
+                              setSchedulePreviewCustomPlanId('');
                             }}
                             className={`px-3 py-1 rounded-xl text-[11px] font-extrabold border cursor-pointer transition-all flex items-center gap-1.5 ${
                               isSelected
@@ -3720,12 +3753,17 @@ export default function App() {
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {activeScopedSchedule.classrooms.map((cls) => {
-                        const isClsSelected = cls.id === activeScopedSchedule.activeClassroom?.id;
+                        const isClsSelected =
+                          !activeScopedSchedule.activeCustomPlan &&
+                          cls.id === activeScopedSchedule.activeClassroom?.id;
                         return (
                           <button
                             key={cls.id}
                             type="button"
-                            onClick={() => setSchedulePreviewClassroomId(cls.id)}
+                            onClick={() => {
+                              setSchedulePreviewCustomPlanId('');
+                              setSchedulePreviewClassroomId(cls.id);
+                            }}
                             className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border cursor-pointer transition-all flex items-center gap-1.5 ${
                               isClsSelected
                                 ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
@@ -3740,6 +3778,44 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                {(() => {
+                  const progPlans = (courseSchedule.customSchedules || []).filter(
+                    (p) => p.programId === activeScopedSchedule.activeProgram.id
+                  );
+                  if (progPlans.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                      <span className="text-[11px] font-extrabold text-fuchsia-900">
+                        معاينة جدول خاص:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {progPlans.map((plan) => {
+                          const isPlanSel = activeScopedSchedule.activeCustomPlan?.id === plan.id;
+                          return (
+                            <button
+                              key={plan.id}
+                              type="button"
+                              onClick={() =>
+                                setSchedulePreviewCustomPlanId(isPlanSel ? '' : plan.id)
+                              }
+                              className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border cursor-pointer transition-all flex items-center gap-1.5 ${
+                                isPlanSel
+                                  ? 'bg-fuchsia-600 text-white border-fuchsia-600 shadow-xs'
+                                  : 'bg-fuchsia-50/70 text-fuchsia-800 border-fuchsia-200 hover:bg-fuchsia-100'
+                              }`}
+                            >
+                              <span>
+                                {plan.name}
+                                {plan.enabled === false ? ' (متوقف)' : ''}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -3747,6 +3823,7 @@ export default function App() {
             {(() => {
               const prog = activeScopedSchedule.activeProgram;
               const activeCls = activeScopedSchedule.activeClassroom;
+              const activeCustomPlan = activeScopedSchedule.activeCustomPlan;
               const hasMultipleClassrooms = (activeScopedSchedule.classrooms?.length || 0) > 1;
               const pMeta = PROGRAM_COLOR_META[prog.color || 'emerald'];
               const isStage1 = Boolean(
@@ -3834,11 +3911,19 @@ export default function App() {
                             <span>{localizedProgName}</span>
                           </span>
                         )}
-                        {hasMultipleClassrooms && localizedClsName && (
-                          <span className="px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-900 border border-teal-200 text-[11px] font-extrabold inline-flex items-center gap-1">
-                            <Building2 className="w-3 h-3 text-teal-700" />
-                            <span>{localizedClsName}</span>
+                        {activeCustomPlan ? (
+                          <span className="px-2.5 py-0.5 rounded-lg bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200 text-[11px] font-extrabold inline-flex items-center gap-1">
+                            <Calendar className="w-3 h-3 text-fuchsia-700" />
+                            <span>جدول خاص: {activeCustomPlan.name}</span>
                           </span>
+                        ) : (
+                          hasMultipleClassrooms &&
+                          localizedClsName && (
+                            <span className="px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-900 border border-teal-200 text-[11px] font-extrabold inline-flex items-center gap-1">
+                              <Building2 className="w-3 h-3 text-teal-700" />
+                              <span>{localizedClsName}</span>
+                            </span>
+                          )
                         )}
                         {isStage1 && (
                           <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold">
@@ -5299,6 +5384,7 @@ export default function App() {
         isAdminAuthenticated={isAdminAuthenticated}
         initialProgramId={schedulePreviewProgramId}
         initialClassroomId={schedulePreviewClassroomId || undefined}
+        initialCustomPlanId={schedulePreviewCustomPlanId || undefined}
         currentLang={currentLang}
         translations={translations}
         t={t}

@@ -33,20 +33,25 @@ import {
   Building2,
   Archive,
   Users,
+  UserPlus,
+  Copy,
 } from 'lucide-react';
 import {
   WordItem,
   MatchingLessonSubject,
   DictationLessonSubject,
   CatchLessonSubject,
+  StudentRegistrant,
 } from '../types';
 import { DrawingTemplate } from '../arWriting/types/drawing';
 import { VideoLesson } from '../video/videoSheets';
+import { fetchIDRegistrants, normalizeDigits } from '../utils/googleSheets';
 import {
   AttendanceRecord,
   AttendanceSessionMode,
   AttendanceStatus,
   CourseClassroom,
+  CourseCustomSchedulePlan,
   CourseProgram,
   CourseScheduleData,
   CourseGroup,
@@ -90,7 +95,7 @@ interface CourseScheduleAdminProps {
   writingTemplates: DrawingTemplate[];
   catchSubjects: CatchLessonSubject[];
   videoLessons: VideoLesson[];
-  onOpenStudentPreview: (programId?: string, classroomId?: string) => void;
+  onOpenStudentPreview: (programId?: string, classroomId?: string, customPlanId?: string) => void;
 }
 
 const WEEKDAY_BUTTONS: { day: number; label: string }[] = [
@@ -209,11 +214,34 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   const [editingClassroomMeta, setEditingClassroomMeta] = useState(false);
   const [confirmDeleteClassroomId, setConfirmDeleteClassroomId] = useState<string | null>(null);
 
-  const [subTab, setSubTab] = useState<'groups' | 'days' | 'attendance'>('groups');
+  const [subTab, setSubTab] = useState<'groups' | 'days' | 'attendance' | 'custom'>('groups');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
+
+  // Private / Custom Schedules state (الجداول الخاصة للمشتركين أو الإخوة)
+  const customSchedules = normalizedSchedule.customSchedules || [];
+  const [selectedCustomPlanId, setSelectedCustomPlanId] = useState<string>('');
+  const [customFilterProgId, setCustomFilterProgId] = useState<string>('ALL');
+  const [showNewCustomForm, setShowNewCustomForm] = useState(false);
+  const [newCustomName, setNewCustomName] = useState('');
+  const [newCustomProgramId, setNewCustomProgramId] = useState<string>('');
+  const [newCustomCloneClassroomId, setNewCustomCloneClassroomId] = useState<string>('');
+  const [newCustomStudentIds, setNewCustomStudentIds] = useState<string[]>([]);
+  const [newCustomRegSearch, setNewCustomRegSearch] = useState('');
+  const [customRegSearch, setCustomRegSearch] = useState('');
+  const [manualCustomStudentId, setManualCustomStudentId] = useState('');
+  const [customCloneSourceClassroomId, setCustomCloneSourceClassroomId] = useState('');
+  const [customSingleDayDate, setCustomSingleDayDate] = useState<string>(() => getTodayLocalISO());
+  const [customDaysUndoSnapshot, setCustomDaysUndoSnapshot] = useState<CourseScheduleDay[] | null>(null);
+  const [confirmDeleteCustomPlanId, setConfirmDeleteCustomPlanId] = useState<string | null>(null);
+  const [confirmDeleteAllCustomDays, setConfirmDeleteAllCustomDays] = useState(false);
+
+  // Registrants list for multi-subscriber selection
+  const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
+  const [isLoadingRegistrants, setIsLoadingRegistrants] = useState(false);
+  const [registrantsLoadedOnce, setRegistrantsLoadedOnce] = useState(false);
 
   // Calendar generator defaults & undo state (actual generator inputs persist per classroom in activeClassroom.settings)
   const todayISO = getTodayLocalISO();
@@ -304,11 +332,83 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
     }
   };
 
+  const loadRegistrantsForCustom = async () => {
+    setIsLoadingRegistrants(true);
+    try {
+      const list = await fetchIDRegistrants(webhookUrl);
+      setRegistrants(Array.isArray(list) ? list : []);
+      setRegistrantsLoadedOnce(true);
+    } finally {
+      setIsLoadingRegistrants(false);
+    }
+  };
+
   useEffect(() => {
     if (subTab === 'attendance') {
       loadAttendanceLog();
     }
+    if (subTab === 'custom' && !registrantsLoadedOnce) {
+      loadRegistrantsForCustom();
+    }
   }, [subTab, webhookUrl]);
+
+  useEffect(() => {
+    if (customSchedules.length === 0) {
+      if (selectedCustomPlanId) setSelectedCustomPlanId('');
+    } else if (!customSchedules.some((p) => p.id === selectedCustomPlanId)) {
+      setSelectedCustomPlanId(customSchedules[0].id);
+    }
+  }, [customSchedules, selectedCustomPlanId]);
+
+  const activeCustomPlan: CourseCustomSchedulePlan | null = useMemo(
+    () => customSchedules.find((p) => p.id === selectedCustomPlanId) || customSchedules[0] || null,
+    [customSchedules, selectedCustomPlanId]
+  );
+
+  const registrantsByIdMap = useMemo(() => {
+    const map = new Map<string, StudentRegistrant>();
+    for (const r of registrants) {
+      const cid = normalizeDigits(r.id);
+      if (cid) map.set(cid, r);
+    }
+    return map;
+  }, [registrants]);
+
+  const filteredCustomPlans = useMemo(() => {
+    if (customFilterProgId === 'ALL') return customSchedules;
+    return customSchedules.filter((p) => p.programId === customFilterProgId);
+  }, [customSchedules, customFilterProgId]);
+
+  const activeCustomPlanProgram: CourseProgram = useMemo(() => {
+    if (!activeCustomPlan) return activeProgram;
+    return programs.find((p) => p.id === activeCustomPlan.programId) || activeProgram;
+  }, [activeCustomPlan, programs, activeProgram]);
+
+  const activeCustomPlanGroups = useMemo(() => {
+    return normalizedSchedule.groups.filter(
+      (g) => (g.programId || defaultProgramId) === activeCustomPlanProgram.id
+    );
+  }, [normalizedSchedule.groups, defaultProgramId, activeCustomPlanProgram.id]);
+
+  const activeCustomPlanClassrooms = useMemo(() => {
+    return allClassrooms.filter(
+      (c) => (c.programId || defaultProgramId) === activeCustomPlanProgram.id
+    );
+  }, [allClassrooms, defaultProgramId, activeCustomPlanProgram.id]);
+
+  const activeCustomPlanDays = useMemo(() => {
+    if (!activeCustomPlan) return [];
+    return (activeCustomPlan.days || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+  }, [activeCustomPlan]);
+
+  const customGroupDayUsageCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of activeCustomPlanDays) {
+      const ids = d.groupIds?.length ? d.groupIds : d.groupId ? [d.groupId] : [];
+      ids.forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
+    }
+    return counts;
+  }, [activeCustomPlanDays]);
 
   const handleRunSchedulerNow = async () => {
     setIsRunningScheduler(true);
@@ -1260,6 +1360,456 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
     }
   };
 
+  // =========================================================================
+  // Custom / Private Schedule Plan Handlers (الجداول الخاصة للمشتركين / الإخوة)
+  // =========================================================================
+  const handleUpdateCustomPlan = (
+    planId: string,
+    patch: Partial<CourseCustomSchedulePlan>
+  ) => {
+    const nextPlans = customSchedules.map((p) =>
+      p.id === planId
+        ? { ...p, ...patch, updatedAt: new Date().toISOString() }
+        : p
+    );
+    commitScheduleUpdate({
+      ...normalizedSchedule,
+      customSchedules: nextPlans,
+    });
+  };
+
+  const handleUpdateCustomPlanSettings = (
+    planId: string,
+    patch: Partial<CourseCustomSchedulePlan['settings']>
+  ) => {
+    const target = customSchedules.find((p) => p.id === planId);
+    if (!target) return;
+    handleUpdateCustomPlan(planId, {
+      settings: {
+        ...target.settings,
+        ...patch,
+      },
+    });
+  };
+
+  const handleCreateCustomPlan = (e: React.FormEvent) => {
+    e.preventDefault();
+    const progId = newCustomProgramId || activeProgram.id;
+    const prog = programs.find((p) => p.id === progId) || activeProgram;
+    const cleanIds = Array.from(
+      new Set(newCustomStudentIds.map((id) => normalizeDigits(id)).filter(Boolean))
+    );
+    const namesMap: Record<string, string> = {};
+    for (const sid of cleanIds) {
+      const reg = registrantsByIdMap.get(sid);
+      if (reg?.name) namesMap[sid] = reg.name;
+    }
+
+    let initialDays: CourseScheduleDay[] = [];
+    let initialSettings = {
+      ...prog.settings,
+      courseTitle: newCustomName.trim() || `جدول خاص — ${prog.name}`,
+    };
+
+    if (newCustomCloneClassroomId) {
+      const srcCls = allClassrooms.find((c) => c.id === newCustomCloneClassroomId);
+      if (srcCls) {
+        initialSettings = {
+          ...srcCls.settings,
+          courseTitle:
+            newCustomName.trim() || `جدول خاص (${srcCls.name}) — ${prog.name}`,
+        };
+        const srcDays = normalizedSchedule.days.filter(
+          (d) =>
+            (d.programId || defaultProgramId) === progId &&
+            (d.classroomId ? d.classroomId === srcCls.id : Boolean(srcCls.isDefault))
+        );
+        initialDays = srcDays.map((d, idx) => ({
+          ...d,
+          id: `cday_${Date.now()}_${idx}`,
+          programId: progId,
+          classroomId: '',
+        }));
+      }
+    }
+
+    const autoNameFromStudents =
+      cleanIds.length > 0
+        ? `جدول خاص: ${cleanIds
+            .map((id) => namesMap[id] || id)
+            .slice(0, 2)
+            .join(' + ')}${cleanIds.length > 2 ? ` (+${cleanIds.length - 2})` : ''}`
+        : `جدول خاص (${customSchedules.length + 1})`;
+    const finalName = newCustomName.trim() || autoNameFromStudents;
+    const newId = `custom_${Date.now()}`;
+
+    const newPlan: CourseCustomSchedulePlan = {
+      id: newId,
+      name: finalName,
+      programId: progId,
+      studentIds: cleanIds,
+      studentNames: namesMap,
+      notes: '',
+      enabled: true,
+      settings: {
+        ...initialSettings,
+        courseTitle: finalName,
+      },
+      days: initialDays.map((d) => ({ ...d, classroomId: newId })),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    commitScheduleUpdate({
+      ...normalizedSchedule,
+      customSchedules: [...customSchedules, newPlan],
+    });
+    setSelectedCustomPlanId(newId);
+    setShowNewCustomForm(false);
+    setNewCustomName('');
+    setNewCustomCloneClassroomId('');
+    setNewCustomStudentIds([]);
+    setNewCustomRegSearch('');
+    setCustomDaysUndoSnapshot(null);
+    setStatusBanner({
+      type: 'success',
+      message: `تم إنشاء الجدول الخاص «${finalName}» (${initialDays.length} يوم). لا تنسَ الضغط على «حفظ ومزامنة إلى الشيت».`,
+    });
+  };
+
+  const handleDeleteCustomPlan = (planId: string) => {
+    const target = customSchedules.find((p) => p.id === planId);
+    const nextPlans = customSchedules.filter((p) => p.id !== planId);
+    commitScheduleUpdate({
+      ...normalizedSchedule,
+      customSchedules: nextPlans,
+    });
+    setConfirmDeleteCustomPlanId(null);
+    setCustomDaysUndoSnapshot(null);
+    setStatusBanner({
+      type: 'warn',
+      message: `تم حذف الجدول الخاص «${target?.name || planId}». اضغط «حفظ ومزامنة إلى الشيت» لتثبيت الحذف.`,
+    });
+  };
+
+  const handleToggleStudentInCustomPlan = (
+    plan: CourseCustomSchedulePlan,
+    student: StudentRegistrant
+  ) => {
+    const sid = normalizeDigits(student.id);
+    if (!sid) return;
+    const exists = plan.studentIds.includes(sid);
+    const nextIds = exists
+      ? plan.studentIds.filter((x) => x !== sid)
+      : [...plan.studentIds, sid];
+    const nextNames = { ...(plan.studentNames || {}) };
+    if (exists) {
+      delete nextNames[sid];
+    } else if (student.name) {
+      nextNames[sid] = student.name;
+    }
+    handleUpdateCustomPlan(plan.id, {
+      studentIds: nextIds,
+      studentNames: nextNames,
+    });
+  };
+
+  const handleAddManualStudentIdToCustomPlan = (plan: CourseCustomSchedulePlan) => {
+    const clean = normalizeDigits(manualCustomStudentId);
+    if (!clean) return;
+    if (plan.studentIds.includes(clean)) {
+      setManualCustomStudentId('');
+      return;
+    }
+    const matchedReg = registrantsByIdMap.get(clean);
+    const nextNames = { ...(plan.studentNames || {}) };
+    if (matchedReg?.name) nextNames[clean] = matchedReg.name;
+    handleUpdateCustomPlan(plan.id, {
+      studentIds: [...plan.studentIds, clean],
+      studentNames: nextNames,
+    });
+    setManualCustomStudentId('');
+  };
+
+  const handleCloneClassroomIntoCustomPlan = (
+    plan: CourseCustomSchedulePlan,
+    classroomId: string
+  ) => {
+    const srcCls = activeCustomPlanClassrooms.find((c) => c.id === classroomId);
+    if (!srcCls) return;
+    const srcDays = normalizedSchedule.days.filter(
+      (d) =>
+        (d.programId || defaultProgramId) === plan.programId &&
+        (d.classroomId ? d.classroomId === srcCls.id : Boolean(srcCls.isDefault))
+    );
+    setCustomDaysUndoSnapshot(plan.days || []);
+    const clonedDays: CourseScheduleDay[] = srcDays.map((d, idx) => ({
+      ...d,
+      id: `cday_${plan.id}_${Date.now()}_${idx}`,
+      programId: plan.programId,
+      classroomId: plan.id,
+    }));
+    handleUpdateCustomPlan(plan.id, {
+      days: clonedDays,
+      settings: {
+        ...srcCls.settings,
+        courseTitle: plan.settings.courseTitle || plan.name,
+      },
+    });
+    setStatusBanner({
+      type: 'success',
+      message: `تم نسخ ${clonedDays.length} يوماً وإعدادات التوقيت من فصل «${srcCls.name}» إلى «${plan.name}». يمكنك الآن تعديل التواريخ والأوقات.`,
+    });
+  };
+
+  const handleGenerateCustomDays = () => {
+    if (!activeCustomPlan) return;
+    const cStart =
+      activeCustomPlan.settings.programStartDate ||
+      activeCustomPlanDays[0]?.date ||
+      todayISO;
+    const cEnd =
+      activeCustomPlan.settings.programEndDate ||
+      (activeCustomPlanDays.length > 0
+        ? activeCustomPlanDays[activeCustomPlanDays.length - 1].date
+        : defaultTwoWeeksEndISO);
+    if (!cStart || !cEnd || cEnd < cStart) {
+      setStatusBanner({
+        type: 'error',
+        message: 'يرجى تحديد تاريخ بداية ونهاية صحيحين للجدول الخاص.',
+      });
+      return;
+    }
+    const cWeekdays = activeCustomPlan.settings.genWeekdays ?? [0, 1, 2, 3, 4];
+    if (cWeekdays.length === 0) {
+      setStatusBanner({
+        type: 'error',
+        message: 'يرجى اختيار يوم واحد على الأقل من أيام الأسبوع.',
+      });
+      return;
+    }
+    const rawPerDay = activeCustomPlan.settings.genGroupsPerDay ?? '';
+    const perDay =
+      rawPerDay.trim() === '' || Number(rawPerDay) <= 0
+        ? 0
+        : Math.max(1, Math.min(99, Math.floor(Number(rawPerDay) || 1)));
+    const cDayType: ScheduleDayType = activeCustomPlan.settings.genDayType || 'lesson';
+    const cMode: 'replace' | 'append' = activeCustomPlan.settings.genMode || 'replace';
+    const cAttMode: AttendanceSessionMode =
+      activeCustomPlan.settings.defaultAttendanceMode || 'live';
+    const cLiveUrl = activeCustomPlan.settings.defaultLiveUrl || '';
+    const cLoc = activeCustomPlan.settings.defaultClassroomLocation || '';
+
+    setCustomDaysUndoSnapshot(activeCustomPlan.days || []);
+
+    const genOptions = {
+      programId: activeCustomPlan.programId,
+      classroomId: activeCustomPlan.id,
+      attendanceMode: cDayType === 'attendance' ? cAttMode : undefined,
+      liveUrl: cDayType === 'attendance' ? cLiveUrl : undefined,
+      classroomLocation: cDayType === 'attendance' ? cLoc : undefined,
+    };
+
+    if (cMode === 'replace') {
+      const generated = generateCalendarDays(
+        cStart,
+        cEnd,
+        cWeekdays,
+        cDayType,
+        activeCustomPlanGroups,
+        perDay,
+        genOptions
+      ).map((d, idx) => ({
+        ...d,
+        id: `cday_${activeCustomPlan.id}_${d.date}_${idx}`,
+        classroomId: activeCustomPlan.id,
+      }));
+      handleUpdateCustomPlan(activeCustomPlan.id, {
+        days: generated,
+        settings: {
+          ...activeCustomPlan.settings,
+          programStartDate: cStart,
+          programEndDate: cEnd,
+        },
+      });
+      setStatusBanner({
+        type: 'success',
+        message: `تم استبدال وتوليد ${generated.length} يوماً في الجدول الخاص «${activeCustomPlan.name}».`,
+      });
+    } else {
+      const usedGroupIds = new Set<string>();
+      for (const d of activeCustomPlanDays) {
+        const ids = d.groupIds?.length ? d.groupIds : d.groupId ? [d.groupId] : [];
+        ids.forEach((id) => usedGroupIds.add(id));
+      }
+      const unassignedGroups = activeCustomPlanGroups.filter(
+        (g) => !usedGroupIds.has(g.id)
+      );
+      const generated = generateCalendarDays(
+        cStart,
+        cEnd,
+        cWeekdays,
+        cDayType,
+        unassignedGroups,
+        perDay,
+        genOptions
+      ).map((d, idx) => ({
+        ...d,
+        id: `cday_${activeCustomPlan.id}_${d.date}_${idx}_${Date.now()}`,
+        classroomId: activeCustomPlan.id,
+      }));
+      const existingDates = new Set(activeCustomPlanDays.map((d) => d.date));
+      const additions = generated.filter((d) => !existingDates.has(d.date));
+      const merged = [...activeCustomPlanDays, ...additions].sort((a, b) =>
+        a.date.localeCompare(b.date)
+      );
+      handleUpdateCustomPlan(activeCustomPlan.id, {
+        days: merged,
+        settings: {
+          ...activeCustomPlan.settings,
+          programStartDate: cStart,
+          programEndDate: cEnd,
+        },
+      });
+      setStatusBanner({
+        type: 'success',
+        message: `تمت إضافة ${additions.length} يوماً جديداً إلى الجدول الخاص «${activeCustomPlan.name}».`,
+      });
+    }
+  };
+
+  const handleRedistributeCustomGroups = () => {
+    if (!activeCustomPlan || activeCustomPlanDays.length === 0) return;
+    const rawPerDay = activeCustomPlan.settings.genGroupsPerDay ?? '';
+    const perDay =
+      rawPerDay.trim() === '' || Number(rawPerDay) <= 0
+        ? 1
+        : Math.max(1, Math.min(99, Math.floor(Number(rawPerDay) || 1)));
+    setCustomDaysUndoSnapshot(activeCustomPlan.days || []);
+    let cursor = 0;
+    const nextDays = activeCustomPlanDays.map((day) => {
+      const assignedIds =
+        cursor < activeCustomPlanGroups.length
+          ? activeCustomPlanGroups.slice(cursor, cursor + perDay).map((g) => g.id)
+          : [];
+      cursor += perDay;
+      return {
+        ...day,
+        groupIds: assignedIds,
+        groupId: assignedIds[0] || '',
+      };
+    });
+    handleUpdateCustomPlan(activeCustomPlan.id, { days: nextDays });
+    setStatusBanner({
+      type: 'success',
+      message: `تمت إعادة توزيع ${activeCustomPlanGroups.length} مجموعة على ${nextDays.length} يوماً في الجدول الخاص.`,
+    });
+  };
+
+  const handleUndoCustomDays = () => {
+    if (!activeCustomPlan || !customDaysUndoSnapshot) return;
+    handleUpdateCustomPlan(activeCustomPlan.id, { days: customDaysUndoSnapshot });
+    setCustomDaysUndoSnapshot(null);
+    setStatusBanner({
+      type: 'success',
+      message: 'تم التراجع واستعادة أيام الجدول الخاص السابقة بنجاح.',
+    });
+  };
+
+  const handleAddSingleCustomDay = () => {
+    if (!activeCustomPlan || !customSingleDayDate) return;
+    if (activeCustomPlanDays.some((d) => d.date === customSingleDayDate)) {
+      setStatusBanner({
+        type: 'warn',
+        message: `التاريخ ${customSingleDayDate} موجود مسبقاً في هذا الجدول الخاص.`,
+      });
+      return;
+    }
+    const nextDay: CourseScheduleDay = {
+      id: `cday_${activeCustomPlan.id}_${customSingleDayDate}_${Date.now()}`,
+      date: customSingleDayDate,
+      dayType: 'lesson',
+      groupIds: [],
+      groupId: '',
+      customTitle: '',
+      notes: '',
+      programId: activeCustomPlan.programId,
+      classroomId: activeCustomPlan.id,
+    };
+    const merged = [...activeCustomPlanDays, nextDay].sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+    handleUpdateCustomPlan(activeCustomPlan.id, { days: merged });
+    setStatusBanner(null);
+  };
+
+  const handleUpdateCustomDay = (
+    dayId: string,
+    patch: Partial<CourseScheduleDay>
+  ) => {
+    if (!activeCustomPlan) return;
+    handleUpdateCustomPlan(activeCustomPlan.id, {
+      days: activeCustomPlanDays.map((d) =>
+        d.id === dayId ? { ...d, ...patch } : d
+      ),
+    });
+  };
+
+  const handleChangeCustomDayDate = (dayId: string, rawNextDate: string) => {
+    if (!activeCustomPlan) return;
+    const cleanISO = normalizeDateISO(rawNextDate);
+    if (!cleanISO) return;
+    if (activeCustomPlanDays.some((d) => d.id !== dayId && d.date === cleanISO)) {
+      setStatusBanner({
+        type: 'warn',
+        message: `التاريخ ${cleanISO} مستخدم بالفعل في هذا الجدول الخاص.`,
+      });
+      return;
+    }
+    const nextDays = activeCustomPlanDays
+      .map((d) => (d.id === dayId ? { ...d, date: cleanISO } : d))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    handleUpdateCustomPlan(activeCustomPlan.id, { days: nextDays });
+    setStatusBanner(null);
+  };
+
+  const handleAddGroupToCustomDay = (dayId: string, groupId: string) => {
+    if (!groupId || !activeCustomPlan) return;
+    const day = activeCustomPlanDays.find((d) => d.id === dayId);
+    if (!day) return;
+    const current = day.groupIds?.length ? day.groupIds : day.groupId ? [day.groupId] : [];
+    if (current.includes(groupId)) return;
+    const nextIds = [...current, groupId];
+    handleUpdateCustomDay(dayId, { groupIds: nextIds, groupId: nextIds[0] || '' });
+  };
+
+  const handleRemoveGroupFromCustomDay = (dayId: string, groupId: string) => {
+    if (!activeCustomPlan) return;
+    const day = activeCustomPlanDays.find((d) => d.id === dayId);
+    if (!day) return;
+    const current = day.groupIds?.length ? day.groupIds : day.groupId ? [day.groupId] : [];
+    const nextIds = current.filter((id) => id !== groupId);
+    handleUpdateCustomDay(dayId, { groupIds: nextIds, groupId: nextIds[0] || '' });
+  };
+
+  const handleDeleteCustomDay = (dayId: string) => {
+    if (!activeCustomPlan) return;
+    handleUpdateCustomPlan(activeCustomPlan.id, {
+      days: activeCustomPlanDays.filter((d) => d.id !== dayId),
+    });
+  };
+
+  const handleDeleteAllCustomDays = () => {
+    if (!activeCustomPlan || activeCustomPlanDays.length === 0) return;
+    setCustomDaysUndoSnapshot(activeCustomPlan.days || []);
+    handleUpdateCustomPlan(activeCustomPlan.id, { days: [] });
+    setConfirmDeleteAllCustomDays(false);
+    setStatusBanner({
+      type: 'warn',
+      message: `تم حذف جميع أيام الجدول الخاص «${activeCustomPlan.name}». يمكنك التراجع الآن أو الضغط على «حفظ ومزامنة إلى الشيت».`,
+    });
+  };
+
   return (
     <div className="space-y-5 font-cairo">
       {/* Top Control & Sync Header */}
@@ -1617,7 +2167,9 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           )}
         </div>
 
-        {/* Classrooms / Cohorts Switcher & Management Bar */}
+        {/* Classrooms / Cohorts Switcher & Management Bar (hidden in Custom Schedules sub-tab) */}
+        {subTab !== 'custom' && (
+        <>
         <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -2085,6 +2637,8 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
             </label>
           </div>
         </div>
+        </>
+        )}
 
         {statusBanner && (
           <div
@@ -2115,7 +2669,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
         )}
 
         {/* Sub-Tabs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-slate-100 rounded-2xl">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 bg-slate-100 rounded-2xl">
           <button
             type="button"
             onClick={() => setSubTab('groups')}
@@ -2151,6 +2705,18 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           >
             <UserCheck className="w-4 h-4" />
             <span>3. سجل الحضور اليومي ({attendanceStats.todayCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('custom')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              subTab === 'custom'
+                ? 'bg-white text-purple-700 shadow-xs ring-1 ring-purple-200'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>4. تخصيص جدول خاص ({customSchedules.length})</span>
           </button>
         </div>
       </div>
@@ -3560,6 +4126,1423 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================
+          SUB-TAB 4: CUSTOM / PRIVATE SCHEDULES (تخصيص جدول خاص لمشترك أو إخوة)
+         ============================================================ */}
+      {subTab === 'custom' && (
+        <div className="space-y-5">
+          {/* Top Overview + Create Button */}
+          <div className="bg-white rounded-3xl p-5 border border-purple-200 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-purple-950 flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-purple-600" />
+                  <span>الجداول الخاصة المخصصة (لمشترك واحد أو إخوة خارج أوقات الفصل)</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  أنشئ جدولاً خاصاً بأيام وأوقات مختلفة لمشترك أو مجموعة صغيرة (مثل الإخوة). بمجرد ربط المشترك هنا، يعتمد نظامه وتنبيهاته وحضوره هذا الجدول تلقائياً بدلاً من جدول الفصل العام لهذا البرنامج.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadRegistrantsForCustom}
+                  disabled={isLoadingRegistrants}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRegistrants ? 'animate-spin' : ''}`} />
+                  <span>تحديث قائمة المشتركين ({registrants.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newCustomProgramId) setNewCustomProgramId(activeProgram.id);
+                    setShowNewCustomForm((v) => !v);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إنشاء جدول خاص جديد</span>
+                </button>
+              </div>
+            </div>
+
+            {showNewCustomForm && (
+              <form
+                onSubmit={handleCreateCustomPlan}
+                className="p-4 rounded-2xl bg-purple-50/60 border border-purple-200 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-purple-950">
+                    إعداد جدول خاص جديد لمشترك أو أكثر (مثلاً إخوة)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCustomForm(false)}
+                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-700 block">
+                      اسم التخصيص / الخطة (اختياري — يُنشأ تلقائياً إذا تُرك فارغاً):
+                    </label>
+                    <input
+                      type="text"
+                      value={newCustomName}
+                      onChange={(e) => setNewCustomName(e.target.value)}
+                      placeholder="مثال: جدول الإخوة أحمد وخالد — الفترة المسائية"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-700 block">
+                      البرنامج التدريبي:
+                    </label>
+                    <select
+                      value={newCustomProgramId || activeProgram.id}
+                      onChange={(e) => {
+                        setNewCustomProgramId(e.target.value);
+                        setNewCustomCloneClassroomId('');
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold"
+                    >
+                      {programs.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-700 block">
+                      نسخ أيام وإعدادات من فصل جاهز (اختياري):
+                    </label>
+                    <select
+                      value={newCustomCloneClassroomId}
+                      onChange={(e) => setNewCustomCloneClassroomId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                    >
+                      <option value="">بدء الجدول فارغاً (بدون نسخ)</option>
+                      {allClassrooms
+                        .filter(
+                          (c) =>
+                            (c.programId || defaultProgramId) ===
+                            (newCustomProgramId || activeProgram.id)
+                        )
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            نسخ تقويم وإعدادات: {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Multi-subscriber Picker inside Create Form */}
+                <div className="p-3 rounded-2xl bg-white border border-purple-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-extrabold text-purple-950">
+                      اختر المشترك أو المشتركين ({newCustomStudentIds.length} محدد):
+                    </label>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
+                      <input
+                        type="text"
+                        value={newCustomRegSearch}
+                        onChange={(e) => setNewCustomRegSearch(e.target.value)}
+                        placeholder="بحث بالاسم أو رقم ID..."
+                        className="w-full pr-8 pl-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {isLoadingRegistrants ? (
+                    <div className="py-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
+                      <span>جاري تحميل قائمة المشتركين من الشيت...</span>
+                    </div>
+                  ) : registrants.length === 0 ? (
+                    <div className="py-3 text-center text-xs text-slate-400">
+                      لم يتم العثور على مشتركين في ورقة ID registrants بعد (يمكنك إضافة الرقم لاحقاً بعد الإنشاء).
+                    </div>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 p-1">
+                      {registrants
+                        .filter((r) => {
+                          const q = newCustomRegSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            r.name.toLowerCase().includes(q) ||
+                            normalizeDigits(r.id).includes(normalizeDigits(q)) ||
+                            (r.programId || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((reg) => {
+                          const cid = normalizeDigits(reg.id);
+                          const checked = newCustomStudentIds.includes(cid);
+                          return (
+                            <label
+                              key={cid}
+                              className={`flex items-center gap-2 p-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-purple-50 border-purple-400 text-purple-950 font-extrabold'
+                                  : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setNewCustomStudentIds((prev) =>
+                                    prev.includes(cid)
+                                      ? prev.filter((x) => x !== cid)
+                                      : [...prev, cid]
+                                  );
+                                }}
+                                className="w-4 h-4 accent-purple-700 rounded shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-bold">{reg.name}</div>
+                                <div className="text-[10px] font-mono text-slate-500 truncate">
+                                  ID: {cid} {reg.programId ? `· ${reg.programId}` : ''}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCustomForm(false)}
+                    className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إنشاء وحفظ الخطة</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* Plans Selector + Active Plan Editor */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Sidebar: Custom Plans List */}
+            <div className="lg:col-span-4 bg-white rounded-3xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                  الخطط الخاصة ({filteredCustomPlans.length})
+                </h4>
+                <select
+                  value={customFilterProgId}
+                  onChange={(e) => setCustomFilterProgId(e.target.value)}
+                  className="px-2.5 py-1 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-bold"
+                >
+                  <option value="ALL">كل البرامج</option>
+                  {programs.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {filteredCustomPlans.length === 0 ? (
+                <div className="py-8 px-3 text-center text-xs text-slate-400 font-bold bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                  لا توجد جداول خاصة بعد. اضغط «إنشاء جدول خاص جديد» بالأعلى لبدء تخصيص جدول لمشترك أو إخوة.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[600px] overflow-y-auto pr-0.5">
+                  {filteredCustomPlans.map((plan) => {
+                    const isSel = activeCustomPlan?.id === plan.id;
+                    const pProg = programs.find((p) => p.id === plan.programId);
+                    const pColor = PROGRAM_COLOR_META[pProg?.color || 'emerald'];
+                    return (
+                      <button
+                        key={plan.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCustomPlanId(plan.id);
+                          setConfirmDeleteCustomPlanId(null);
+                          setConfirmDeleteAllCustomDays(false);
+                          setCustomDaysUndoSnapshot(null);
+                        }}
+                        className={`w-full text-right p-3.5 rounded-2xl border transition-all cursor-pointer space-y-2 ${
+                          isSel
+                            ? 'bg-purple-50 border-purple-500 ring-2 ring-purple-200 shadow-xs'
+                            : 'bg-slate-50/70 border-slate-200 hover:border-purple-300'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-extrabold text-xs sm:text-sm text-slate-900 leading-snug">
+                            {plan.name}
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${
+                              plan.enabled !== false
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {plan.enabled !== false ? 'مفعّل' : 'متوقف'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span
+                            className={`px-2 py-0.5 rounded-md border font-extrabold ${pColor.pillBg} ${pColor.pillText} ${pColor.pillBorder}`}
+                          >
+                            {pProg?.name || plan.programId}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-bold text-slate-700">
+                            {plan.days.length} يوم
+                          </span>
+                          {plan.settings.defaultStartTime && (
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono font-bold text-indigo-700">
+                              {plan.settings.defaultStartTime}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                          {plan.studentIds.length === 0 ? (
+                            <span className="text-[10px] text-rose-600 font-bold">
+                              ⚠ لم يتم ربط مشتركين بعد
+                            </span>
+                          ) : (
+                            plan.studentIds.map((sid) => {
+                              const r = registrantsByIdMap.get(sid);
+                              const nm = r?.name || plan.studentNames?.[sid] || `ID: ${sid}`;
+                              return (
+                                <span
+                                  key={sid}
+                                  className="px-2 py-0.5 rounded-md bg-purple-100/80 text-purple-900 text-[10px] font-bold"
+                                >
+                                  {nm} ({sid})
+                                </span>
+                              );
+                            })
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Main Editor Panel for Active Custom Plan */}
+            <div className="lg:col-span-8 space-y-5">
+              {!activeCustomPlan ? (
+                <div className="bg-white rounded-3xl p-10 border border-slate-200 text-center text-xs text-slate-400 font-bold">
+                  اختر جدولاً خاصاً من القائمة الجانبية أو أنشئ جدولاً جديداً لتعديله هنا.
+                </div>
+              ) : (
+                <>
+                  {/* 1. Plan Header, Program, Status, Subscribers Picker */}
+                  <div className="bg-white rounded-3xl p-5 border border-purple-200 shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-1 rounded-xl bg-purple-100 text-purple-900 text-xs font-extrabold">
+                          تخصيص نشط
+                        </span>
+                        <h4 className="text-sm sm:text-base font-extrabold text-slate-900">
+                          {activeCustomPlan.name}
+                        </h4>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-extrabold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeCustomPlan.enabled !== false}
+                            onChange={(e) =>
+                              handleUpdateCustomPlan(activeCustomPlan.id, {
+                                enabled: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-purple-700 rounded"
+                          />
+                          <span>تفعيل الجدول الخاص</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenStudentPreview(
+                              activeCustomPlan.programId,
+                              undefined,
+                              activeCustomPlan.id
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>معاينة الجدول الخاص</span>
+                        </button>
+
+                        {confirmDeleteCustomPlanId === activeCustomPlan.id ? (
+                          <div className="flex items-center gap-1 bg-rose-100 px-2.5 py-1 rounded-xl border border-rose-300">
+                            <span className="text-[11px] font-extrabold text-rose-900">
+                              حذف الخطة؟
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomPlan(activeCustomPlan.id)}
+                              className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-extrabold cursor-pointer"
+                            >
+                              تأكيد
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCustomPlanId(null)}
+                              className="px-2 py-0.5 rounded-lg bg-white text-slate-700 text-[10px] font-bold cursor-pointer"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCustomPlanId(activeCustomPlan.id)}
+                            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف الخطة</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Metadata & Program */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600 block">
+                          اسم الخطة (يظهر في لوحة الإدارة والتقرير):
+                        </label>
+                        <input
+                          type="text"
+                          value={activeCustomPlan.name}
+                          onChange={(e) =>
+                            handleUpdateCustomPlan(activeCustomPlan.id, {
+                              name: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600 block">
+                          البرنامج التدريبي المرتبط:
+                        </label>
+                        <select
+                          value={activeCustomPlan.programId}
+                          onChange={(e) =>
+                            handleUpdateCustomPlan(activeCustomPlan.id, {
+                              programId: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-extrabold"
+                        >
+                          {programs.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600 block">
+                          عنوان الجدول الظاهر للمشترك:
+                        </label>
+                        <input
+                          type="text"
+                          value={activeCustomPlan.settings.courseTitle || ''}
+                          onChange={(e) =>
+                            handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                              courseTitle: e.target.value,
+                            })
+                          }
+                          placeholder={activeCustomPlan.name}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Subscribers Assignment Box */}
+                    <div className="p-4 rounded-2xl bg-purple-50/50 border border-purple-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
+                            <Users className="w-4 h-4 text-purple-700" />
+                            <span>
+                              المشتركون المشمولون في هذا الجدول الخاص ({activeCustomPlan.studentIds.length})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-purple-900/80">
+                            يمكنك اختيار مشترك واحد أو عدة مشتركين (مثل الإخوة). أي مشترك محدد هنا سيظهر له هذا الجدول بدلاً من جدول الفصل العام في برنامج «{activeCustomPlanProgram.name}».
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Selected Subscriber Chips */}
+                      {activeCustomPlan.studentIds.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeCustomPlan.studentIds.map((sid) => {
+                            const reg = registrantsByIdMap.get(sid);
+                            const displayName =
+                              reg?.name || activeCustomPlan.studentNames?.[sid] || `مشترك`;
+                            return (
+                              <span
+                                key={sid}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-purple-300 text-xs font-extrabold text-purple-950 shadow-2xs"
+                              >
+                                <span>{displayName}</span>
+                                <span className="text-[10px] font-mono text-purple-600">
+                                  ({sid})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextIds = activeCustomPlan.studentIds.filter(
+                                      (x) => x !== sid
+                                    );
+                                    const nextNames = { ...(activeCustomPlan.studentNames || {}) };
+                                    delete nextNames[sid];
+                                    handleUpdateCustomPlan(activeCustomPlan.id, {
+                                      studentIds: nextIds,
+                                      studentNames: nextNames,
+                                    });
+                                  }}
+                                  className="p-0.5 rounded-full hover:bg-rose-100 text-rose-600 cursor-pointer"
+                                  title="إزالة المشترك من الجدول الخاص"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Search & Pick from ID registrants + Manual ID entry */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <div className="sm:col-span-7 relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5" />
+                          <input
+                            type="text"
+                            value={customRegSearch}
+                            onChange={(e) => setCustomRegSearch(e.target.value)}
+                            placeholder="ابحث عن مشترك بالاسم أو رقم ID لإضافته أو إزالته..."
+                            className="w-full pr-8 pl-3 py-2 rounded-xl border border-purple-200 bg-white text-xs"
+                          />
+                        </div>
+                        <div className="sm:col-span-5 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={manualCustomStudentId}
+                            onChange={(e) => setManualCustomStudentId(e.target.value)}
+                            placeholder="أو أضف رقم ID يدوياً..."
+                            className="flex-1 px-3 py-2 rounded-xl border border-purple-200 bg-white text-xs font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddManualStudentIdToCustomPlan(activeCustomPlan)}
+                            className="px-3 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                          >
+                            إضافة ID
+                          </button>
+                        </div>
+                      </div>
+
+                      {registrants.length > 0 && (
+                        <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 p-1 bg-white/80 rounded-xl border border-purple-100">
+                          {registrants
+                            .filter((r) => {
+                              const q = customRegSearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                r.name.toLowerCase().includes(q) ||
+                                normalizeDigits(r.id).includes(normalizeDigits(q)) ||
+                                (r.programId || '').toLowerCase().includes(q)
+                              );
+                            })
+                            .map((reg) => {
+                              const cid = normalizeDigits(reg.id);
+                              const isInPlan = activeCustomPlan.studentIds.includes(cid);
+                              const otherPlan = customSchedules.find(
+                                (op) =>
+                                  op.id !== activeCustomPlan.id &&
+                                  op.programId === activeCustomPlan.programId &&
+                                  op.enabled !== false &&
+                                  op.studentIds.includes(cid)
+                              );
+                              return (
+                                <label
+                                  key={cid}
+                                  className={`flex items-center gap-2 p-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                                    isInPlan
+                                      ? 'bg-purple-100/80 border-purple-400 text-purple-950 font-extrabold'
+                                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isInPlan}
+                                    onChange={() =>
+                                      handleToggleStudentInCustomPlan(activeCustomPlan, reg)
+                                    }
+                                    className="w-4 h-4 accent-purple-700 rounded shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate font-bold">{reg.name}</div>
+                                    <div className="text-[10px] font-mono text-slate-500 truncate">
+                                      ID: {cid}
+                                      {reg.classroomId ? ` · ${reg.classroomId}` : ''}
+                                    </div>
+                                    {otherPlan && (
+                                      <div className="text-[10px] text-amber-700 font-bold truncate">
+                                        في خطة أخرى: {otherPlan.name}
+                                      </div>
+                                    )}
+                                  </div>
+                                </label>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Timing, Reminders, Lock & Clone Helper */}
+                    <div className="p-3.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                          <Clock className="w-4 h-4 text-emerald-700" />
+                          <span>أوقات الحصص والتذكير التلقائي والحضور للجدول الخاص</span>
+                        </div>
+
+                        {/* Quick Clone from Classroom */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={customCloneSourceClassroomId}
+                            onChange={(e) => setCustomCloneSourceClassroomId(e.target.value)}
+                            className="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-white text-[11px] font-bold"
+                          >
+                            <option value="">نسخ جدول فصل جاهز إلى هذه الخطة...</option>
+                            {activeCustomPlanClassrooms.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                فصل: {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          {customCloneSourceClassroomId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleCloneClassroomIntoCustomPlan(
+                                  activeCustomPlan,
+                                  customCloneSourceClassroomId
+                                );
+                                setCustomCloneSourceClassroomId('');
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>استيراد الأيام</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">وقت البداية:</label>
+                          <input
+                            type="time"
+                            dir="ltr"
+                            value={activeCustomPlan.settings.defaultStartTime || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                defaultStartTime: normalizeHHmm(e.target.value),
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">المدة (دقيقة):</label>
+                          <input
+                            type="number"
+                            min={5}
+                            max={480}
+                            value={activeCustomPlan.settings.durationMinutes ?? 60}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                durationMinutes: Math.max(5, Number(e.target.value) || 60),
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">سماح التأخير (د):</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={120}
+                            value={activeCustomPlan.settings.graceMinutes ?? 10}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                graceMinutes: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">تذكير قبل (د):</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={240}
+                            value={activeCustomPlan.settings.reminderMinutesBefore ?? 15}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                reminderMinutesBefore: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">مهلة الغياب (د):</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={360}
+                            value={activeCustomPlan.settings.absenceGraceMinutes ?? 30}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                absenceGraceMinutes: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-slate-700">المنطقة الزمنية:</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={activeCustomPlan.settings.timezone || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                timezone: e.target.value,
+                              })
+                            }
+                            placeholder="Asia/Bangkok"
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-5 pt-1 text-xs font-bold text-slate-800">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeCustomPlan.settings.lockFutureDays !== false}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                lockFutureDays: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 rounded accent-amber-600"
+                          />
+                          <span>قفل الدروس المستقبلية</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(activeCustomPlan.settings.autoSendReminders)}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                autoSendReminders: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 rounded accent-emerald-600"
+                          />
+                          <span>تذكير تيليغرام تلقائي قبل الحصة</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(activeCustomPlan.settings.autoMarkAbsent)}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                autoMarkAbsent: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 rounded accent-emerald-600"
+                          />
+                          <span>تسجيل الغياب التلقائي</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Calendar Generator for Active Custom Plan */}
+                  <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-4">
+                    <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-purple-600" />
+                      <span>مولّد الأيام التلقائي للجدول الخاص «{activeCustomPlan.name}»</span>
+                    </h4>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto] gap-3 items-end">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600">1. تاريخ البداية</label>
+                        <input
+                          type="date"
+                          value={
+                            activeCustomPlan.settings.programStartDate ||
+                            activeCustomPlanDays[0]?.date ||
+                            todayISO
+                          }
+                          onChange={(e) =>
+                            handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                              programStartDate: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono font-bold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600">2. تاريخ النهاية</label>
+                        <input
+                          type="date"
+                          value={
+                            activeCustomPlan.settings.programEndDate ||
+                            (activeCustomPlanDays.length > 0
+                              ? activeCustomPlanDays[activeCustomPlanDays.length - 1].date
+                              : defaultTwoWeeksEndISO)
+                          }
+                          onChange={(e) =>
+                            handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                              programEndDate: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono font-bold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-rose-700 flex items-center gap-1">
+                          <Archive className="w-3.5 h-3.5 shrink-0" />
+                          <span>3. تاريخ إنهاء الخطة</span>
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="date"
+                            value={activeCustomPlan.settings.archiveDate || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                archiveDate: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-rose-300 bg-rose-50/40 text-xs font-mono font-bold text-rose-950"
+                          />
+                          {activeCustomPlan.settings.archiveDate && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                  archiveDate: '',
+                                })
+                              }
+                              className="p-2 rounded-xl border border-rose-200 bg-white text-rose-600 cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600">نوع الأيام</label>
+                        <select
+                          value={activeCustomPlan.settings.genDayType || 'lesson'}
+                          onChange={(e) =>
+                            handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                              genDayType: e.target.value as ScheduleDayType,
+                            })
+                          }
+                          className={`w-full px-3 py-2 rounded-xl border text-xs font-extrabold ${
+                            SCHEDULE_DAY_TYPE_META[activeCustomPlan.settings.genDayType || 'lesson']
+                              .selectCls
+                          }`}
+                        >
+                          <option value="lesson">درس عادي</option>
+                          <option value="review">مراجعة</option>
+                          <option value="exam">امتحان</option>
+                          <option value="attendance">حصة حضور</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600 block whitespace-nowrap">
+                          مجموعات/يوم
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={2}
+                          value={activeCustomPlan.settings.genGroupsPerDay ?? ''}
+                          onChange={(e) => {
+                            const ascii = e.target.value
+                              .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+                              .replace(/\D/g, '')
+                              .slice(0, 2);
+                            handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                              genGroupsPerDay: ascii,
+                            });
+                          }}
+                          placeholder="0"
+                          className="w-16 px-2 py-2 rounded-xl border border-slate-300 text-xs font-mono font-extrabold text-center bg-purple-50/40"
+                        />
+                      </div>
+                    </div>
+
+                    {(activeCustomPlan.settings.genDayType || 'lesson') === 'attendance' && (
+                      <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                defaultAttendanceMode: 'live',
+                              })
+                            }
+                            className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1 cursor-pointer ${
+                              (activeCustomPlan.settings.defaultAttendanceMode || 'live') === 'live'
+                                ? 'bg-purple-700 text-white border-purple-700'
+                                : 'bg-white text-purple-900 border-purple-200'
+                            }`}
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            <span>بث مباشر</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                defaultAttendanceMode: 'in_person',
+                              })
+                            }
+                            className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1 cursor-pointer ${
+                              activeCustomPlan.settings.defaultAttendanceMode === 'in_person'
+                                ? 'bg-purple-700 text-white border-purple-700'
+                                : 'bg-white text-purple-900 border-purple-200'
+                            }`}
+                          >
+                            <Building2 className="w-3.5 h-3.5" />
+                            <span>حضوري</span>
+                          </button>
+                        </div>
+                        {(activeCustomPlan.settings.defaultAttendanceMode || 'live') === 'live' ? (
+                          <input
+                            type="url"
+                            dir="ltr"
+                            value={activeCustomPlan.settings.defaultLiveUrl || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                defaultLiveUrl: e.target.value,
+                              })
+                            }
+                            placeholder="رابط البث المباشر الخاص (Zoom / Google Meet)..."
+                            className="sm:col-span-2 w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-mono"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            value={activeCustomPlan.settings.defaultClassroomLocation || ''}
+                            onChange={(e) =>
+                              handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                defaultClassroomLocation: e.target.value,
+                              })
+                            }
+                            placeholder="مكان الحصة الحضورية..."
+                            className="sm:col-span-2 w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-bold"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-600 block">
+                        أيام الدراسة الخاصة في الأسبوع:
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {WEEKDAY_BUTTONS.map((w) => {
+                          const cWeekdays = activeCustomPlan.settings.genWeekdays ?? [0, 1, 2, 3, 4];
+                          const active = cWeekdays.includes(w.day);
+                          return (
+                            <button
+                              key={w.day}
+                              type="button"
+                              onClick={() => {
+                                const exists = cWeekdays.includes(w.day);
+                                const nextW = exists
+                                  ? cWeekdays.filter((x) => x !== w.day)
+                                  : [...cWeekdays, w.day];
+                                handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                                  genWeekdays: nextW,
+                                });
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+                                active
+                                  ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
+                                  : 'bg-slate-50 text-slate-600 border-slate-300 hover:bg-slate-100'
+                              }`}
+                            >
+                              {w.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                            genMode: 'replace',
+                          })
+                        }
+                        className={`p-2.5 rounded-xl border text-right text-xs font-extrabold cursor-pointer ${
+                          (activeCustomPlan.settings.genMode || 'replace') === 'replace'
+                            ? 'bg-purple-700 text-white border-purple-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        استبدال وإعادة توليد أيام الخطة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateCustomPlanSettings(activeCustomPlan.id, {
+                            genMode: 'append',
+                          })
+                        }
+                        className={`p-2.5 rounded-xl border text-right text-xs font-extrabold cursor-pointer ${
+                          activeCustomPlan.settings.genMode === 'append'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        إضافة الأيام الجديدة فقط دون حذف السابق
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleGenerateCustomDays}
+                          className="px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <Sparkles className="w-4 h-4" />
+                          <span>
+                            {(activeCustomPlan.settings.genMode || 'replace') === 'replace'
+                              ? 'توليد أيام الجدول الخاص'
+                              : 'إضافة التواريخ الجديدة'}
+                          </span>
+                        </button>
+                        {activeCustomPlanDays.length > 0 && activeCustomPlanGroups.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleRedistributeCustomGroups}
+                            className="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Shuffle className="w-4 h-4" />
+                            <span>إعادة توزيع المجموعات</span>
+                          </button>
+                        )}
+                        {customDaysUndoSnapshot && (
+                          <button
+                            type="button"
+                            onClick={handleUndoCustomDays}
+                            className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Undo2 className="w-4 h-4" />
+                            <span>تراجع</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="date"
+                          value={customSingleDayDate}
+                          onChange={(e) => setCustomSingleDayDate(e.target.value)}
+                          className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddSingleCustomDay}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ إضافة يوم مفرد</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. Custom Plan Days List */}
+                  <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-extrabold text-slate-900">
+                        أيام الجدول الخاص «{activeCustomPlan.name}» ({activeCustomPlanDays.length})
+                      </h4>
+                      {activeCustomPlanDays.length > 0 && (
+                        <div>
+                          {confirmDeleteAllCustomDays ? (
+                            <div className="flex items-center gap-1.5 bg-rose-100 px-3 py-1.5 rounded-xl border border-rose-300">
+                              <span className="text-[11px] font-extrabold text-rose-900">
+                                تأكيد حذف ({activeCustomPlanDays.length} يوم)؟
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleDeleteAllCustomDays}
+                                className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-extrabold cursor-pointer"
+                              >
+                                نعم، احذف
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteAllCustomDays(false)}
+                                className="px-2 py-0.5 rounded-lg bg-white text-slate-700 text-[10px] font-bold cursor-pointer"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAllCustomDays(true)}
+                              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف الكل</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {activeCustomPlanDays.length === 0 ? (
+                      <div className="text-center py-10 text-xs text-slate-400 font-bold bg-slate-50 rounded-2xl border border-slate-200">
+                        لا توجد أيام في هذا الجدول الخاص بعد. استخدم المولّد بالأعلى أو انسخ من فصل جاهز أو أضف يوماً مفرداً.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {activeCustomPlanDays.map((day) => {
+                          const dateInfo = formatScheduleDateLabel(day.date, 'ar');
+                          const isToday = day.date === todayISO;
+                          const typeMeta = SCHEDULE_DAY_TYPE_META[day.dayType];
+                          const dayGroupIds = day.groupIds?.length
+                            ? day.groupIds
+                            : day.groupId
+                            ? [day.groupId]
+                            : [];
+                          const dayGroups = dayGroupIds
+                            .map((gid) => activeCustomPlanGroups.find((g) => g.id === gid))
+                            .filter((g): g is CourseGroup => Boolean(g));
+
+                          return (
+                            <div
+                              key={day.id}
+                              className={`p-4 rounded-2xl border-2 space-y-3 transition-all ${typeMeta.cardBg} ${typeMeta.cardBorder} ${
+                                isToday ? 'ring-2 ring-emerald-500 ring-offset-1' : ''
+                              }`}
+                            >
+                              <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
+                                <div className="lg:col-span-3 flex flex-wrap items-center gap-2">
+                                  <div className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 shadow-2xs space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-extrabold text-purple-700">
+                                        {dateInfo.weekday}
+                                      </span>
+                                      {isToday && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[9px] font-extrabold">
+                                          اليوم
+                                        </span>
+                                      )}
+                                    </div>
+                                    <input
+                                      type="date"
+                                      value={day.date}
+                                      onChange={(e) =>
+                                        handleChangeCustomDayDate(day.id, e.target.value)
+                                      }
+                                      className="text-xs font-mono font-bold text-slate-900 bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-200 cursor-pointer"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="lg:col-span-2">
+                                  <select
+                                    value={day.dayType}
+                                    onChange={(e) => {
+                                      const nextType = e.target.value as ScheduleDayType;
+                                      handleUpdateCustomDay(day.id, {
+                                        dayType: nextType,
+                                        ...(nextType === 'attendance' && !day.attendanceMode
+                                          ? {
+                                              attendanceMode:
+                                                activeCustomPlan.settings.defaultAttendanceMode ||
+                                                'live',
+                                              liveUrl:
+                                                day.liveUrl ??
+                                                activeCustomPlan.settings.defaultLiveUrl,
+                                              classroomLocation:
+                                                day.classroomLocation ??
+                                                activeCustomPlan.settings.defaultClassroomLocation,
+                                            }
+                                          : {}),
+                                      });
+                                    }}
+                                    className={`w-full px-2.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${typeMeta.selectCls}`}
+                                  >
+                                    <option value="lesson">درس عادي</option>
+                                    <option value="review">مراجعة</option>
+                                    <option value="exam">امتحان</option>
+                                    <option value="attendance">حصة حضور</option>
+                                  </select>
+                                </div>
+
+                                <div className="lg:col-span-5 space-y-2">
+                                  {dayGroups.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {dayGroups.map((grp) => (
+                                        <span
+                                          key={grp.id}
+                                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-xs font-extrabold text-slate-900 shadow-2xs"
+                                        >
+                                          <span>{grp.name}</span>
+                                          <span className="text-[10px] text-slate-500 font-semibold">
+                                            ({grp.lessons.length})
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleRemoveGroupFromCustomDay(day.id, grp.id)
+                                            }
+                                            className="p-0.5 rounded-full hover:bg-rose-100 text-rose-600 cursor-pointer"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <select
+                                    value=""
+                                    onChange={(e) => {
+                                      const gid = e.target.value;
+                                      if (gid) handleAddGroupToCustomDay(day.id, gid);
+                                    }}
+                                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-700 cursor-pointer"
+                                  >
+                                    <option value="">
+                                      {dayGroups.length === 0
+                                        ? '+ إضافة مجموعة لهذا اليوم...'
+                                        : '+ إضافة مجموعة إضافية...'}
+                                    </option>
+                                    {activeCustomPlanGroups.map((grp) => {
+                                      const alreadyOnThisDay = dayGroupIds.includes(grp.id);
+                                      const usedCount = customGroupDayUsageCount.get(grp.id) || 0;
+                                      const usedElsewhere = !alreadyOnThisDay && usedCount > 0;
+                                      return (
+                                        <option
+                                          key={grp.id}
+                                          value={grp.id}
+                                          disabled={alreadyOnThisDay}
+                                        >
+                                          {alreadyOnThisDay
+                                            ? `✓ ${grp.name} (مختارة)`
+                                            : usedElsewhere
+                                            ? `● ${grp.name} (${grp.lessons.length} دروس) — مستخدمة`
+                                            : `${grp.name} (${grp.lessons.length} دروس)`}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+
+                                <div className="lg:col-span-2 flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateCustomDay(day.id, {
+                                        groupIds: [],
+                                        groupId: '',
+                                        customTitle: '',
+                                        notes: '',
+                                      })
+                                    }
+                                    className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Eraser className="w-3.5 h-3.5" />
+                                    <span>تفريغ</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCustomDay(day.id)}
+                                    className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                <input
+                                  type="text"
+                                  value={day.customTitle || ''}
+                                  onChange={(e) =>
+                                    handleUpdateCustomDay(day.id, { customTitle: e.target.value })
+                                  }
+                                  placeholder="عنوان مخصص لليوم (اختياري)..."
+                                  className="sm:col-span-4 w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                                />
+                                <div className="sm:col-span-2 flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1">
+                                  <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <input
+                                    type="time"
+                                    dir="ltr"
+                                    value={day.startTime || ''}
+                                    onChange={(e) =>
+                                      handleUpdateCustomDay(day.id, {
+                                        startTime: normalizeHHmm(e.target.value) || undefined,
+                                      })
+                                    }
+                                    className="w-full text-[11px] font-mono font-bold text-slate-800 bg-transparent focus:outline-none"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2 flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1">
+                                  <input
+                                    type="number"
+                                    min={5}
+                                    max={480}
+                                    value={day.durationMinutes ?? ''}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      handleUpdateCustomDay(day.id, {
+                                        durationMinutes: v > 0 ? v : undefined,
+                                      });
+                                    }}
+                                    placeholder={`${activeCustomPlan.settings.durationMinutes || 60} د`}
+                                    className="w-full text-[11px] font-mono font-bold text-slate-800 bg-transparent focus:outline-none"
+                                  />
+                                  <span className="text-[10px] text-slate-400 font-bold shrink-0">د</span>
+                                </div>
+                                <input
+                                  type="text"
+                                  value={day.notes || ''}
+                                  onChange={(e) =>
+                                    handleUpdateCustomDay(day.id, { notes: e.target.value })
+                                  }
+                                  placeholder="ملاحظات خاصة لهذا اليوم (اختياري)..."
+                                  className="sm:col-span-4 w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                                />
+                              </div>
+
+                              {day.dayType === 'attendance' && (
+                                <div className="p-2.5 rounded-xl bg-white/90 border border-purple-200 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                                  <div className="flex gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateCustomDay(day.id, { attendanceMode: 'live' })
+                                      }
+                                      className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-extrabold border flex items-center justify-center gap-1 cursor-pointer ${
+                                        (day.attendanceMode || 'live') === 'live'
+                                          ? 'bg-purple-700 text-white border-purple-700'
+                                          : 'bg-slate-50 text-purple-900 border-purple-200'
+                                      }`}
+                                    >
+                                      <Video className="w-3.5 h-3.5" />
+                                      <span>بث مباشر</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateCustomDay(day.id, {
+                                          attendanceMode: 'in_person',
+                                        })
+                                      }
+                                      className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-extrabold border flex items-center justify-center gap-1 cursor-pointer ${
+                                        day.attendanceMode === 'in_person'
+                                          ? 'bg-purple-700 text-white border-purple-700'
+                                          : 'bg-slate-50 text-purple-900 border-purple-200'
+                                      }`}
+                                    >
+                                      <Building2 className="w-3.5 h-3.5" />
+                                      <span>حضوري</span>
+                                    </button>
+                                  </div>
+                                  {(day.attendanceMode || 'live') === 'live' ? (
+                                    <input
+                                      type="url"
+                                      dir="ltr"
+                                      value={day.liveUrl || ''}
+                                      onChange={(e) =>
+                                        handleUpdateCustomDay(day.id, { liveUrl: e.target.value })
+                                      }
+                                      placeholder="رابط البث المباشر الخاص للحصة..."
+                                      className="sm:col-span-2 w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-mono"
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={day.classroomLocation || ''}
+                                      onChange={(e) =>
+                                        handleUpdateCustomDay(day.id, {
+                                          classroomLocation: e.target.value,
+                                        })
+                                      }
+                                      placeholder="مكان الحصة الحضورية..."
+                                      className="sm:col-span-2 w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-bold"
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

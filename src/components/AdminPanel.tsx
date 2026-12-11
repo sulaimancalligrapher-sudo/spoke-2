@@ -196,7 +196,7 @@ interface AdminPanelProps {
   onUpdateVideoLessons?: (lessons: VideoLesson[]) => void;
   courseSchedule?: CourseScheduleData;
   onUpdateCourseSchedule?: (next: CourseScheduleData) => void;
-  onOpenSchedulePreview?: (programId?: string, classroomId?: string) => void;
+  onOpenSchedulePreview?: (programId?: string, classroomId?: string, customPlanId?: string) => void;
   homeContentBlocks?: HomeContentBlock[];
   onUpdateHomeContentBlocks?: (blocks: HomeContentBlock[]) => void;
   homeNavbarControls?: HomeNavbarControls;
@@ -3118,8 +3118,8 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
             writingTemplates={writingTemplates || []}
             catchSubjects={catchSubjects || []}
             videoLessons={videoLessons || []}
-            onOpenStudentPreview={(progId, clsId) =>
-              onOpenSchedulePreview ? onOpenSchedulePreview(progId, clsId) : onBackToApp()
+            onOpenStudentPreview={(progId, clsId, customPlanId) =>
+              onOpenSchedulePreview ? onOpenSchedulePreview(progId, clsId, customPlanId) : onBackToApp()
             }
           />
         )}

@@ -237,11 +237,26 @@ export function getLocalizedProgramWelcome(
   return { title, message };
 }
 
+export interface CourseCustomSchedulePlan {
+  id: string;
+  name: string;
+  programId: string;
+  studentIds: string[];
+  studentNames?: Record<string, string>;
+  notes?: string;
+  enabled?: boolean;
+  settings: CourseScheduleSettings;
+  days: CourseScheduleDay[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface CourseScheduleData {
   programs?: CourseProgram[];
   classrooms?: CourseClassroom[];
   groups: CourseGroup[];
   days: CourseScheduleDay[];
+  customSchedules?: CourseCustomSchedulePlan[];
   settings: CourseScheduleSettings;
 }
 
@@ -1144,11 +1159,116 @@ export function normalizeCourseScheduleData(raw: any): CourseScheduleData {
         .sort((a: CourseScheduleDay, b: CourseScheduleDay) => a.date.localeCompare(b.date))
     : [];
 
+  const rawCustomSchedulesList: any[] = Array.isArray(raw.customSchedules)
+    ? raw.customSchedules
+    : Array.isArray(raw.settings?.customSchedules)
+    ? raw.settings.customSchedules
+    : [];
+
+  const seenCustomPlanIds = new Set<string>();
+  const customSchedules: CourseCustomSchedulePlan[] = rawCustomSchedulesList
+    .filter((cs: any) => cs && (cs.id || cs.name !== undefined))
+    .map((cs: any, idx: number) => {
+      const csid = String(cs.id || `custom_${idx + 1}`).trim() || `custom_${idx + 1}`;
+      if (seenCustomPlanIds.has(csid)) return null;
+      seenCustomPlanIds.add(csid);
+      const rawPid = String(cs.programId || '').trim();
+      const programId = rawPid && programIdSet.has(rawPid) ? rawPid : defaultProgId;
+      const parentProg = programMap.get(programId) || defaultProgram;
+      const rawStudentIds: any[] = Array.isArray(cs.studentIds) ? cs.studentIds : [];
+      const seenStuIds = new Set<string>();
+      const studentIds: string[] = [];
+      for (const sid of rawStudentIds) {
+        const cleanSid = normalizeAttDigits(sid);
+        if (cleanSid && !seenStuIds.has(cleanSid)) {
+          seenStuIds.add(cleanSid);
+          studentIds.push(cleanSid);
+        }
+      }
+      const studentNames: Record<string, string> = {};
+      if (cs.studentNames && typeof cs.studentNames === 'object') {
+        for (const [k, v] of Object.entries(cs.studentNames)) {
+          const ck = normalizeAttDigits(k);
+          const cv = String(v || '').trim();
+          if (ck && cv) studentNames[ck] = cv;
+        }
+      }
+      const csName =
+        cs.name !== undefined && cs.name !== null && String(cs.name).trim()
+          ? String(cs.name).trim()
+          : `جدول خاص ${idx + 1}`;
+      const csDays: CourseScheduleDay[] = Array.isArray(cs.days)
+        ? cs.days
+            .map((d: any, dIdx: number) => {
+              const iso = normalizeDateISO(d?.date);
+              if (!iso) return null;
+              const dayType = parseScheduleDayType(d?.dayType);
+              const groupIds = parseScheduleGroupIds(d?.groupIds, d?.groupId);
+              const attModeRaw = String(d?.attendanceMode || '').trim();
+              const attendanceMode: AttendanceSessionMode | undefined =
+                dayType === 'attendance'
+                  ? attModeRaw === 'in_person'
+                    ? 'in_person'
+                    : 'live'
+                  : attModeRaw === 'in_person' || attModeRaw === 'live'
+                  ? (attModeRaw as AttendanceSessionMode)
+                  : undefined;
+              return {
+                id: String(d?.id || `cday_${csid}_${iso}_${dIdx}`).trim(),
+                date: iso,
+                dayType,
+                groupIds,
+                groupId: groupIds[0] || '',
+                customTitle:
+                  d?.customTitle !== undefined && d?.customTitle !== null
+                    ? String(d.customTitle)
+                    : '',
+                notes:
+                  d?.notes !== undefined && d?.notes !== null ? String(d.notes) : '',
+                programId,
+                classroomId: csid,
+                startTime: normalizeHHmm(d?.startTime) || undefined,
+                durationMinutes:
+                  d?.durationMinutes !== undefined && Number(d.durationMinutes) > 0
+                    ? Number(d.durationMinutes)
+                    : undefined,
+                attendanceMode,
+                liveUrl:
+                  d?.liveUrl !== undefined && d?.liveUrl !== null
+                    ? String(d.liveUrl)
+                    : undefined,
+                classroomLocation:
+                  d?.classroomLocation !== undefined && d?.classroomLocation !== null
+                    ? String(d.classroomLocation)
+                    : undefined,
+              } as CourseScheduleDay;
+            })
+            .filter((d: CourseScheduleDay | null): d is CourseScheduleDay => Boolean(d))
+            .sort((a: CourseScheduleDay, b: CourseScheduleDay) => a.date.localeCompare(b.date))
+        : [];
+
+      return {
+        id: csid,
+        name: csName,
+        programId,
+        studentIds,
+        studentNames,
+        notes: cs.notes !== undefined && cs.notes !== null ? String(cs.notes) : '',
+        enabled: cs.enabled !== false,
+        settings: normalizeSettingsBlock(cs.settings, parentProg.settings, csName),
+        days: csDays,
+        createdAt: cs.createdAt ? String(cs.createdAt) : undefined,
+        updatedAt: cs.updatedAt ? String(cs.updatedAt) : undefined,
+      } as CourseCustomSchedulePlan;
+    })
+    .filter((cs: CourseCustomSchedulePlan | null): cs is CourseCustomSchedulePlan => Boolean(cs));
+
   return {
     programs,
     classrooms,
     groups,
     days,
+    customSchedules,
     settings: { ...defaultProgram.settings },
   };
 }
@@ -1221,10 +1341,54 @@ export function resolveCourseClassroom(
   };
 }
 
+export function resolveCustomSchedulePlan(
+  schedule: CourseScheduleData,
+  options?: {
+    studentId?: string;
+    programId?: string;
+    customPlanId?: string;
+    includeDisabled?: boolean;
+  }
+): CourseCustomSchedulePlan | null {
+  const plans = Array.isArray(schedule?.customSchedules) ? schedule.customSchedules : [];
+  if (plans.length === 0) return null;
+
+  const reqPlanId = String(options?.customPlanId || '').trim();
+  if (reqPlanId) {
+    const byId = plans.find((p) => p.id === reqPlanId);
+    if (byId && (options?.includeDisabled || byId.enabled !== false)) {
+      return byId;
+    }
+  }
+
+  const cleanSid = normalizeAttDigits(options?.studentId || '');
+  if (!cleanSid) return null;
+
+  const reqProgId = String(options?.programId || '').trim();
+  const candidates = plans.filter(
+    (p) =>
+      (options?.includeDisabled || p.enabled !== false) &&
+      Array.isArray(p.studentIds) &&
+      p.studentIds.some((id) => normalizeAttDigits(id) === cleanSid)
+  );
+  if (candidates.length === 0) return null;
+  if (reqProgId) {
+    const exactProg = candidates.find((p) => p.programId === reqProgId);
+    if (exactProg) return exactProg;
+    return null;
+  }
+  return candidates[0];
+}
+
 export function getScheduleForProgram(
   schedule: CourseScheduleData,
   requestedProgramId?: string,
-  requestedClassroomId?: string
+  requestedClassroomId?: string,
+  options?: {
+    studentId?: string;
+    customPlanId?: string;
+    includeDisabledCustom?: boolean;
+  }
 ): {
   programs: CourseProgram[];
   activeProgram: CourseProgram;
@@ -1232,32 +1396,54 @@ export function getScheduleForProgram(
   classrooms: CourseClassroom[];
   activeClassroom: CourseClassroom;
   defaultClassroomId: string;
+  activeCustomPlan: CourseCustomSchedulePlan | null;
   scopedSchedule: CourseScheduleData;
 } {
   const normalized =
     Array.isArray(schedule?.programs) && schedule.programs.length > 0 && Array.isArray(schedule?.classrooms)
       ? schedule
       : normalizeCourseScheduleData(schedule);
+
+  const explicitCustomPlan = options?.customPlanId
+    ? resolveCustomSchedulePlan(normalized, {
+        customPlanId: options.customPlanId,
+        includeDisabled: options.includeDisabledCustom ?? true,
+      })
+    : null;
+
   const { programs, activeProgram, defaultProgramId } = resolveCourseProgram(
     normalized,
-    requestedProgramId
+    explicitCustomPlan?.programId || requestedProgramId
   );
   const { classrooms, activeClassroom, defaultClassroomId } = resolveCourseClassroom(
     normalized,
     activeProgram.id,
     requestedClassroomId
   );
+
+  const activeCustomPlan =
+    explicitCustomPlan ||
+    (options?.studentId
+      ? resolveCustomSchedulePlan(normalized, {
+          studentId: options.studentId,
+          programId: activeProgram.id,
+          includeDisabled: false,
+        })
+      : null);
+
   const groups = (normalized.groups || []).filter(
     (g) => (String(g.programId || '').trim() || defaultProgramId) === activeProgram.id
   );
-  const days = (normalized.days || [])
-    .filter((d) => {
-      const dPid = String(d.programId || '').trim() || defaultProgramId;
-      if (dPid !== activeProgram.id) return false;
-      const dCid = String(d.classroomId || '').trim() || defaultClassroomId;
-      return dCid === activeClassroom.id;
-    })
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const days = activeCustomPlan
+    ? (activeCustomPlan.days || []).slice().sort((a, b) => a.date.localeCompare(b.date))
+    : (normalized.days || [])
+        .filter((d) => {
+          const dPid = String(d.programId || '').trim() || defaultProgramId;
+          if (dPid !== activeProgram.id) return false;
+          const dCid = String(d.classroomId || '').trim() || defaultClassroomId;
+          return dCid === activeClassroom.id;
+        })
+        .sort((a, b) => a.date.localeCompare(b.date));
 
   return {
     programs,
@@ -1266,12 +1452,16 @@ export function getScheduleForProgram(
     classrooms,
     activeClassroom,
     defaultClassroomId,
+    activeCustomPlan,
     scopedSchedule: {
       programs,
       classrooms,
       groups,
       days,
-      settings: activeClassroom.settings || activeProgram.settings,
+      customSchedules: normalized.customSchedules,
+      settings: activeCustomPlan
+        ? activeCustomPlan.settings
+        : activeClassroom.settings || activeProgram.settings,
     },
   };
 }
@@ -1316,6 +1506,7 @@ export async function fetchCourseScheduleFromSheets(
         classrooms: json.classrooms || json.settings?.classrooms || [],
         groups: json.groups || [],
         days: json.days || [],
+        customSchedules: json.customSchedules || json.settings?.customSchedules || [],
         settings: json.settings || {},
       });
       saveLocalCourseSchedule(normalized);
@@ -1363,6 +1554,7 @@ export async function saveCourseScheduleToSheets(
       programId: d.programId || defaultProgId,
       classroomId: d.classroomId || getDefaultClassroomIdForProgram(d.programId || defaultProgId),
     }));
+    const customSchedulesPayload = normalized.customSchedules || [];
     const res = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1372,10 +1564,12 @@ export async function saveCourseScheduleToSheets(
         classrooms: normalized.classrooms,
         groups: groupsPayload,
         days: daysPayload,
+        customSchedules: customSchedulesPayload,
         settings: {
           ...normalized.settings,
           programs: normalized.programs,
           classrooms: normalized.classrooms,
+          customSchedules: customSchedulesPayload,
         },
       }),
     });
@@ -1800,9 +1994,14 @@ export function getUnlockedScheduleIndex(
   isAdminAuthenticated: boolean,
   targetDateISO?: string,
   programId?: string,
-  classroomId?: string
+  classroomId?: string,
+  studentId?: string,
+  customPlanId?: string
 ): UnlockedScheduleIndex {
-  const { scopedSchedule } = getScheduleForProgram(schedule, programId, classroomId);
+  const { scopedSchedule } = getScheduleForProgram(schedule, programId, classroomId, {
+    studentId,
+    customPlanId,
+  });
   const programEnded = isProgramEndedForStudent(
     scopedSchedule?.settings,
     isAdminAuthenticated,
@@ -1913,13 +2112,17 @@ export function filterLessonsBySchedule(params: {
   targetDateISO?: string;
   programId?: string;
   classroomId?: string;
+  studentId?: string;
+  customPlanId?: string;
 }): ScheduleFilteredContent {
   const unlockedIndex = getUnlockedScheduleIndex(
     params.schedule,
     params.isAdminAuthenticated,
     params.targetDateISO,
     params.programId,
-    params.classroomId
+    params.classroomId,
+    params.studentId,
+    params.customPlanId
   );
 
   if (!unlockedIndex.enforceStrictHide) {
@@ -2005,6 +2208,8 @@ export interface TodayScheduleSummary {
   programName: string;
   classroomId: string;
   classroomName: string;
+  customPlanId?: string;
+  customPlanName?: string;
   day: CourseScheduleDay | null;
   groups: CourseGroup[];
   allLessonRefs: ScheduleLessonRef[];
@@ -2027,14 +2232,21 @@ export function getTodayScheduleSummary(
   targetDateISO?: string,
   programId?: string,
   isAdminAuthenticated = false,
-  classroomId?: string
+  classroomId?: string,
+  studentId?: string,
+  customPlanId?: string
 ): TodayScheduleSummary {
-  const { activeProgram, activeClassroom, scopedSchedule } = getScheduleForProgram(
-    schedule,
-    programId,
-    classroomId
-  );
-  const effSettings = scopedSchedule.settings || activeClassroom.settings || activeProgram.settings;
+  const { activeProgram, activeClassroom, activeCustomPlan, scopedSchedule } =
+    getScheduleForProgram(schedule, programId, classroomId, {
+      studentId,
+      customPlanId,
+      includeDisabledCustom: Boolean(isAdminAuthenticated),
+    });
+  const effSettings =
+    scopedSchedule.settings ||
+    activeCustomPlan?.settings ||
+    activeClassroom.settings ||
+    activeProgram.settings;
   const timing = getEffectiveDayTiming(null, effSettings);
   const todayISO = normalizeDateISO(targetDateISO) || getTodayLocalISO(timing.timezone);
   const isProgramEnded = isProgramEndedForStudent(
@@ -2081,8 +2293,10 @@ export function getTodayScheduleSummary(
     todayISO,
     programId: activeProgram.id,
     programName: activeProgram.name,
-    classroomId: activeClassroom.id,
-    classroomName: activeClassroom.name,
+    classroomId: activeCustomPlan ? activeCustomPlan.id : activeClassroom.id,
+    classroomName: activeCustomPlan ? activeCustomPlan.name : activeClassroom.name,
+    customPlanId: activeCustomPlan?.id,
+    customPlanName: activeCustomPlan?.name,
     day,
     groups,
     allLessonRefs,
@@ -3982,11 +4196,13 @@ export function buildStudentFullReportSummary(params: {
 
   const cleanId = normalizeAttDigits(params.student.id || '');
   const cleanName = (params.student.name || 'طالب').trim();
-  const { activeProgram, activeClassroom, scopedSchedule } = getScheduleForProgram(
-    params.schedule,
-    params.student.programId,
-    params.student.classroomId
-  );
+  const { activeProgram, activeClassroom, activeCustomPlan, scopedSchedule } =
+    getScheduleForProgram(
+      params.schedule,
+      params.student.programId,
+      params.student.classroomId,
+      { studentId: cleanId }
+    );
 
   // 1. Attendance for this student
   const attendanceList = (params.attendanceRecords || [])
@@ -4364,8 +4580,10 @@ export function buildStudentFullReportSummary(params: {
     handwrittenNameUrl: (params.student.handwrittenNameUrl || '').trim() || undefined,
     programId: activeProgram.id,
     programName: getLocalizedProgramName(activeProgram, targetLang),
-    classroomId: activeClassroom.id,
-    classroomName: getLocalizedClassroomName(activeClassroom, targetLang),
+    classroomId: activeCustomPlan ? activeCustomPlan.id : activeClassroom.id,
+    classroomName: activeCustomPlan
+      ? activeCustomPlan.name
+      : getLocalizedClassroomName(activeClassroom, targetLang),
     issuedDateFormatted: formatScheduleDateLabel(getTodayLocalISO(), targetLang)
       .formattedDate,
     overallPct,
