@@ -626,7 +626,27 @@ export type PortalItemActionType =
   | 'open_register'
   | 'open_program_request';
 
-export type PortalProgramCardColorTheme = 'white' | 'emerald' | 'blue' | 'amber' | 'violet';
+export type PortalProgramCardColorTheme =
+  | 'white'
+  | 'emerald'
+  | 'blue'
+  | 'amber'
+  | 'violet'
+  | 'rose'
+  | 'teal'
+  | 'orange'
+  | 'slate_dark'
+  | (string & {});
+
+export interface PortalCustomCardColor {
+  id: string;
+  label: string;
+  bgHex: string;
+  accentHex?: string;
+  isDark?: boolean;
+}
+
+export type PortalProgramEnrollmentMode = 'open' | 'announcement' | 'waitlist';
 export type PortalProgramDurationUnit = 'days' | 'weeks' | 'months';
 export type PortalProgramFilterRule =
   | 'all'
@@ -712,6 +732,10 @@ export interface PortalContentItem {
   seatsTotal?: number;
   seatsLeft?: number;
   showSeats?: boolean;
+  enrollmentMode?: PortalProgramEnrollmentMode;
+  announcementMessage?: string;
+  announcementMessageEn?: string;
+  announcementMessageTh?: string;
   filterTabIds?: string[];
   syllabus?: string[];
   syllabusEn?: string[];
@@ -769,6 +793,8 @@ export interface PortalSettingsConfig {
   uiTexts: Record<string, PortalUiTextEntry>;
   sections: PortalSectionConfig[];
   programFilterTabs?: PortalProgramFilterTab[];
+  customCardColors?: PortalCustomCardColor[];
+  hiddenPresetCardColors?: string[];
 }
 
 export interface PortalPublicData {
@@ -852,6 +878,7 @@ export interface ProgramRequestRecord {
   bankReference?: string;
   pricePaid?: number;
   source?: 'portal' | 'store';
+  isWaitlist?: boolean;
 }
 
 // =========================================================================

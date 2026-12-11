@@ -30,8 +30,10 @@ import {
 } from 'lucide-react';
 import type {
   PortalContentItem,
+  PortalCustomCardColor,
   PortalProgramCardColorTheme,
   PortalProgramDurationUnit,
+  PortalProgramEnrollmentMode,
   PortalProgramFilterRule,
   PortalProgramFilterTab,
   PortalPublicData,
@@ -56,9 +58,13 @@ import {
 import {
   DEFAULT_PORTAL_UI_TEXTS,
   DEFAULT_PROGRAM_FILTER_TABS,
-  PORTAL_PROGRAM_CARD_COLOR_STYLES,
   formatProgramDurationByLang,
+  getAvailableProgramCardColors,
+  getProgramEnrollmentState,
+  isHexColorDark,
+  resolveProgramCardVisuals,
   savePortalDataToSheets,
+  suggestAccentForBgHex,
   updateProgramRequestStatusInSheets,
   deleteProgramRequestInSheets,
 } from '../../utils/portalSheets';
@@ -157,6 +163,10 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [newFilterTabLabelEn, setNewFilterTabLabelEn] = useState('');
   const [newFilterTabLabelTh, setNewFilterTabLabelTh] = useState('');
   const [newFilterTabRule, setNewFilterTabRule] = useState<PortalProgramFilterRule>('custom');
+  const [showAddColorForm, setShowAddColorForm] = useState(false);
+  const [newColorLabel, setNewColorLabel] = useState('');
+  const [newColorBgHex, setNewColorBgHex] = useState('#dcfce7');
+  const [newColorAccentHex, setNewColorAccentHex] = useState('#166534');
 
   // Catalog (Category & Banner forms)
   const [catName, setCatName] = useState('');
@@ -201,6 +211,80 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       ? [...existing].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
       : DEFAULT_PROGRAM_FILTER_TABS.map((t) => ({ ...t }));
   }, [portalData.settings.programFilterTabs]);
+
+  const availableCardColors = useMemo(
+    () => getAvailableProgramCardColors(portalData.settings),
+    [portalData.settings]
+  );
+
+  const handleAddCustomCardColor = async () => {
+    const label = newColorLabel.trim() || 'لون مخصص';
+    const bgHex = newColorBgHex || '#dcfce7';
+    const accentHex = newColorAccentHex || suggestAccentForBgHex(bgHex);
+    const id = `custom_col_${Date.now().toString().slice(-5)}`;
+    const newEntry: PortalCustomCardColor = {
+      id,
+      label,
+      bgHex,
+      accentHex,
+      isDark: isHexColorDark(bgHex),
+    };
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        customCardColors: [...(portalData.settings.customCardColors || []), newEntry],
+      },
+    };
+    onUpdatePortalData(nextPortal);
+    if (editingProgCard) {
+      setEditingProgCard({ ...editingProgCard, cardColorTheme: id });
+    }
+    setNewColorLabel('');
+    setShowAddColorForm(false);
+    await savePortalDataToSheets(webhookUrl, nextPortal);
+  };
+
+  const handleDeleteCardColor = async (colorId: string, isPreset?: boolean) => {
+    if (colorId === 'white') return;
+    const nextCustom = isPreset
+      ? portalData.settings.customCardColors || []
+      : (portalData.settings.customCardColors || []).filter((c) => c.id !== colorId);
+    const nextHidden = isPreset
+      ? Array.from(new Set([...(portalData.settings.hiddenPresetCardColors || []), colorId]))
+      : portalData.settings.hiddenPresetCardColors || [];
+    const nextItems = (portalData.items || []).map((it) =>
+      it.section === 'programs' && it.cardColorTheme === colorId
+        ? { ...it, cardColorTheme: 'white' as PortalProgramCardColorTheme }
+        : it
+    );
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        customCardColors: nextCustom,
+        hiddenPresetCardColors: nextHidden,
+      },
+      items: nextItems,
+    };
+    onUpdatePortalData(nextPortal);
+    if (editingProgCard?.cardColorTheme === colorId) {
+      setEditingProgCard({ ...editingProgCard, cardColorTheme: 'white' });
+    }
+    await savePortalDataToSheets(webhookUrl, nextPortal);
+  };
+
+  const handleRestorePresetCardColors = async () => {
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        hiddenPresetCardColors: [],
+      },
+    };
+    onUpdatePortalData(nextPortal);
+    await savePortalDataToSheets(webhookUrl, nextPortal);
+  };
 
   const countActiveStudentsInClassroom = (programId?: string, classroomId?: string): number => {
     if (!programId || !registrants || registrants.length === 0) return 0;
@@ -397,6 +481,10 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       seatsTotal: seatsTotalNum,
       seatsLeft: computedSeatsLeft,
       showSeats: editingProgCard.showSeats !== false,
+      enrollmentMode: editingProgCard.enrollmentMode || 'open',
+      announcementMessage: editingProgCard.announcementMessage?.trim() || undefined,
+      announcementMessageEn: editingProgCard.announcementMessageEn?.trim() || undefined,
+      announcementMessageTh: editingProgCard.announcementMessageTh?.trim() || undefined,
       cardColorTheme: editingProgCard.cardColorTheme || 'white',
       syllabus: cleanedSyllabus,
       syllabusEn: cleanedSyllabusEn.length > 0 ? cleanedSyllabusEn : undefined,
@@ -579,7 +667,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   };
 
   const handleTranslateProgramSingleField = async (
-    field: 'title' | 'badgeText' | 'description' | 'startDate' | 'instructor' | 'linkLabel'
+    field: 'title' | 'badgeText' | 'description' | 'startDate' | 'instructor' | 'linkLabel' | 'announcementMessage'
   ) => {
     if (!editingProgCard) return;
     const arText = String((editingProgCard as unknown as Record<string, unknown>)[field] || '').trim();
@@ -604,13 +692,16 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const handleTranslateAllEditingProgramFields = async () => {
     if (!editingProgCard) return;
     const batch: { id: string; text: string }[] = [];
-    const fields: Array<'title' | 'badgeText' | 'description' | 'startDate' | 'instructor' | 'linkLabel'> = [
+    const fields: Array<
+      'title' | 'badgeText' | 'description' | 'startDate' | 'instructor' | 'linkLabel' | 'announcementMessage'
+    > = [
       'title',
       'badgeText',
       'description',
       'startDate',
       'instructor',
       'linkLabel',
+      'announcementMessage',
     ];
     fields.forEach((f) => {
       const val = String((editingProgCard as unknown as Record<string, unknown>)[f] || '').trim();
@@ -644,6 +735,10 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           instructorTh: translated['f::instructor']?.th || prev.instructorTh,
           linkLabelEn: translated['f::linkLabel']?.en || prev.linkLabelEn,
           linkLabelTh: translated['f::linkLabel']?.th || prev.linkLabelTh,
+          announcementMessageEn:
+            translated['f::announcementMessage']?.en || prev.announcementMessageEn,
+          announcementMessageTh:
+            translated['f::announcementMessage']?.th || prev.announcementMessageTh,
         };
       });
       if (syllabusLines.length > 0) {
@@ -1443,6 +1538,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     seatsTotal: 30,
                     seatsLeft: 30,
                     showSeats: true,
+                    enrollmentMode: 'open',
+                    announcementMessage: '',
                     filterTabIds: [],
                     syllabus: [],
                     recommendedProductIds: [],
@@ -1472,23 +1569,30 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   prog.targetProgramId && prog.seatsTotal !== undefined
                     ? Math.max(0, Number(prog.seatsTotal) - activeCount)
                     : prog.seatsLeft;
-                const colorInfo =
-                  PORTAL_PROGRAM_CARD_COLOR_STYLES[prog.cardColorTheme || 'white'] ||
-                  PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
+                const enrollState = getProgramEnrollmentState({ ...prog, seatsLeft: liveSeatsLeft });
+                const colorInfo = resolveProgramCardVisuals(prog.cardColorTheme, portalData.settings);
                 return (
                   <div
                     key={prog.id}
-                    className={`p-4 rounded-2xl border space-y-3 transition-colors ${colorInfo.card}`}
+                    style={colorInfo.cardStyle}
+                    className="p-4 rounded-2xl border space-y-3 transition-colors"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`w-3.5 h-3.5 rounded-full border shrink-0 ${colorInfo.swatch}`} title={colorInfo.label} />
-                          <span className={`text-sm font-extrabold ${colorInfo.title}`}>
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
+                            style={{ backgroundColor: colorInfo.bgHex }}
+                            title={colorInfo.label}
+                          />
+                          <span className="text-sm font-extrabold" style={{ color: colorInfo.titleColor }}>
                             {prog.title || 'برنامج بدون عنوان'}
                           </span>
                           {prog.badgeText && (
-                            <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${colorInfo.badge}`}>
+                            <span
+                              style={colorInfo.badgeStyle}
+                              className="px-2 py-0.5 rounded-md border text-[10px] font-extrabold"
+                            >
                               {prog.badgeText}
                             </span>
                           )}
@@ -1511,21 +1615,31 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/85 text-slate-800 border border-slate-300/60">
                             {colorInfo.label}
                           </span>
+                          {enrollState.isAnnouncement && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
+                              إعلان فقط (بدون تسجيل)
+                            </span>
+                          )}
+                          {enrollState.isWaitlist && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-200 text-amber-950 border border-amber-400">
+                              قائمة انتظار
+                            </span>
+                          )}
                           {prog.showSeats === false && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200 text-slate-700">
-                              المقاعد مخفية
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                              مفتوح بلا حد
                             </span>
                           )}
                         </div>
-                        <div className={`text-xs flex flex-wrap items-center gap-2 ${colorInfo.meta}`}>
-                          <span className={`font-extrabold tabular-nums ${colorInfo.price}`}>
+                        <div className="text-xs flex flex-wrap items-center gap-2" style={{ color: colorInfo.metaColor }}>
+                          <span className="font-extrabold tabular-nums" style={{ color: colorInfo.priceColor }}>
                             {priceVal > 0 ? `${priceVal} ${currency}` : 'مجاني'}
                           </span>
                           <span>·</span>
                           <span>{FORMAT_LABELS[prog.format || 'online_live']}</span>
                           <span>·</span>
                           <span>{formatProgramDurationByLang(prog, 'ar', 'مدة مرنة')}</span>
-                          {liveSeatsLeft !== undefined && (
+                          {prog.showSeats !== false && liveSeatsLeft !== undefined && (
                             <>
                               <span>·</span>
                               <span className="tabular-nums font-bold">
@@ -1535,10 +1649,13 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           )}
                         </div>
                         {linkedProgName && (
-                          <div className={`text-[11px] font-bold ${prog.cardColorTheme === 'emerald' ? 'text-amber-300' : 'text-indigo-800'}`}>
+                          <div
+                            className="text-[11px] font-bold"
+                            style={{ color: colorInfo.isDark ? '#fde68a' : '#3730a3' }}
+                          >
                             مربوط بـ: {linkedProgName}
                             {linkedClsName ? ` — فصل: ${linkedClsName}` : ''}
-                            {registrants.length > 0 ? ` (${activeCount} طالب مفعّل)` : ''}
+                            {registrants.length > 0 ? ` (${activeCount} مشترك مفعّل)` : ''}
                           </div>
                         )}
                       </div>
@@ -1583,6 +1700,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                                 showOnHome: prog.showOnHome !== false,
                                 showInStore: prog.showInStore !== false,
                                 showSeats: prog.showSeats !== false,
+                                enrollmentMode: prog.enrollmentMode || 'open',
+                                announcementMessage: prog.announcementMessage || '',
                                 cardColorTheme: prog.cardColorTheme || 'white',
                                 price: prog.price ?? 0,
                                 format: prog.format || 'online_live',
@@ -1699,6 +1818,11 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                             >
                               {req.statusLabel}
                             </span>
+                            {(req.isWaitlist || (req.statusLabel || '').includes('انتظار')) && (
+                              <span className="px-2 py-0.5 rounded text-[11px] font-extrabold bg-amber-200 text-amber-950 border border-amber-400">
+                                قائمة انتظار
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-slate-600 flex flex-wrap gap-3">
                             <span>البرنامج: <strong>{req.targetProgramTitle}</strong></span>
@@ -2595,57 +2719,262 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 </div>
               </div>
 
-              {/* Card Color Theme Selector (Independent of Price) */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              {/* Card Color Theme Selector (Diverse Presets + Custom Add/Delete) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-xs font-bold text-slate-800">
-                    لون البطاقة (مستقل تماماً عن السعر)
+                    لون البطاقة (تطبق في الإدارة والصفحة العامة والمتجر)
                   </label>
-                  <span className="text-[11px] font-bold text-slate-500">
-                    معاينة مباشرة لشكل البطاقة والزر:
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {(Object.keys(PORTAL_PROGRAM_CARD_COLOR_STYLES) as PortalProgramCardColorTheme[]).map((themeKey) => {
-                    const st = PORTAL_PROGRAM_CARD_COLOR_STYLES[themeKey];
-                    const selected = (editingProgCard.cardColorTheme || 'white') === themeKey;
-                    return (
+                  <div className="flex items-center gap-2">
+                    {(portalData.settings.hiddenPresetCardColors || []).length > 0 && (
                       <button
-                        key={themeKey}
                         type="button"
-                        onClick={() => setEditingProgCard({ ...editingProgCard, cardColorTheme: themeKey })}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+                        onClick={handleRestorePresetCardColors}
+                        className="px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[10px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        استعادة الألوان الافتراضية
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowAddColorForm((prev) => !prev)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>{showAddColorForm ? 'إغلاق' : 'إضافة لون جديد'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {showAddColorForm && (
+                  <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-slate-700">اسم اللون</label>
+                        <input
+                          value={newColorLabel}
+                          onChange={(e) => setNewColorLabel(e.target.value)}
+                          placeholder="مثال: نعناعي فاتح / عنابي"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                        />
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">لون الخلفية</label>
+                          <input
+                            type="color"
+                            value={newColorBgHex}
+                            onChange={(e) => {
+                              const bg = e.target.value;
+                              setNewColorBgHex(bg);
+                              setNewColorAccentHex(suggestAccentForBgHex(bg));
+                            }}
+                            className="w-11 h-8 rounded cursor-pointer border border-slate-300"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">لون الأزرار والشارة</label>
+                          <input
+                            type="color"
+                            value={newColorAccentHex}
+                            onChange={(e) => setNewColorAccentHex(e.target.value)}
+                            className="w-11 h-8 rounded cursor-pointer border border-slate-300"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddCustomCardColor}
+                        className="px-3 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>حفظ وإضافة اللون</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {availableCardColors.map((col) => {
+                    const selected = (editingProgCard.cardColorTheme || 'white') === col.id;
+                    return (
+                      <div
+                        key={col.id}
+                        className={`group inline-flex items-center rounded-xl border transition-all ${
                           selected
                             ? 'border-emerald-700 bg-white ring-2 ring-emerald-600/30 text-slate-900 shadow-xs'
-                            : 'border-slate-200 bg-white/80 text-slate-600 hover:border-slate-300'
+                            : 'border-slate-200 bg-white/90 text-slate-700 hover:border-slate-300'
                         }`}
                       >
-                        <span className={`w-4 h-4 rounded-full border ${st.swatch}`} />
-                        <span>{st.label}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingProgCard({ ...editingProgCard, cardColorTheme: col.id })}
+                          className="px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/20 shrink-0"
+                            style={{ backgroundColor: col.bgHex }}
+                          />
+                          <span>{col.label}</span>
+                        </button>
+                        {col.id !== 'white' && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCardColor(col.id, col.isPreset)}
+                            title={`حذف لون ${col.label}`}
+                            className="pl-2 pr-1.5 py-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
+
                 {(() => {
-                  const previewTheme =
-                    PORTAL_PROGRAM_CARD_COLOR_STYLES[editingProgCard.cardColorTheme || 'white'] ||
-                    PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
+                  const previewTheme = resolveProgramCardVisuals(
+                    editingProgCard.cardColorTheme,
+                    portalData.settings
+                  );
                   return (
-                    <div className={`rounded-xl border p-3 flex items-center justify-between gap-3 ${previewTheme.card}`}>
+                    <div
+                      style={previewTheme.cardStyle}
+                      className="rounded-xl border p-3 flex items-center justify-between gap-3"
+                    >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold shrink-0 ${previewTheme.badge}`}>
+                        <span
+                          style={previewTheme.badgeStyle}
+                          className="px-2 py-0.5 rounded-lg border text-[10px] font-bold shrink-0"
+                        >
                           {editingProgCard.badgeText || 'برنامج تدريبي'}
                         </span>
-                        <span className={`text-xs font-extrabold truncate ${previewTheme.title}`}>
+                        <span
+                          className="text-xs font-extrabold truncate"
+                          style={{ color: previewTheme.titleColor }}
+                        >
                           {editingProgCard.title || 'معاينة عنوان البطاقة'}
                         </span>
                       </div>
-                      <span className={`px-3 py-1 rounded-lg text-[10px] font-extrabold shrink-0 ${previewTheme.button}`}>
+                      <span
+                        style={previewTheme.buttonStyle}
+                        className="px-3 py-1 rounded-lg text-[10px] font-extrabold shrink-0"
+                      >
                         {editingProgCard.linkLabel || 'سجّل الآن'}
                       </span>
                     </div>
                   );
                 })()}
+              </div>
+
+              {/* Enrollment Mode Selector: Open vs Announcement-Only vs Waitlist */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                <label className="block text-xs font-extrabold text-slate-800">
+                  نظام استقبال التسجيل لهذا البرنامج
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'open',
+                        title: 'مفتوح للتسجيل',
+                        desc: 'يظهر نموذج الطلب (يتحول لانتظار عند اكتمال المقاعد المحددة)',
+                      },
+                      {
+                        id: 'waitlist',
+                        title: 'قائمة انتظار دائماً',
+                        desc: 'يستقبل الطلبات كقائمة انتظار للتواصل لاحقاً',
+                      },
+                      {
+                        id: 'announcement',
+                        title: 'إعلان فقط (بدون تسجيل)',
+                        desc: 'يعرض التفاصيل مع رسالتك المخصصة بدون نموذج طلب',
+                      },
+                    ] as { id: PortalProgramEnrollmentMode; title: string; desc: string }[]
+                  ).map((opt) => {
+                    const active = (editingProgCard.enrollmentMode || 'open') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setEditingProgCard({ ...editingProgCard, enrollmentMode: opt.id })
+                        }
+                        className={`p-2.5 rounded-xl border text-start transition-all cursor-pointer ${
+                          active
+                            ? 'border-emerald-700 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-600/30'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">{opt.title}</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 leading-snug">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {editingProgCard.enrollmentMode === 'announcement' && (
+                  <div className="pt-2 space-y-2 border-t border-slate-200">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-purple-950">
+                        رسالة الإعلان / الانتظار المخصصة (تظهر للزائر بدل نموذج التسجيل)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={
+                          translatingProgKey !== null ||
+                          !(editingProgCard.announcementMessage || '').trim()
+                        }
+                        onClick={() => handleTranslateProgramSingleField('announcementMessage')}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        {translatingProgKey === 'prog_announcementMessage' ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Languages className="w-3 h-3" />
+                        )}
+                        <span>ترجمة (EN + TH)</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={editingProgCard.announcementMessage || ''}
+                      onChange={(e) =>
+                        setEditingProgCard({
+                          ...editingProgCard,
+                          announcementMessage: e.target.value,
+                        })
+                      }
+                      placeholder="مثال: ترقبوا فتح باب التسجيل قريباً بإذن الله — هذا إعلان مبدئي للبرنامج."
+                      className="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white text-xs"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        dir="ltr"
+                        value={editingProgCard.announcementMessageEn || ''}
+                        onChange={(e) =>
+                          setEditingProgCard({
+                            ...editingProgCard,
+                            announcementMessageEn: e.target.value,
+                          })
+                        }
+                        placeholder="Announcement message (EN)"
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                      />
+                      <input
+                        value={editingProgCard.announcementMessageTh || ''}
+                        onChange={(e) =>
+                          setEditingProgCard({
+                            ...editingProgCard,
+                            announcementMessageTh: e.target.value,
+                          })
+                        }
+                        placeholder="ข้อความประกาศ (TH)"
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2905,56 +3234,78 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 </div>
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-slate-700">إجمالي المقاعد</label>
-                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={editingProgCard.showSeats !== false}
-                        onChange={(e) =>
-                          setEditingProgCard({ ...editingProgCard, showSeats: e.target.checked })
-                        }
-                      />
-                      <span>إظهار بالبطاقة</span>
-                    </label>
+                    <label className="text-xs font-bold text-slate-700">نظام المقاعد</label>
+                    <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setEditingProgCard({ ...editingProgCard, showSeats: true })}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                          editingProgCard.showSeats !== false
+                            ? 'bg-emerald-800 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        عدد محدد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingProgCard({ ...editingProgCard, showSeats: false })}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                          editingProgCard.showSeats === false
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        مفتوح (إخفاء العدد)
+                      </button>
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={seatsTotalDraft}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setSeatsTotalDraft(raw);
-                      const clean = normalizeDigits(raw).replace(/[^0-9]/g, '');
-                      setEditingProgCard({
-                        ...editingProgCard,
-                        seatsTotal: clean !== '' ? Math.max(0, Number(clean) || 0) : 0,
-                      });
-                    }}
-                    placeholder="30"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono tabular-nums focus:bg-white"
-                  />
-                  {editingProgCard.targetProgramId ? (
-                    <div className="mt-1 text-[11px] font-bold text-emerald-800">
-                      المفعّلون حالياً بالفصل:{' '}
-                      {countActiveStudentsInClassroom(
-                        editingProgCard.targetProgramId,
-                        editingProgCard.targetClassroomId
-                      )}{' '}
-                      · المتبقي:{' '}
-                      {Math.max(
-                        0,
-                        (Number(normalizeDigits(seatsTotalDraft.trim())) || 0) -
-                          countActiveStudentsInClassroom(
-                            editingProgCard.targetProgramId,
-                            editingProgCard.targetClassroomId
-                          )
-                      )}
+                  {editingProgCard.showSeats === false ? (
+                    <div className="rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-[11px] font-bold text-teal-900 leading-snug">
+                      التسجيل مفتوح دائماً بدون حد أقصى للمقاعد، ولن يتحول تلقائياً إلى قائمة انتظار.
                     </div>
                   ) : (
-                    <div className="mt-1 text-[10px] text-slate-500">
-                      عند الحفظ يصبح المتاح للزوار مساوياً لإجمالي المقاعد المدخل أعلاه
-                    </div>
+                    <>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        value={seatsTotalDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setSeatsTotalDraft(raw);
+                          const clean = normalizeDigits(raw).replace(/[^0-9]/g, '');
+                          setEditingProgCard({
+                            ...editingProgCard,
+                            seatsTotal: clean !== '' ? Math.max(0, Number(clean) || 0) : 0,
+                          });
+                        }}
+                        placeholder="30"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono tabular-nums focus:bg-white"
+                      />
+                      {editingProgCard.targetProgramId ? (
+                        <div className="mt-1 text-[11px] font-bold text-emerald-800">
+                          المفعّلون حالياً بالفصل:{' '}
+                          {countActiveStudentsInClassroom(
+                            editingProgCard.targetProgramId,
+                            editingProgCard.targetClassroomId
+                          )}{' '}
+                          · المتبقي:{' '}
+                          {Math.max(
+                            0,
+                            (Number(normalizeDigits(seatsTotalDraft.trim())) || 0) -
+                              countActiveStudentsInClassroom(
+                                editingProgCard.targetProgramId,
+                                editingProgCard.targetClassroomId
+                              )
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-1 text-[10px] text-slate-500">
+                          عند وصول المتبقي إلى 0 يتحول التسجيل تلقائياً لقائمة الانتظار
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

@@ -1,7 +1,10 @@
+import type { CSSProperties } from 'react';
 import {
   PortalContentItem,
+  PortalCustomCardColor,
   PortalProgramCardColorTheme,
   PortalProgramDurationUnit,
+  PortalProgramEnrollmentMode,
   PortalProgramFilterTab,
   PortalPublicData,
   PortalSectionConfig,
@@ -230,8 +233,24 @@ export const DEFAULT_PROGRAM_FILTER_TABS: PortalProgramFilterTab[] = [
   { id: 'offers', label: 'عروض', labelEn: 'Offers', labelTh: 'โปรโมชัน', rule: 'offers', enabled: true, sortOrder: 6 },
 ];
 
+export interface PortalCardPresetDefinition extends PortalCustomCardColor {
+  isPreset?: boolean;
+}
+
+export const DEFAULT_PROGRAM_CARD_COLORS: PortalCardPresetDefinition[] = [
+  { id: 'white', label: 'أبيض كلاسيكي', bgHex: '#ffffff', accentHex: '#065f46', isDark: false, isPreset: true },
+  { id: 'emerald', label: 'زمردي داكن', bgHex: '#064e3b', accentHex: '#f59e0b', isDark: true, isPreset: true },
+  { id: 'blue', label: 'أزرق سماوي', bgHex: '#dbeafe', accentHex: '#1d4ed8', isDark: false, isPreset: true },
+  { id: 'amber', label: 'ذهبي دافئ', bgHex: '#fef3c7', accentHex: '#b45309', isDark: false, isPreset: true },
+  { id: 'violet', label: 'بنفسجي ملكي', bgHex: '#ede9fe', accentHex: '#6d28d9', isDark: false, isPreset: true },
+  { id: 'rose', label: 'وردي قرمزي', bgHex: '#ffe4e6', accentHex: '#be123c', isDark: false, isPreset: true },
+  { id: 'teal', label: 'تركواز بحري', bgHex: '#ccfbf1', accentHex: '#0f766e', isDark: false, isPreset: true },
+  { id: 'orange', label: 'برتقالي مرجاني', bgHex: '#ffedd5', accentHex: '#c2410c', isDark: false, isPreset: true },
+  { id: 'slate_dark', label: 'كحلي داكن فخم', bgHex: '#0f172a', accentHex: '#f59e0b', isDark: true, isPreset: true },
+];
+
 export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
-  PortalProgramCardColorTheme,
+  string,
   {
     label: string;
     swatch: string;
@@ -273,17 +292,17 @@ export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
     button: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
   },
   blue: {
-    label: 'أزرق أكاديمي',
+    label: 'أزرق سماوي',
     swatch: 'bg-sky-200 border-sky-500',
-    card: 'bg-sky-100 text-slate-950 border-sky-300 hover:border-sky-500',
-    title: 'text-sky-950',
-    desc: 'text-sky-900/80',
-    meta: 'text-sky-900',
-    badge: 'bg-sky-700 text-white border-sky-800',
-    price: 'text-sky-950',
-    comparePrice: 'text-sky-700/60',
-    divider: 'border-sky-200',
-    button: 'bg-sky-800 hover:bg-sky-900 text-white',
+    card: 'bg-blue-100 text-slate-950 border-blue-300 hover:border-blue-500',
+    title: 'text-blue-950',
+    desc: 'text-blue-900/80',
+    meta: 'text-blue-900',
+    badge: 'bg-blue-700 text-white border-blue-800',
+    price: 'text-blue-950',
+    comparePrice: 'text-blue-700/60',
+    divider: 'border-blue-200',
+    button: 'bg-blue-700 hover:bg-blue-800 text-white',
   },
   amber: {
     label: 'ذهبي دافئ (عروض)',
@@ -292,14 +311,14 @@ export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
     title: 'text-amber-950',
     desc: 'text-amber-950/80',
     meta: 'text-amber-900',
-    badge: 'bg-amber-500 text-slate-950 border-amber-600',
+    badge: 'bg-amber-600 text-white border-amber-700',
     price: 'text-amber-950',
     comparePrice: 'text-amber-800/60',
     divider: 'border-amber-200',
     button: 'bg-amber-800 hover:bg-amber-900 text-white',
   },
   violet: {
-    label: 'بنفسجي راقٍ',
+    label: 'بنفسجي ملكي',
     swatch: 'bg-violet-200 border-violet-500',
     card: 'bg-violet-100 text-violet-950 border-violet-300 hover:border-violet-500',
     title: 'text-violet-950',
@@ -312,6 +331,204 @@ export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
     button: 'bg-violet-800 hover:bg-violet-900 text-white',
   },
 };
+
+function normalizeHexColor(hex?: string, fallback = '#ffffff'): string {
+  const raw = String(hex || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`.toLowerCase();
+  }
+  return fallback;
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const n = normalizeHexColor(hex, '#ffffff');
+  return [
+    parseInt(n.slice(1, 3), 16),
+    parseInt(n.slice(3, 5), 16),
+    parseInt(n.slice(5, 7), 16),
+  ];
+}
+
+export function isHexColorDark(hex?: string): boolean {
+  const [r, g, b] = parseHexRgb(hex || '#ffffff');
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance < 0.52;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = parseHexRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function suggestAccentForBgHex(bgHex: string): string {
+  if (isHexColorDark(bgHex)) return '#f59e0b';
+  const [r, g, b] = parseHexRgb(bgHex);
+  // Darken light background noticeably for crisp button/badge contrast
+  const dr = Math.max(12, Math.round(r * 0.36));
+  const dg = Math.max(12, Math.round(g * 0.36));
+  const db = Math.max(12, Math.round(b * 0.36));
+  const toHex = (n: number) => n.toString(16).padStart(2, '0');
+  const cand = `#${toHex(dr)}${toHex(dg)}${toHex(db)}`;
+  return cand === '#5b5b5b' ? '#0f172a' : cand;
+}
+
+export function getAvailableProgramCardColors(
+  settings?: PortalSettingsConfig | null
+): PortalCardPresetDefinition[] {
+  const hiddenSet = new Set(
+    (settings?.hiddenPresetCardColors || []).filter((id) => id !== 'white')
+  );
+  const presets = DEFAULT_PROGRAM_CARD_COLORS.filter((c) => !hiddenSet.has(c.id));
+  const custom = (settings?.customCardColors || []).map((c) => ({
+    ...c,
+    bgHex: normalizeHexColor(c.bgHex, '#f8fafc'),
+    accentHex: normalizeHexColor(c.accentHex, suggestAccentForBgHex(c.bgHex)),
+    isDark: c.isDark !== undefined ? Boolean(c.isDark) : isHexColorDark(c.bgHex),
+    isPreset: false,
+  }));
+  return [...presets, ...custom];
+}
+
+export interface ResolvedProgramCardVisuals {
+  id: string;
+  label: string;
+  bgHex: string;
+  accentHex: string;
+  isDark: boolean;
+  cardStyle: CSSProperties;
+  badgeStyle: CSSProperties;
+  buttonStyle: CSSProperties;
+  dividerStyle: CSSProperties;
+  titleColor: string;
+  descColor: string;
+  metaColor: string;
+  priceColor: string;
+  comparePriceColor: string;
+  iconColor: string;
+}
+
+export function resolveProgramCardVisuals(
+  themeId?: PortalProgramCardColorTheme,
+  settings?: PortalSettingsConfig | null
+): ResolvedProgramCardVisuals {
+  const targetId = String(themeId || 'white').trim() || 'white';
+  const allCustom = settings?.customCardColors || [];
+  const matched =
+    allCustom.find((c) => c.id === targetId) ||
+    DEFAULT_PROGRAM_CARD_COLORS.find((c) => c.id === targetId) ||
+    DEFAULT_PROGRAM_CARD_COLORS[0];
+
+  const bgHex = normalizeHexColor(matched.bgHex, '#ffffff');
+  const isDark = matched.isDark !== undefined ? Boolean(matched.isDark) : isHexColorDark(bgHex);
+  const accentHex = normalizeHexColor(
+    matched.accentHex,
+    matched.id === 'white' ? '#065f46' : suggestAccentForBgHex(bgHex)
+  );
+  const isPureWhite = matched.id === 'white' || bgHex === '#ffffff';
+  const accentIsDark = isHexColorDark(accentHex);
+
+  const cardStyle: CSSProperties = {
+    backgroundColor: bgHex,
+    borderColor: isPureWhite
+      ? '#e2e8f0'
+      : isDark
+      ? 'rgba(255, 255, 255, 0.18)'
+      : hexToRgba(accentHex, 0.38),
+    color: isDark ? '#ffffff' : '#0f172a',
+  };
+
+  const badgeStyle: CSSProperties = isPureWhite
+    ? {
+        backgroundColor: '#ecfdf5',
+        color: '#065f46',
+        borderColor: '#a7f3d0',
+      }
+    : isDark
+    ? {
+        backgroundColor: 'rgba(255, 255, 255, 0.14)',
+        color: '#fde68a',
+        borderColor: 'rgba(255, 255, 255, 0.24)',
+      }
+    : {
+        backgroundColor: accentHex,
+        color: accentIsDark ? '#ffffff' : '#0f172a',
+        borderColor: accentHex,
+      };
+
+  const buttonStyle: CSSProperties = isPureWhite
+    ? {
+        backgroundColor: '#0f172a',
+        color: '#ffffff',
+      }
+    : {
+        backgroundColor: accentHex,
+        color: accentIsDark ? '#ffffff' : '#0f172a',
+      };
+
+  const dividerStyle: CSSProperties = {
+    borderColor: isPureWhite
+      ? '#f1f5f9'
+      : isDark
+      ? 'rgba(255, 255, 255, 0.15)'
+      : hexToRgba(accentHex, 0.22),
+  };
+
+  return {
+    id: matched.id,
+    label: matched.label,
+    bgHex,
+    accentHex,
+    isDark,
+    cardStyle,
+    badgeStyle,
+    buttonStyle,
+    dividerStyle,
+    titleColor: isDark ? '#ffffff' : '#0f172a',
+    descColor: isDark ? 'rgba(255, 255, 255, 0.88)' : '#475569',
+    metaColor: isDark ? 'rgba(255, 255, 255, 0.82)' : '#334155',
+    priceColor: isDark ? '#fcd34d' : isPureWhite ? '#064e3b' : accentHex,
+    comparePriceColor: isDark ? 'rgba(255, 255, 255, 0.56)' : '#64748b',
+    iconColor: isDark ? '#fbbf24' : '#d97706',
+  };
+}
+
+export interface ProgramEnrollmentState {
+  mode: PortalProgramEnrollmentMode;
+  showSeats: boolean;
+  seatsLeft: number;
+  isAnnouncement: boolean;
+  isWaitlist: boolean;
+  isFullWaitlist: boolean;
+}
+
+export function getProgramEnrollmentState(prog: PortalContentItem): ProgramEnrollmentState {
+  const showSeats = prog.showSeats !== false;
+  const seatsLeft =
+    prog.seatsLeft !== undefined
+      ? Math.max(0, Number(prog.seatsLeft) || 0)
+      : prog.seatsTotal !== undefined
+      ? Math.max(0, Number(prog.seatsTotal) || 0)
+      : 15;
+  const isAnnouncement = prog.enrollmentMode === 'announcement';
+  // عندما يكون showSeats === false يصبح التسجيل مفتوحاً بلا حد ولا يتحول تلقائياً لقائمة انتظار عند نفاد المقاعد
+  const isFullWaitlist = !isAnnouncement && showSeats && seatsLeft <= 0;
+  const isExplicitWaitlist = !isAnnouncement && prog.enrollmentMode === 'waitlist';
+  const mode: PortalProgramEnrollmentMode = isAnnouncement
+    ? 'announcement'
+    : isExplicitWaitlist || isFullWaitlist
+    ? 'waitlist'
+    : 'open';
+
+  return {
+    mode,
+    showSeats,
+    seatsLeft,
+    isAnnouncement,
+    isWaitlist: mode === 'waitlist',
+    isFullWaitlist,
+  };
+}
 
 export const DEFAULT_PORTAL_ITEMS: PortalContentItem[] = [
   {
@@ -686,6 +903,25 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
         .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
     : DEFAULT_PROGRAM_FILTER_TABS.map((t) => ({ ...t }));
 
+  const normalizedCustomColors: PortalCustomCardColor[] = Array.isArray(s.customCardColors)
+    ? s.customCardColors
+        .filter((c) => c && (c.id || c.label) && c.bgHex)
+        .map((c, idx) => {
+          const cleanBg = normalizeHexColor(c.bgHex, '#f8fafc');
+          return {
+            id: String(c.id || `custom_col_${idx + 1}`),
+            label: String(c.label || '').trim() || 'لون مخصص',
+            bgHex: cleanBg,
+            accentHex: c.accentHex ? normalizeHexColor(c.accentHex, suggestAccentForBgHex(cleanBg)) : suggestAccentForBgHex(cleanBg),
+            isDark: c.isDark !== undefined ? Boolean(c.isDark) : isHexColorDark(cleanBg),
+          };
+        })
+    : [];
+
+  const normalizedHiddenPresets: string[] = Array.isArray(s.hiddenPresetCardColors)
+    ? s.hiddenPresetCardColors.map((x) => String(x || '').trim()).filter((x) => Boolean(x) && x !== 'white')
+    : [];
+
   const settings: PortalSettingsConfig = {
     ...DEFAULT_PORTAL_SETTINGS,
     ...s,
@@ -706,6 +942,8 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
     uiTexts: mergedUiTexts,
     sections: mergedSections,
     programFilterTabs: normalizedFilterTabs,
+    customCardColors: normalizedCustomColors,
+    hiddenPresetCardColors: normalizedHiddenPresets,
   };
 
   const rawItems = Array.isArray(raw?.items) ? raw.items : DEFAULT_PORTAL_ITEMS;
@@ -781,6 +1019,11 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       seatsLeft:
         it.seatsLeft !== undefined && it.seatsLeft !== null ? Math.max(0, Number(it.seatsLeft) || 0) : undefined,
       showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
+      enrollmentMode:
+        it.enrollmentMode === 'announcement' || it.enrollmentMode === 'waitlist' ? it.enrollmentMode : 'open',
+      announcementMessage: it.announcementMessage ? String(it.announcementMessage).trim() : undefined,
+      announcementMessageEn: it.announcementMessageEn ? String(it.announcementMessageEn).trim() : undefined,
+      announcementMessageTh: it.announcementMessageTh ? String(it.announcementMessageTh).trim() : undefined,
       filterTabIds: Array.isArray(it.filterTabIds)
         ? it.filterTabIds.map((x) => String(x || '').trim()).filter(Boolean)
         : undefined,
@@ -931,7 +1174,18 @@ export function getLocalizedPortalSetting(
 
 export function getLocalizedItemField(
   item: PortalContentItem,
-  field: 'title' | 'subtitle' | 'description' | 'badgeText' | 'linkLabel' | 'metaPrimary' | 'metaSecondary' | 'duration' | 'startDate' | 'instructor',
+  field:
+    | 'title'
+    | 'subtitle'
+    | 'description'
+    | 'badgeText'
+    | 'linkLabel'
+    | 'metaPrimary'
+    | 'metaSecondary'
+    | 'duration'
+    | 'startDate'
+    | 'instructor'
+    | 'announcementMessage',
   lang: SupportedLang
 ): string {
   if (lang === 'en') {
@@ -1122,6 +1376,14 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
                   localBefore.settings.programFilterTabs && localBefore.settings.programFilterTabs.length > 0
                     ? localBefore.settings.programFilterTabs
                     : normalized.settings.programFilterTabs,
+                customCardColors:
+                  localBefore.settings.customCardColors && localBefore.settings.customCardColors.length > 0
+                    ? localBefore.settings.customCardColors
+                    : normalized.settings.customCardColors,
+                hiddenPresetCardColors:
+                  localBefore.settings.hiddenPresetCardColors && localBefore.settings.hiddenPresetCardColors.length > 0
+                    ? localBefore.settings.hiddenPresetCardColors
+                    : normalized.settings.hiddenPresetCardColors,
               },
               items: normalized.items.map((srvItem) => {
                 const loc = localItemMap.get(srvItem.id);
@@ -1134,6 +1396,10 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
                   durationValue: srvItem.durationValue || loc.durationValue,
                   durationUnit: srvItem.durationUnit || loc.durationUnit,
                   showSeats: loc.showSeats !== undefined ? loc.showSeats : srvItem.showSeats,
+                  enrollmentMode: loc.enrollmentMode || srvItem.enrollmentMode,
+                  announcementMessage: loc.announcementMessage || srvItem.announcementMessage,
+                  announcementMessageEn: loc.announcementMessageEn || srvItem.announcementMessageEn,
+                  announcementMessageTh: loc.announcementMessageTh || srvItem.announcementMessageTh,
                   filterTabIds:
                     srvItem.filterTabIds && srvItem.filterTabIds.length > 0
                       ? srvItem.filterTabIds
@@ -1904,6 +2170,7 @@ export async function submitProgramRequestToSheets(
     targetClassroomName?: string;
     studentNote?: string;
     source?: 'portal' | 'store';
+    isWaitlist?: boolean;
   }
 ): Promise<{
   success: boolean;
@@ -1912,6 +2179,7 @@ export async function submitProgramRequestToSheets(
   requestStatus?: ProgramRequestStatus;
   requestId?: string;
   telegramNotifiedStudent?: boolean;
+  isWaitlist?: boolean;
   student?: StudentRegistrant;
   error?: string;
 }> {
@@ -1936,6 +2204,7 @@ export async function submitProgramRequestToSheets(
         targetClassroomName: payload.targetClassroomName || '',
         studentNote: payload.studentNote || '',
         source: payload.source || 'portal',
+        isWaitlist: Boolean(payload.isWaitlist),
       });
 
       if (res.success && res.data?.portalHandled) {
@@ -1960,9 +2229,10 @@ export async function submitProgramRequestToSheets(
             targetProgramId: payload.targetProgramId,
             targetClassroomId: payload.targetClassroomId,
             status: 'pending',
-            statusLabel: 'قيد المراجعة',
+            statusLabel: payload.isWaitlist ? 'قائمة انتظار (قيد المراجعة)' : 'قيد المراجعة',
             studentNote: payload.studentNote,
             source: payload.source || 'portal',
+            isWaitlist: Boolean(payload.isWaitlist),
           },
           ...existingLocal,
         ]);
@@ -1979,6 +2249,7 @@ export async function submitProgramRequestToSheets(
           requestId: reqId,
           requestStatus: 'pending',
           telegramNotifiedStudent: Boolean(res.data?.telegramNotifiedStudent),
+          isWaitlist: Boolean(payload.isWaitlist),
           student: stu,
         };
       }

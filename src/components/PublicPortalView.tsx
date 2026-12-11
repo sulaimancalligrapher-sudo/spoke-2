@@ -44,7 +44,6 @@ import { getDirectImageUrl } from '../utils/mediaUrl';
 import { getPlayableVideoInfo } from '../video/videoSheets';
 import { sanitizeExternalUrl } from '../utils/googleSheets';
 import {
-  PORTAL_PROGRAM_CARD_COLOR_STYLES,
   buildTelegramBotStartLink,
   doesProgramMatchFilterTab,
   formatProgramDurationByLang,
@@ -55,8 +54,10 @@ import {
   getLocalizedPortalSetting,
   getLocalizedProgramFilterLabel,
   getPortalUiText,
+  getProgramEnrollmentState,
   getSavedPortalBotUsername,
   isPortalUiButtonVisible,
+  resolveProgramCardVisuals,
 } from '../utils/portalSheets';
 import {
   getLocalStoreCart,
@@ -800,30 +801,45 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           openStartLabel;
         const priceNum = Math.max(0, Number(prog.price) || 0);
         const isFree = priceNum <= 0;
-        const showSeats = prog.showSeats !== false;
-        const seatsLeft =
-          prog.seatsLeft !== undefined ? Number(prog.seatsLeft) : 15;
-        const soldOut = showSeats && seatsLeft <= 0;
+        const enrollState = getProgramEnrollmentState(prog);
+        const showSeats = enrollState.showSeats;
+        const seatsLeft = enrollState.seatsLeft;
         const formatLabel = getPortalUiText(
           settings,
           PROGRAM_FORMAT_UI_KEYS[prog.format || 'online_live'],
           currentLang
         );
-        const buttonLabel =
-          getLocalizedItemField(prog, 'linkLabel', currentLang) ||
-          getPortalUiText(settings, 'program_details_enroll_btn', currentLang);
-        const theme =
-          PORTAL_PROGRAM_CARD_COLOR_STYLES[prog.cardColorTheme || 'white'] ||
-          PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
+        const buttonLabel = enrollState.isAnnouncement
+          ? currentLang === 'th'
+            ? 'ดูรายละเอียด'
+            : currentLang === 'en'
+            ? 'View Details'
+            : 'عرض التفاصيل'
+          : getLocalizedItemField(prog, 'linkLabel', currentLang) ||
+            getPortalUiText(settings, 'program_details_enroll_btn', currentLang);
+        const theme = resolveProgramCardVisuals(prog.cardColorTheme, settings);
+        const waitlistBadgeLabel =
+          currentLang === 'th'
+            ? 'รายชื่อรอ'
+            : currentLang === 'en'
+            ? 'Waitlist'
+            : 'قائمة انتظار';
+        const announcementBadgeLabel =
+          currentLang === 'th'
+            ? 'ประกาศเท่านั้น'
+            : currentLang === 'en'
+            ? 'Announcement'
+            : 'إعلان فقط';
 
         return (
           <article
             key={prog.id}
             id={`portal-prog-${prog.slug || prog.id}`}
             onClick={() => setSelectedHomeProgram(prog)}
+            style={theme.cardStyle}
             className={`group rounded-2xl overflow-hidden flex flex-col justify-between border shadow-xs transition-all cursor-pointer ${
-              theme.card
-            } ${isHighlighted ? 'ring-2 ring-amber-400 shadow-lg' : ''}`}
+              isHighlighted ? 'ring-2 ring-amber-400 shadow-lg' : ''
+            }`}
           >
             <div>
               {prog.mediaUrl && (
@@ -839,23 +855,30 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
 
               <div className="p-5 space-y-3">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                  <span className={`px-2 py-0.5 rounded-lg border ${theme.badge}`}>
+                  <span style={theme.badgeStyle} className="px-2 py-0.5 rounded-lg border">
                     {badgeText}
                   </span>
+                  {enrollState.isAnnouncement && (
+                    <span className="px-2 py-0.5 rounded-lg border border-purple-300 bg-purple-100 text-purple-900">
+                      {announcementBadgeLabel}
+                    </span>
+                  )}
                   {formatLabel && (
                     <>
-                      <span aria-hidden="true" className={theme.meta}>
+                      <span aria-hidden="true" style={{ color: theme.metaColor }}>
                         ·
                       </span>
-                      <span className={theme.meta}>{formatLabel}</span>
+                      <span style={{ color: theme.metaColor }}>{formatLabel}</span>
                     </>
                   )}
                 </div>
 
-                <h3 className={`text-lg font-extrabold leading-snug ${theme.title}`}>{title}</h3>
+                <h3 className="text-lg font-extrabold leading-snug" style={{ color: theme.titleColor }}>
+                  {title}
+                </h3>
 
                 {description && (
-                  <p className={`text-xs leading-relaxed line-clamp-2 ${theme.desc}`}>
+                  <p className="text-xs leading-relaxed line-clamp-2" style={{ color: theme.descColor }}>
                     {description}
                   </p>
                 )}
@@ -863,23 +886,31 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 <div
                   className={`grid ${
                     showSeats ? 'grid-cols-3' : 'grid-cols-2'
-                  } gap-2 pt-1 text-[11px] font-bold ${theme.meta}`}
+                  } gap-2 pt-1 text-[11px] font-bold`}
+                  style={{ color: theme.metaColor }}
                 >
                   <div className="flex items-center gap-1 truncate">
-                    <ClockIcon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <ClockIcon className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
                     <span className="truncate">{durationText}</span>
                   </div>
                   <div className="flex items-center gap-1 truncate">
-                    <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
                     <span className="tabular-nums truncate">{startText}</span>
                   </div>
                   {showSeats && (
                     <div className="flex items-center gap-1 truncate">
-                      <Users className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <Users className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
                       <span
-                        className={`tabular-nums ${soldOut ? 'text-rose-500 font-extrabold' : ''}`}
+                        className={`tabular-nums ${enrollState.isWaitlist ? 'font-extrabold' : ''}`}
+                        style={
+                          enrollState.isWaitlist
+                            ? { color: theme.isDark ? '#fde68a' : '#b45309' }
+                            : undefined
+                        }
                       >
-                        {soldOut ? soldOutLabel : `${seatsLeft} ${seatsLeftSuffix}`}
+                        {enrollState.isWaitlist
+                          ? waitlistBadgeLabel
+                          : `${seatsLeft} ${seatsLeftSuffix}`}
                       </span>
                     </div>
                   )}
@@ -888,15 +919,17 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
             </div>
 
             <div
-              className={`px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3 ${theme.divider}`}
+              style={theme.dividerStyle}
+              className="px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3"
             >
               <div>
-                <span className={`text-lg font-extrabold tabular-nums ${theme.price}`}>
+                <span className="text-lg font-extrabold tabular-nums" style={{ color: theme.priceColor }}>
                   {isFree ? freeLabel : `${priceNum} ${currency}`}
                 </span>
                 {prog.compareAtPrice && prog.compareAtPrice > priceNum && (
                   <span
-                    className={`block text-[11px] line-through tabular-nums ${theme.comparePrice}`}
+                    className="block text-[11px] line-through tabular-nums"
+                    style={{ color: theme.comparePriceColor }}
                   >
                     {prog.compareAtPrice} {currency}
                   </span>
@@ -909,7 +942,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                   e.stopPropagation();
                   setSelectedHomeProgram(prog);
                 }}
-                className={`px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${theme.button}`}
+                style={theme.buttonStyle}
+                className="px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 cursor-pointer"
               >
                 <span>{buttonLabel}</span>
                 <ArrowLeft

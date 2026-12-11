@@ -22,13 +22,14 @@ import type {
 import { getProductPriceSummary } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
 import {
-  PORTAL_PROGRAM_CARD_COLOR_STYLES,
   doesProgramMatchFilterTab,
   formatProgramDurationByLang,
   getEffectiveProgramFilterTabs,
   getLocalizedItemField,
   getLocalizedProgramFilterLabel,
   getPortalUiText,
+  getProgramEnrollmentState,
+  resolveProgramCardVisuals,
 } from '../../utils/portalSheets';
 import {
   getLocalizedStoreBannerSubtitle,
@@ -474,9 +475,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             {storePrograms.map((prog) => {
               const price = Math.max(0, Number(prog.price) || 0);
               const isFree = price <= 0;
-              const showSeats = prog.showSeats !== false;
-              const seatsLeft = prog.seatsLeft !== undefined ? Number(prog.seatsLeft) : 15;
-              const soldOut = showSeats && seatsLeft <= 0;
+              const enrollState = getProgramEnrollmentState(prog);
+              const showSeats = enrollState.showSeats;
+              const seatsLeft = enrollState.seatsLeft;
 
               const progTitle = getLocalizedItemField(prog, 'title', lang);
               const progBadge =
@@ -489,16 +490,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               );
               const progStart =
                 getLocalizedItemField(prog, 'startDate', lang) || tUi('open_start');
-              const progBtnLabel =
-                getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
-              const theme =
-                PORTAL_PROGRAM_CARD_COLOR_STYLES[prog.cardColorTheme || 'white'] ||
-                PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
+              const progBtnLabel = enrollState.isAnnouncement
+                ? lang === 'th'
+                  ? 'ดูรายละเอียด'
+                  : lang === 'en'
+                  ? 'View Details'
+                  : 'عرض التفاصيل'
+                : getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
+              const theme = resolveProgramCardVisuals(prog.cardColorTheme, portalSettings);
+              const waitlistBadgeLabel =
+                lang === 'th' ? 'รายชื่อรอ' : lang === 'en' ? 'Waitlist' : 'قائمة انتظار';
+              const announcementBadgeLabel =
+                lang === 'th' ? 'ประกาศเท่านั้น' : lang === 'en' ? 'Announcement' : 'إعلان فقط';
 
               return (
                 <article
                   key={prog.id}
-                  className={`rounded-2xl border overflow-hidden flex flex-col justify-between shadow-xs transition-colors ${theme.card}`}
+                  style={theme.cardStyle}
+                  className="rounded-2xl border overflow-hidden flex flex-col justify-between shadow-xs transition-all"
                 >
                   <div>
                     <div
@@ -513,21 +522,28 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     </div>
                     <div className="p-5 space-y-3">
                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                        <span className={`px-2 py-0.5 rounded-lg border ${theme.badge}`}>
+                        <span style={theme.badgeStyle} className="px-2 py-0.5 rounded-lg border">
                           {progBadge}
                         </span>
-                        <span aria-hidden="true" className={theme.meta}>
+                        {enrollState.isAnnouncement && (
+                          <span className="px-2 py-0.5 rounded-lg border border-purple-300 bg-purple-100 text-purple-900">
+                            {announcementBadgeLabel}
+                          </span>
+                        )}
+                        <span aria-hidden="true" style={{ color: theme.metaColor }}>
                           ·
                         </span>
-                        <span className={theme.meta}>{formatLabels[prog.format || 'online_live']}</span>
+                        <span style={{ color: theme.metaColor }}>
+                          {formatLabels[prog.format || 'online_live']}
+                        </span>
                       </div>
 
-                      <h3 className={`text-lg font-extrabold leading-snug ${theme.title}`}>
+                      <h3 className="text-lg font-extrabold leading-snug" style={{ color: theme.titleColor }}>
                         {progTitle}
                       </h3>
 
                       {progDesc && (
-                        <p className={`text-xs leading-relaxed line-clamp-2 ${theme.desc}`}>
+                        <p className="text-xs leading-relaxed line-clamp-2" style={{ color: theme.descColor }}>
                           {progDesc}
                         </p>
                       )}
@@ -535,21 +551,31 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <div
                         className={`grid ${
                           showSeats ? 'grid-cols-3' : 'grid-cols-2'
-                        } gap-2 pt-1 text-[11px] font-bold ${theme.meta}`}
+                        } gap-2 pt-1 text-[11px] font-bold`}
+                        style={{ color: theme.metaColor }}
                       >
                         <div className="flex items-center gap-1 truncate">
-                          <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
                           <span className="truncate">{progDuration}</span>
                         </div>
                         <div className="flex items-center gap-1 truncate">
-                          <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
                           <span className="tabular-nums truncate">{progStart}</span>
                         </div>
                         {showSeats && (
                           <div className="flex items-center gap-1 truncate">
-                            <Users className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            <span className={`tabular-nums ${soldOut ? 'text-rose-500 font-extrabold' : ''}`}>
-                              {soldOut ? tUi('seats_full') : `${seatsLeft} ${tUi('seats_suffix')}`}
+                            <Users className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                            <span
+                              className={`tabular-nums ${enrollState.isWaitlist ? 'font-extrabold' : ''}`}
+                              style={
+                                enrollState.isWaitlist
+                                  ? { color: theme.isDark ? '#fde68a' : '#b45309' }
+                                  : undefined
+                              }
+                            >
+                              {enrollState.isWaitlist
+                                ? waitlistBadgeLabel
+                                : `${seatsLeft} ${tUi('seats_suffix')}`}
                             </span>
                           </div>
                         )}
@@ -557,13 +583,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     </div>
                   </div>
 
-                  <div className={`px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3 ${theme.divider}`}>
+                  <div
+                    style={theme.dividerStyle}
+                    className="px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3"
+                  >
                     <div>
-                      <span className={`text-lg font-extrabold tabular-nums ${theme.price}`}>
+                      <span className="text-lg font-extrabold tabular-nums" style={{ color: theme.priceColor }}>
                         {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
                       </span>
                       {prog.compareAtPrice && prog.compareAtPrice > price && (
-                        <span className={`block text-[11px] line-through tabular-nums ${theme.comparePrice}`}>
+                        <span
+                          className="block text-[11px] line-through tabular-nums"
+                          style={{ color: theme.comparePriceColor }}
+                        >
                           {prog.compareAtPrice} {settings.currency}
                         </span>
                       )}
@@ -572,7 +604,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectProgram(prog)}
-                      className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${theme.button}`}
+                      style={theme.buttonStyle}
+                      className="px-4 py-2.5 rounded-xl text-xs font-extrabold transition-opacity hover:opacity-90 cursor-pointer"
                     >
                       {progBtnLabel}
                     </button>

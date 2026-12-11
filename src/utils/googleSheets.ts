@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbxfWxfkqTa2ElAR3lGb5MlcjPYy6nhtrgBZmTuoKiULDhLMLf-wRJ70TVmr31j0pqJuSA/exec';
+  'https://script.google.com/macros/s/AKfycbx9cuLsRhh24IlFQDWahXSp6dRY7zvB0q6mfyT1mPpoLR1j8CJNX-b2nw3ECieIB1BmNQ/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -9352,6 +9352,10 @@ function readPortalDataGS(ss) {
       seatsTotal: extra.seatsTotal !== undefined && extra.seatsTotal !== null && extra.seatsTotal !== "" ? Number(extra.seatsTotal) : undefined,
       seatsLeft: extra.seatsLeft !== undefined && extra.seatsLeft !== null && extra.seatsLeft !== "" ? Number(extra.seatsLeft) : undefined,
       showSeats: extra.showSeats !== undefined ? Boolean(extra.showSeats) : true,
+      enrollmentMode: extra.enrollmentMode || "open",
+      announcementMessage: extra.announcementMessage || undefined,
+      announcementMessageEn: extra.announcementMessageEn || undefined,
+      announcementMessageTh: extra.announcementMessageTh || undefined,
       filterTabIds: Array.isArray(extra.filterTabIds) ? extra.filterTabIds : undefined,
       syllabus: Array.isArray(extra.syllabus) ? extra.syllabus : undefined,
       syllabusEn: Array.isArray(extra.syllabusEn) ? extra.syllabusEn : undefined,
@@ -9499,6 +9503,10 @@ function writePortalDataGS(ss, dataObj) {
       seatsTotal: it.seatsTotal !== undefined && it.seatsTotal !== null ? Number(it.seatsTotal) : undefined,
       seatsLeft: it.seatsLeft !== undefined && it.seatsLeft !== null ? Number(it.seatsLeft) : undefined,
       showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
+      enrollmentMode: it.enrollmentMode || "open",
+      announcementMessage: it.announcementMessage || "",
+      announcementMessageEn: it.announcementMessageEn || "",
+      announcementMessageTh: it.announcementMessageTh || "",
       filterTabIds: Array.isArray(it.filterTabIds) ? it.filterTabIds : undefined,
       syllabus: Array.isArray(it.syllabus) ? it.syllabus : undefined,
       syllabusEn: Array.isArray(it.syllabusEn) ? it.syllabusEn : undefined,
@@ -9753,7 +9761,8 @@ function readProgramRequestsGS(ss) {
       paymentMethod: extraStore.paymentMethod || undefined,
       bankReference: extraStore.bankReference || undefined,
       pricePaid: extraStore.pricePaid !== undefined ? Number(extraStore.pricePaid) : undefined,
-      source: extraStore.source || undefined
+      source: extraStore.source || undefined,
+      isWaitlist: Boolean(extraStore.isWaitlist)
     });
   }
   return list.reverse();
@@ -13653,11 +13662,14 @@ function doPost(e) {
 
       var prId = "PR-" + new Date().getTime().toString().slice(-6);
       var nowPr = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Riyadh", "yyyy/MM/dd HH:mm");
+      var isWaitlistPr = Boolean(data.isWaitlist);
       var extraPrMeta = {
         targetClassroomId: targetClsId,
         targetClassroomName: targetClsName,
-        source: reqSource
+        source: reqSource,
+        isWaitlist: isWaitlistPr
       };
+      var reqStatusLabelPr = isWaitlistPr ? "قائمة انتظار — قيد المراجعة" : "قيد المراجعة";
 
       prSheet.appendRow([
         prId,
@@ -13669,7 +13681,7 @@ function doPost(e) {
         targetTitle,
         targetProgId,
         "pending",
-        "قيد المراجعة",
+        reqStatusLabelPr,
         stuNote,
         "",
         JSON.stringify(extraPrMeta)
@@ -13677,10 +13689,11 @@ function doPost(e) {
 
       var tgCfgPr = readTelegramConfigGS(ss);
       if (tgCfgPr.botToken && tgCfgPr.adminChatId) {
+        var admPrTitle = isWaitlistPr ? ("[قائمة انتظار] " + targetTitle) : targetTitle;
         var admPrObj = renderTelegramTemplateGS(ss, tgCfgPr, "admin_program_request", {
           studentName: foundReg.name,
           studentId: foundReg.id,
-          programName: targetTitle,
+          programName: admPrTitle,
           notes: stuNote || "لا توجد ملاحظة"
         });
         if (admPrObj.enabled) {
@@ -13692,14 +13705,21 @@ function doPost(e) {
       if (tgCfgPr.botToken) {
         var stuChatPr = findStudentTelegramChatIdGS(ss, foundReg.id, foundReg.name);
         if (stuChatPr) {
-          var stuRecObj = renderTelegramTemplateGS(ss, tgCfgPr, "student_program_request_received", {
-            studentName: foundReg.name,
-            studentId: foundReg.id,
-            programName: targetTitle,
-            requestId: prId
-          });
-          if (stuRecObj.enabled && sendTelegramBotMessageGS(ss, stuChatPr, stuRecObj.text, "").ok) {
-            tgNotifiedStudentPr = true;
+          if (isWaitlistPr) {
+            var wlMsgText = "📩 <b>تم استقبال تسجيلك في قائمة الانتظار</b>\\nمرحباً يا " + foundReg.name + "، تم تسجيل طلبك في قائمة الانتظار لبرنامج: <b>" + targetTitle + "</b> (رقم الطلب: <code>" + prId + "</code>).\\nسنتواصل معك فور توفر مقعد بإذن الله.";
+            if (sendTelegramBotMessageGS(ss, stuChatPr, wlMsgText, "").ok) {
+              tgNotifiedStudentPr = true;
+            }
+          } else {
+            var stuRecObj = renderTelegramTemplateGS(ss, tgCfgPr, "student_program_request_received", {
+              studentName: foundReg.name,
+              studentId: foundReg.id,
+              programName: targetTitle,
+              requestId: prId
+            });
+            if (stuRecObj.enabled && sendTelegramBotMessageGS(ss, stuChatPr, stuRecObj.text, "").ok) {
+              tgNotifiedStudentPr = true;
+            }
           }
         }
       }
@@ -13709,6 +13729,7 @@ function doPost(e) {
         portalHandled: true,
         requestId: prId,
         requestStatus: "pending",
+        isWaitlist: isWaitlistPr,
         telegramNotifiedStudent: tgNotifiedStudentPr,
         student: {
           id: foundReg.id,

@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Megaphone,
   MessageCircle,
   RefreshCw,
   ShoppingCart,
@@ -24,6 +25,7 @@ import {
   formatProgramDurationByLang,
   getLocalProgramCardReceipt,
   getLocalizedItemField,
+  getProgramEnrollmentState,
   submitProgramRequestToSheets,
 } from '../../utils/portalSheets';
 import { getLocalizedStoreProductName, getStoreUiText } from '../../utils/storeI18n';
@@ -66,9 +68,11 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
 
   const price = Math.max(0, Number(program.price) || 0);
   const isFree = price <= 0;
-  const showSeats = program.showSeats !== false;
-  const seatsLeft = program.seatsLeft !== undefined ? Number(program.seatsLeft) : 15;
-  const soldOut = showSeats && seatsLeft <= 0;
+  const enrollState = getProgramEnrollmentState(program);
+  const showSeats = enrollState.showSeats;
+  const seatsLeft = enrollState.seatsLeft;
+  const isAnnouncement = enrollState.isAnnouncement;
+  const isWaitlist = enrollState.isWaitlist;
 
   const progTitle = getLocalizedItemField(program, 'title', lang);
   const progBadge =
@@ -76,6 +80,13 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
   const progDesc = getLocalizedItemField(program, 'description', lang);
   const progDuration = formatProgramDurationByLang(program, lang, tUi('flexible_duration'));
   const progStart = getLocalizedItemField(program, 'startDate', lang) || tUi('open_start');
+  const customAnnouncementText =
+    getLocalizedItemField(program, 'announcementMessage', lang) ||
+    (lang === 'th'
+      ? 'หลักสูตรนี้เผยแพร่เป็นประกาศเบื้องต้นเท่านั้น ยังไม่เปิดรับสมัครในขณะนี้'
+      : lang === 'en'
+      ? 'This program is currently announced for preview only — registration is not open yet.'
+      : 'هذا البرنامج معلن عنه حالياً للاطلاع فقط، وسيتم إشعاركم عند فتح باب التسجيل.');
 
   const localizedSyllabus = (program.syllabus || []).map((line, i) => {
     if (lang === 'th') return (program.syllabusTh?.[i] || '').trim() || line;
@@ -95,6 +106,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
     requestId: string;
     tgNotifiedStudent?: boolean;
     justSubmitted?: boolean;
+    isWaitlist?: boolean;
   } | null>(() =>
     initialReceipt
       ? {
@@ -112,7 +124,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (soldOut || submitting) return;
+    if (isAnnouncement || submitting) return;
 
     const cleanName = studentName.trim();
     const cleanId = studentId.trim();
@@ -141,6 +153,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
         targetClassroomName: program.targetClassroomName,
         studentNote: notes.trim(),
         source,
+        isWaitlist,
       });
 
       if (res.success) {
@@ -149,6 +162,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
           requestId: res.requestId || `PR-${Date.now().toString().slice(-6)}`,
           tgNotifiedStudent: Boolean(res.telegramNotifiedStudent),
           justSubmitted: true,
+          isWaitlist: Boolean(res.isWaitlist || isWaitlist),
         });
         onEnrolled(program.id);
         return;
@@ -342,7 +356,13 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
           <CheckCircle2 className="h-12 w-12 text-emerald-700" />
           <h3 className="text-xl font-extrabold text-slate-900">
             {receiptState.justSubmitted
-              ? tUi('enroll_success_title')
+              ? receiptState.isWaitlist
+                ? lang === 'th'
+                  ? 'ได้รับคำขอในรายชื่อรอเรียบร้อยแล้ว'
+                  : lang === 'en'
+                  ? 'Added to Waitlist Successfully'
+                  : 'تم استقبال تسجيلك في قائمة الانتظار'
+                : tUi('enroll_success_title')
               : lang === 'th'
               ? 'คำขอของคุณอยู่ระหว่างรอการตรวจสอบ'
               : lang === 'en'
@@ -350,7 +370,13 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
               : 'طلبك قيد الانتظار والمراجعة'}
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-sm">
-            {lang === 'th'
+            {receiptState.isWaitlist
+              ? lang === 'th'
+                ? 'บันทึกคำขอของคุณในรายชื่อรอเรียบร้อยแล้ว และจะติดต่อกลับทันทีที่มีที่นั่งว่าง'
+                : lang === 'en'
+                ? 'Your waitlist request has been received and we will contact you as soon as a spot becomes available.'
+                : 'تم استقبال طلبك في قائمة الانتظار بنجاح، وسنتواصل معك فور توفر مقعد بإذن الله.'
+              : lang === 'th'
               ? 'ได้รับคำขอของคุณเรียบร้อยแล้ว ขณะนี้อยู่ระหว่างรอการยืนยันและจะติดต่อกลับโดยเร็ว'
               : lang === 'en'
               ? 'Your request is queued for confirmation and we will contact you soon.'
@@ -503,9 +529,13 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                 {showSeats && (
                   <div className="flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                    <span className={`tabular-nums ${soldOut ? 'text-rose-700 font-extrabold' : ''}`}>
-                      {soldOut
-                        ? tUi('seats_full')
+                    <span className={`tabular-nums ${isWaitlist ? 'text-amber-700 font-extrabold' : ''}`}>
+                      {isWaitlist
+                        ? lang === 'th'
+                          ? 'รายชื่อรอ'
+                          : lang === 'en'
+                          ? 'Waitlist'
+                          : 'قائمة انتظار'
                         : `${seatsLeft} ${tUi('seats_available_suffix')}`}
                     </span>
                   </div>
@@ -576,121 +606,187 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
             </div>
           </div>
 
-          {/* Enrollment Form / Status Column */}
+          {/* Enrollment Form / Announcement / Status Column */}
           <div className="md:col-span-6 p-6 md:p-7 flex flex-col justify-center space-y-4">
-            {/* Always-Visible New Student Direct Registration Button */}
-            {onOpenStage1Onboarding && (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="text-xs text-emerald-950 font-bold leading-snug">
-                  {lang === 'th'
-                    ? 'ยังไม่มีรหัสผู้เรียน? สมัครเป็นผู้เรียนใหม่ได้ทันที'
-                    : lang === 'en'
-                    ? 'New student without an ID yet?'
-                    : 'طالب جديد وليس لديك رقم اشتراك؟'}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenStage1Onboarding(program.title);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>
+            {isAnnouncement ? (
+              <div className="space-y-4 py-3">
+                <div className="rounded-2xl border border-purple-200 bg-purple-50/90 p-5 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-800 flex items-center justify-center mx-auto">
+                    <Megaphone className="h-6 w-6" />
+                  </div>
+                  <h3 className="text-lg font-extrabold text-purple-950">
                     {lang === 'th'
-                      ? 'ลงทะเบียนผู้เรียนใหม่'
+                      ? 'ประกาศหลักสูตร'
                       : lang === 'en'
-                      ? 'Register New Student'
-                      : 'سجّل كطالب جديد الآن'}
-                  </span>
-                </button>
-              </div>
-            )}
-
-            {receiptState ? (
-              renderStatusCard()
-            ) : (
-              <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
-                <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">
-                    {lang === 'th'
-                      ? 'สมัครเข้าร่วมหลักสูตรสำหรับผู้เรียนปัจจุบัน'
-                      : lang === 'en'
-                      ? 'Subscriber Program Request'
-                      : 'طلب الالتحاق للمشتركين الحاليين'}
+                      ? 'Program Announcement'
+                      : 'إعلان البرنامج'}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                    {lang === 'th'
-                      ? 'กรอกชื่อ-นามสกุลและรหัสผู้เรียน (ID) ให้ตรงกับทะเบียนผู้เรียนเพื่อส่งคำขอ'
-                      : lang === 'en'
-                      ? 'Enter your full name and Subscriber ID matching your academy record.'
-                      : 'أدخل اسمك الكامل ورقم الاشتراك (ID) المطابق لسجل المشتركين لإرسال طلب الانضمام.'}
+                  <p className="text-sm text-purple-950/90 leading-relaxed whitespace-pre-line">
+                    {customAnnouncementText}
                   </p>
                 </div>
 
-                {errorMsg && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800 leading-relaxed">
-                    {errorMsg}
+                <div className="flex flex-col gap-2">
+                  {tgSupportUrl && (
+                    <a
+                      href={tgSupportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-sky-700 transition-colors"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>
+                        {lang === 'th'
+                          ? 'ติดต่อสอบถามผ่าน Telegram'
+                          : lang === 'en'
+                          ? 'Inquire via Telegram'
+                          : 'التواصل للاستفسار عبر تيليغرام'}
+                      </span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {tUi('close_back_store')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Always-Visible New Subscriber Direct Registration Button */}
+                {onOpenStage1Onboarding && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="text-xs text-emerald-950 font-bold leading-snug">
+                      {lang === 'th'
+                        ? 'ยังไม่มีรหัสผู้เรียน? สมัครเป็นผู้เรียนใหม่ได้ทันที'
+                        : lang === 'en'
+                        ? 'New student without an ID yet?'
+                        : 'مشترك جديد وليس لديك رقم اشتراك؟'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStage1Onboarding(program.title);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'th'
+                          ? 'ลงทะเบียนผู้เรียนใหม่'
+                          : lang === 'en'
+                          ? 'Register New Student'
+                          : 'سجّل كمشترك جديد الآن'}
+                      </span>
+                    </button>
                   </div>
                 )}
 
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    {tUi('full_name_label')}
-                  </label>
-                  <input
-                    required
-                    value={studentName}
-                    onChange={(e) => setStudentName(e.target.value)}
-                    placeholder={tUi('full_name_placeholder')}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none"
-                  />
-                </div>
+                {receiptState ? (
+                  renderStatusCard()
+                ) : (
+                  <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
+                    {isWaitlist && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950 leading-relaxed flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <span>
+                          {lang === 'th'
+                            ? 'กลุ่มนี้เต็มแล้วในขณะนี้ — คุณสามารถส่งคำขอลงทะเบียนในรายชื่อรอ และเราจะติดต่อกลับทันทีที่มีที่นั่งว่าง'
+                            : lang === 'en'
+                            ? 'Seats in this cohort are currently full — submit your request to join the Waitlist and we will contact you soon.'
+                            : 'اكتمل العدد حالياً في هذا الفصل — يمكنك إرسال طلبك للتسجيل في قائمة الانتظار وسنتواصل معك فور توفر مقعد.'}
+                        </span>
+                      </div>
+                    )}
 
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    {tUi('student_id_label')}
-                  </label>
-                  <input
-                    required
-                    dir="ltr"
-                    value={studentId}
-                    onChange={(e) => setStudentId(e.target.value)}
-                    placeholder="1001"
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-mono focus:border-emerald-700 focus:bg-white focus:outline-none"
-                  />
-                </div>
+                    <div>
+                      <h3 className="text-lg font-extrabold text-slate-900">
+                        {isWaitlist
+                          ? lang === 'th'
+                            ? 'ลงทะเบียนในรายชื่อรอ (Waitlist)'
+                            : lang === 'en'
+                            ? 'Waitlist Request for Subscribers'
+                            : 'تسجيل في قائمة الانتظار للمشتركين'
+                          : lang === 'th'
+                          ? 'สมัครเข้าร่วมหลักสูตรสำหรับผู้เรียนปัจจุบัน'
+                          : lang === 'en'
+                          ? 'Subscriber Program Request'
+                          : 'طلب الالتحاق للمشتركين الحاليين'}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        {lang === 'th'
+                          ? 'กรอกชื่อ-นามสกุลและรหัสผู้เรียน (ID) ให้ตรงกับทะเบียนผู้เรียนเพื่อส่งคำขอ'
+                          : lang === 'en'
+                          ? 'Enter your full name and Subscriber ID matching your academy record.'
+                          : 'أدخل اسمك الكامل ورقم الاشتراك (ID) المطابق لسجل المشتركين لإرسال طلب الانضمام.'}
+                      </p>
+                    </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    {tUi('notes_label')}
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder={tUi('notes_placeholder')}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none resize-none"
-                  />
-                </div>
+                    {errorMsg && (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800 leading-relaxed">
+                        {errorMsg}
+                      </div>
+                    )}
 
-                <button
-                  type="submit"
-                  disabled={soldOut || submitting}
-                  className="w-full rounded-xl bg-emerald-800 py-3 text-xs sm:text-sm font-extrabold text-white hover:bg-emerald-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  {soldOut
-                    ? tUi('seats_full')
-                    : submitting
-                    ? tUi('submitting_enroll')
-                    : lang === 'th'
-                    ? 'ยืนยันคำขอ'
-                    : lang === 'en'
-                    ? 'Confirm Request'
-                    : 'تأكيد الطلب'}
-                </button>
-              </form>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        {tUi('full_name_label')}
+                      </label>
+                      <input
+                        required
+                        value={studentName}
+                        onChange={(e) => setStudentName(e.target.value)}
+                        placeholder={tUi('full_name_placeholder')}
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        {tUi('student_id_label')}
+                      </label>
+                      <input
+                        required
+                        dir="ltr"
+                        value={studentId}
+                        onChange={(e) => setStudentId(e.target.value)}
+                        placeholder="1001"
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-mono focus:border-emerald-700 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        {tUi('notes_label')}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder={tUi('notes_placeholder')}
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none resize-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full rounded-xl bg-emerald-800 py-3 text-xs sm:text-sm font-extrabold text-white hover:bg-emerald-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      {submitting
+                        ? tUi('submitting_enroll')
+                        : lang === 'th'
+                        ? 'ยืนยันคำขอ'
+                        : lang === 'en'
+                        ? 'Confirm Request'
+                        : 'تأكيد الطلب'}
+                    </button>
+                  </form>
+                )}
+              </>
             )}
           </div>
         </div>
