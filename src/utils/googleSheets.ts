@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyjFRiY-N7jj6BIcCAj6afbg179JJIbluEkxHpVW8HO3LWEooRxDhix-sxGJgaHmDmYUg/exec';
+  'https://script.google.com/macros/s/AKfycbxfWxfkqTa2ElAR3lGb5MlcjPYy6nhtrgBZmTuoKiULDhLMLf-wRJ70TVmr31j0pqJuSA/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -5234,6 +5234,7 @@ var DEFAULT_TG_TEMPLATES_GS = {
   student_id_not_found: "لم يتم العثور على رقم المشترك ({studentId}). أرسل رقم الـ ID الصحيح للربط.",
   student_disabled: "عذراً {studentName}، هذا الحساب معطّل حالياً. يرجى التواصل مع الإدارة.",
   student_stage_transfer: "<b>تهانينا يا {studentName}!</b>\\nتم قبولك وتحويل حسابك إلى: <b>{programName}</b>.\\nيمكنك الآن الدخول إلى صفحتك الخاصة لبدء التدريب.",
+  student_program_request_received: "📩 <b>تم استلام طلب التحاقك بنجاح</b>\\nمرحباً يا {studentName}، تم استلام طلبك للانضمام إلى برنامج: <b>{programName}</b> (رقم الطلب: <code>{requestId}</code>).\\nطلبك الآن <b>قيد الانتظار والمراجعة</b> وسنتواصل معك قريباً بإذن الله.",
   student_program_approved: "<b>تهانينا يا {studentName}!</b>\\nتمت الموافقة على طلبك ونقلك إلى برنامج: <b>{programName}</b> (ID: <code>{studentId}</code>).\\nيمكنك الدخول الآن إلى صفحتك الخاصة لبدء البرنامج.",
   student_video_correction: "<b>تم تصحيح واجبك في درس: {lessonTitle}</b>\\nدرجة الصورة: {imageScore}\\nملاحظة المعلم: {imageNotes}\\nدرجة الصوت: {audioScore}\\nالتوجيه الصوتي: {audioNotes}",
   student_marking_image: "<b>{statusBadge}</b> {stickerHeader}\\nالطالب: <b>{studentName}</b>\\nالدرس: <b>{lessonTitle}</b>\\n🖼️ درجة الصورة: <b>{imageScore}</b>\\n📝 ملاحظة المعلم: {imageNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 المعلم: {teacherName}\\n{portalLink}",
@@ -5322,6 +5323,7 @@ var DEFAULT_TG_TEMPLATES_TH_GS = {
   student_id_not_found: "ไม่พบรหัสผู้เรียน ({studentId}) ในระบบ กรุณาส่งรหัส ID ที่ถูกต้องเพื่อเชื่อมต่อบัญชี",
   student_disabled: "ขออภัยคุณ {studentName} บัญชีนี้ถูกปิดใช้งานชั่วคราว กรุณาติดต่อฝ่ายบริหาร",
   student_stage_transfer: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคุณได้รับการอนุมัติและย้ายเข้าสู่หลักสูตร: <b>{programName}</b> เรียบร้อยแล้ว\\nสามารถเข้าสู่หน้าส่วนตัวเพื่อเริ่มฝึกฝนได้ทันที",
+  student_program_request_received: "📩 <b>ได้รับคำขอสมัครเรียนของคุณแล้ว</b>\\nสวัสดีคุณ {studentName} เราได้รับคำขอเข้าร่วมหลักสูตร <b>{programName}</b> (รหัสคำขอ: <code>{requestId}</code>) เรียบร้อยแล้ว\\nขณะนี้อยู่ระหว่าง <b>รอการตรวจสอบ</b> และจะติดต่อกลับโดยเร็ว",
   student_program_approved: "<b>ขอแสดงความยินดีคุณ {studentName}!</b>\\nคำขอเข้าร่วมหลักสูตรของคุณได้รับการอนุมัติแล้ว: <b>{programName}</b> (ID: <code>{studentId}</code>)\\nเข้าสู่ระบบเพื่อเริ่มเรียนได้ทันที",
   student_video_correction: "<b>ตรวจการบ้านบทเรียน: {lessonTitle} เรียบร้อยแล้ว</b>\\nคะแนนภาพ: {imageScore}\\nหมายเหตุจากครู: {imageNotes}\\nคะแนนเสียง: {audioScore}\\nคำแนะนำเสียง: {audioNotes}",
   student_marking_image: "<b>{statusBadge}</b> {stickerHeader}\\nผู้เรียน: <b>{studentName}</b>\\nบทเรียน: <b>{lessonTitle}</b>\\n🖼️ คะแนนภาพ: <b>{imageScore}</b>\\n📝 หมายเหตุจากครู: {imageNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 ครูผู้สอน: {teacherName}\\n{portalLink}",
@@ -5340,6 +5342,7 @@ var DEFAULT_TG_TEMPLATES_EN_GS = {
   student_id_not_found: "Student ID ({studentId}) was not found. Please send a valid Student ID to link your account.",
   student_disabled: "Sorry {studentName}, this account is currently disabled. Please contact the administration.",
   student_stage_transfer: "<b>Congratulations, {studentName}!</b>\\nYou have been approved and transferred to: <b>{programName}</b>.\\nYou can now sign in to your page and start training.",
+  student_program_request_received: "📩 <b>Enrollment Request Received</b>\\nHello {studentName}, we received your request to join <b>{programName}</b> (Ref: <code>{requestId}</code>).\\nYour request is currently <b>pending review</b> and we will contact you soon.",
   student_program_approved: "<b>Congratulations, {studentName}!</b>\\nYour enrollment request has been approved for: <b>{programName}</b> (ID: <code>{studentId}</code>).\\nYou can now access your program.",
   student_video_correction: "<b>Your homework has been graded: {lessonTitle}</b>\\nImage score: {imageScore}\\nTeacher notes: {imageNotes}\\nAudio score: {audioScore}\\nAudio feedback: {audioNotes}",
   student_marking_image: "<b>{statusBadge}</b> {stickerHeader}\\nStudent: <b>{studentName}</b>\\nLesson: <b>{lessonTitle}</b>\\n🖼️ Image score: <b>{imageScore}</b>\\n📝 Teacher note: {imageNotes}\\n{attachmentsNotice}\\n{retryNotice}\\n👨‍🏫 Teacher: {teacherName}\\n{portalLink}",
@@ -7422,7 +7425,8 @@ function getSheetDescriptorsForPurgeGS(purgeMode, moduleKey) {
     { name: VIDEO_ANSWERS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
     { name: VIDEO_CORRECTIONS_SHEET_NAME, idCol: 1, nameCol: 2, typeCol: -1, allowedTypes: null },
     { name: MARKING_CORRECTIONS_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null },
-    { name: ATTENDANCE_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null }
+    { name: ATTENDANCE_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null },
+    { name: LIVE_BROADCAST_ATTENDANCE_SHEET, idCol: 5, nameCol: 6, typeCol: -1, allowedTypes: null }
   ];
   if (purgeMode === "full") {
     return [
@@ -7480,6 +7484,11 @@ function getSheetDescriptorsForPurgeGS(purgeMode, moduleKey) {
       { name: ATTENDANCE_SHEET_NAME, idCol: 2, nameCol: 3, typeCol: -1, allowedTypes: null }
     ];
   }
+  if (mk === "liveBroadcast") {
+    return [
+      { name: LIVE_BROADCAST_ATTENDANCE_SHEET, idCol: 5, nameCol: 6, typeCol: -1, allowedTypes: null }
+    ];
+  }
   return [];
 }
 
@@ -7514,15 +7523,16 @@ function collectMatchingRowsForPurgeGS(ss, targetStudents, purgeMode, moduleKey)
 
   for (var di = 0; di < descriptors.length; di++) {
     var desc = descriptors[di];
-    var sh = ss.getSheetByName(desc.name);
+    var sh = desc.name === LIVE_BROADCAST_ATTENDANCE_SHEET ? findLiveBroadcastSheetGS(ss) : ss.getSheetByName(desc.name);
+    var outSheetName = sh ? sh.getName() : desc.name;
     if (!sh) {
-      sheetBreakdown.push({ sheetName: desc.name, count: 0 });
+      sheetBreakdown.push({ sheetName: outSheetName, count: 0 });
       continue;
     }
     var lr = sh.getLastRow();
     var lc = sh.getLastColumn();
     if (lr <= 1 || lc < 1) {
-      sheetBreakdown.push({ sheetName: desc.name, count: 0 });
+      sheetBreakdown.push({ sheetName: outSheetName, count: 0 });
       continue;
     }
     var headers = sh.getRange(1, 1, 1, lc).getValues()[0].map(function(h) { return String(h || "").trim(); });
@@ -7564,17 +7574,17 @@ function collectMatchingRowsForPurgeGS(ss, targetStudents, purgeMode, moduleKey)
       allMatchedRawRows.push(serialRow);
 
       var sb = byStudent[matchedSid];
-      if (!sb.sheets[desc.name]) {
-        sb.sheets[desc.name] = { sheetName: desc.name, headers: headers, rows: [] };
+      if (!sb.sheets[outSheetName]) {
+        sb.sheets[outSheetName] = { sheetName: outSheetName, headers: headers, rows: [] };
       }
-      sb.sheets[desc.name].rows.push(serialRow);
+      sb.sheets[outSheetName].rows.push(serialRow);
       sb.rawRowsForMedia.push(serialRow);
       sb.totalRows++;
     }
 
-    sheetBreakdown.push({ sheetName: desc.name, count: matchedHere });
+    sheetBreakdown.push({ sheetName: outSheetName, count: matchedHere });
     if (rowNumsToDelete.length > 0) {
-      deletionsBySheet[desc.name] = rowNumsToDelete;
+      deletionsBySheet[outSheetName] = rowNumsToDelete;
     }
   }
 
@@ -7894,6 +7904,7 @@ function getOrCreateTargetSheetForRestoreGS(ss, sheetName, fallbackHeaders) {
   if (sheetName === MARKING_CORRECTIONS_SHEET_NAME) return getMarkingCorrectionsSheet(ss);
   if (sheetName === TELEGRAM_USERS_SHEET_NAME) return getTelegramUsersSheet(ss);
   if (sheetName === ATTENDANCE_SHEET_NAME) return getAttendanceSheetGS(ss);
+  if (sheetName === LIVE_BROADCAST_ATTENDANCE_SHEET || sheetName === "حضور_البث_المباشر") return getLiveBroadcastAttendanceSheetGS(ss);
 
   var sh = ss.getSheetByName(sheetName);
   if (!sh) {
@@ -8221,7 +8232,7 @@ function studentBagVerifyAndFetchGS(ss, payload, isAdminBypass) {
   var activeDescriptors = getSheetDescriptorsForPurgeGS("full", "");
   for (var ad = 0; ad < activeDescriptors.length; ad++) {
     var desc = activeDescriptors[ad];
-    var sh = ss.getSheetByName(desc.name);
+    var sh = desc.name === LIVE_BROADCAST_ATTENDANCE_SHEET ? findLiveBroadcastSheetGS(ss) : ss.getSheetByName(desc.name);
     if (!sh || sh.getLastRow() <= 1 || sh.getLastColumn() < 1) continue;
     var vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
     for (var r = 0; r < vals.length; r++) {
@@ -8260,7 +8271,8 @@ function studentBagVerifyAndFetchGS(ss, payload, isAdminBypass) {
     catchGame: [],
     video: [],
     corrections: [],
-    attendance: []
+    attendance: [],
+    liveBroadcast: []
   };
 
   // ID registrants from archive if needed
@@ -8416,6 +8428,44 @@ function studentBagVerifyAndFetchGS(ss, payload, isAdminBypass) {
       time: String(attRows[ia][1] || "").trim(),
       session: String(attRows[ia][4] || "").trim(),
       status: String(attRows[ia][9] || "").trim()
+    });
+  }
+
+  // حضور البث المباشر
+  var bagTz = ss.getSpreadsheetTimeZone() || "Asia/Bangkok";
+  var lbRows = (sheetRowsBySheet[LIVE_BROADCAST_ATTENDANCE_SHEET] || []).concat(sheetRowsBySheet["حضور_البث_المباشر"] || []);
+  for (var ilb = 0; ilb < lbRows.length; ilb++) {
+    var lbr = lbRows[ilb];
+    var lbJoinedRaw = lbr[8];
+    var lbJoined = "";
+    if (lbJoinedRaw instanceof Date) {
+      lbJoined = formatLiveTimeCellGS(lbJoinedRaw, bagTz);
+    } else {
+      var lbJoinedStr = String(lbJoinedRaw || "").trim();
+      var tmMatch = lbJoinedStr.match(/^\\d{4}-\\d{2}-\\d{2}\\s+(\\d{2}:\\d{2}(?::\\d{2})?)$/);
+      lbJoined = tmMatch ? tmMatch[1] : lbJoinedStr;
+    }
+    var lbAvgRaw = lbr[10];
+    var lbAvg = null;
+    if (lbAvgRaw !== "" && lbAvgRaw !== null && lbAvgRaw !== undefined && String(lbAvgRaw).trim() !== "—") {
+      var parsedLbAvg = Number(String(lbAvgRaw).replace("%", "").trim());
+      if (!isNaN(parsedLbAvg)) lbAvg = Math.round(parsedLbAvg * 100) / 100;
+    }
+    var lbSolved = 0;
+    if (lbr[9] !== "" && lbr[9] !== null && lbr[9] !== undefined) {
+      var parsedLbSolved = Number(lbr[9]);
+      if (!isNaN(parsedLbSolved)) lbSolved = parsedLbSolved;
+    }
+    reportData.liveBroadcast.push({
+      date: formatLiveDateCellGS(lbr[0], bagTz),
+      program: String(lbr[3] || "").trim(),
+      classroom: String(lbr[4] || "").trim(),
+      status: String(lbr[7] || "").trim(),
+      joinedTime: lbJoined,
+      solvedCount: lbSolved,
+      averageScore: lbAvg,
+      finalEvaluation: String(lbr[11] || "").trim(),
+      finalResultSummary: String(lbr[17] || "").trim()
     });
   }
 
@@ -9278,22 +9328,31 @@ function readPortalDataGS(ss) {
       actionType: extra.actionType || undefined,
       slug: extra.slug || undefined,
       targetProgramId: extra.targetProgramId || undefined,
+      targetClassroomId: extra.targetClassroomId || undefined,
+      targetClassroomName: extra.targetClassroomName || undefined,
       enabled: !(enStr === "false" || enStr === "0" || enStr === "لا"),
       sortOrder: Number(row[12]) || (i + 1),
       showOnHome: extra.showOnHome !== undefined ? Boolean(extra.showOnHome) : undefined,
       showInStore: extra.showInStore !== undefined ? Boolean(extra.showInStore) : undefined,
+      cardColorTheme: extra.cardColorTheme || undefined,
       price: extra.price !== undefined && extra.price !== null && extra.price !== "" ? Number(extra.price) || 0 : undefined,
       compareAtPrice: extra.compareAtPrice ? Number(extra.compareAtPrice) : null,
       format: extra.format || undefined,
       duration: extra.duration || undefined,
       durationEn: extra.durationEn || undefined,
       durationTh: extra.durationTh || undefined,
+      durationValue: extra.durationValue || undefined,
+      durationUnit: extra.durationUnit || undefined,
       startDate: extra.startDate || undefined,
       startDateEn: extra.startDateEn || undefined,
       startDateTh: extra.startDateTh || undefined,
       instructor: extra.instructor || undefined,
+      instructorEn: extra.instructorEn || undefined,
+      instructorTh: extra.instructorTh || undefined,
       seatsTotal: extra.seatsTotal !== undefined && extra.seatsTotal !== null && extra.seatsTotal !== "" ? Number(extra.seatsTotal) : undefined,
       seatsLeft: extra.seatsLeft !== undefined && extra.seatsLeft !== null && extra.seatsLeft !== "" ? Number(extra.seatsLeft) : undefined,
+      showSeats: extra.showSeats !== undefined ? Boolean(extra.showSeats) : true,
+      filterTabIds: Array.isArray(extra.filterTabIds) ? extra.filterTabIds : undefined,
       syllabus: Array.isArray(extra.syllabus) ? extra.syllabus : undefined,
       syllabusEn: Array.isArray(extra.syllabusEn) ? extra.syllabusEn : undefined,
       syllabusTh: Array.isArray(extra.syllabusTh) ? extra.syllabusTh : undefined,
@@ -9301,6 +9360,72 @@ function readPortalDataGS(ss) {
     });
   }
   items.sort(function(a, b) { return (a.sortOrder || 0) - (b.sortOrder || 0); });
+
+  // حساب المقاعد المتبقية تلقائياً من ورقة ID registrants حسب البرنامج والفصل المربوط
+  try {
+    var hasLinkedProgramSeats = false;
+    for (var chk = 0; chk < items.length; chk++) {
+      if (items[chk].section === "programs" && items[chk].targetProgramId && items[chk].seatsTotal !== undefined) {
+        hasLinkedProgramSeats = true;
+        break;
+      }
+    }
+    if (hasLinkedProgramSeats) {
+      var rSheetSeats = ss.getSheetByName("ID registrants");
+      var allRegsSeats = rSheetSeats ? readAllRegistrantsGS(rSheetSeats) : [];
+      var schedSeats = readCourseScheduleGS(ss);
+      var progNameById = {};
+      var progIdByName = {};
+      var schedProgs = (schedSeats && Array.isArray(schedSeats.programs)) ? schedSeats.programs : [];
+      for (var sp = 0; sp < schedProgs.length; sp++) {
+        var pIdKey = String(schedProgs[sp].id || "").trim();
+        var pNameKey = String(schedProgs[sp].name || "").trim().toLowerCase();
+        if (pIdKey && pNameKey) {
+          progNameById[pIdKey] = pNameKey;
+          progIdByName[pNameKey] = pIdKey;
+        }
+      }
+      var clsNameById = {};
+      var clsIdByName = {};
+      var schedClss = (schedSeats && Array.isArray(schedSeats.classrooms)) ? schedSeats.classrooms : [];
+      for (var sc = 0; sc < schedClss.length; sc++) {
+        var cIdKey = String(schedClss[sc].id || "").trim();
+        var cNameKey = String(schedClss[sc].name || "").trim().toLowerCase();
+        if (cIdKey && cNameKey) {
+          clsNameById[cIdKey] = cNameKey;
+          clsIdByName[cNameKey] = cIdKey;
+        }
+      }
+      for (var pi = 0; pi < items.length; pi++) {
+        var cardItem = items[pi];
+        if (cardItem.section !== "programs" || !cardItem.targetProgramId || cardItem.seatsTotal === undefined) continue;
+        var cardProgId = String(cardItem.targetProgramId || "").trim();
+        var cardProgName = progNameById[cardProgId] || cardProgId.toLowerCase();
+        var cardClsId = String(cardItem.targetClassroomId || "").trim();
+        var cardClsName = String(cardItem.targetClassroomName || (cardClsId ? (clsNameById[cardClsId] || "") : "")).trim().toLowerCase();
+        var activeCount = 0;
+        for (var ri = 0; ri < allRegsSeats.length; ri++) {
+          var regItem = allRegsSeats[ri];
+          if (isRegistrantDisabledGS(regItem.status)) continue;
+          var regProgRaw = String(regItem.programId || "").trim();
+          var regProgLow = regProgRaw.toLowerCase();
+          var regProgResolvedId = progIdByName[regProgLow] || regProgRaw;
+          var progMatches = (regProgRaw === cardProgId) || (regProgResolvedId === cardProgId) || (cardProgName && regProgLow === cardProgName);
+          if (!progMatches) continue;
+          if (cardClsId || cardClsName) {
+            var regClsRaw = String(regItem.classroomId || "").trim();
+            var regClsLow = regClsRaw.toLowerCase();
+            var regClsResolvedId = clsIdByName[regClsLow] || regClsRaw;
+            var clsMatches = (cardClsId && (regClsRaw === cardClsId || regClsResolvedId === cardClsId)) || (cardClsName && regClsLow === cardClsName);
+            if (!clsMatches) continue;
+          }
+          activeCount++;
+        }
+        cardItem.seatsLeft = Math.max(0, Number(cardItem.seatsTotal) - activeCount);
+      }
+    }
+  } catch (seatCalcErr) {}
+
   return { settings: settingsObj, items: items };
 }
 
@@ -9352,20 +9477,29 @@ function writePortalDataGS(ss, dataObj) {
       actionType: it.actionType || "",
       slug: it.slug || "",
       targetProgramId: it.targetProgramId || "",
+      targetClassroomId: it.targetClassroomId || "",
+      targetClassroomName: it.targetClassroomName || "",
       showOnHome: it.showOnHome !== undefined ? Boolean(it.showOnHome) : undefined,
       showInStore: it.showInStore !== undefined ? Boolean(it.showInStore) : undefined,
+      cardColorTheme: it.cardColorTheme || undefined,
       price: it.price !== undefined && it.price !== null ? Number(it.price) : undefined,
       compareAtPrice: it.compareAtPrice !== undefined && it.compareAtPrice !== null ? Number(it.compareAtPrice) : null,
       format: it.format || "",
       duration: it.duration || "",
       durationEn: it.durationEn || "",
       durationTh: it.durationTh || "",
+      durationValue: it.durationValue || "",
+      durationUnit: it.durationUnit || "",
       startDate: it.startDate || "",
       startDateEn: it.startDateEn || "",
       startDateTh: it.startDateTh || "",
       instructor: it.instructor || "",
+      instructorEn: it.instructorEn || "",
+      instructorTh: it.instructorTh || "",
       seatsTotal: it.seatsTotal !== undefined && it.seatsTotal !== null ? Number(it.seatsTotal) : undefined,
       seatsLeft: it.seatsLeft !== undefined && it.seatsLeft !== null ? Number(it.seatsLeft) : undefined,
+      showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
+      filterTabIds: Array.isArray(it.filterTabIds) ? it.filterTabIds : undefined,
       syllabus: Array.isArray(it.syllabus) ? it.syllabus : undefined,
       syllabusEn: Array.isArray(it.syllabusEn) ? it.syllabusEn : undefined,
       syllabusTh: Array.isArray(it.syllabusTh) ? it.syllabusTh : undefined,
@@ -9608,6 +9742,8 @@ function readProgramRequestsGS(ss) {
       targetProgramCardId: String(row[5] || "").trim(),
       targetProgramTitle: String(row[6] || "").trim(),
       targetProgramId: String(row[7] || "").trim() || undefined,
+      targetClassroomId: extraStore.targetClassroomId || undefined,
+      targetClassroomName: extraStore.targetClassroomName || undefined,
       status: String(row[8] || "pending").trim() || "pending",
       statusLabel: String(row[9] || "قيد المراجعة").trim(),
       studentNote: String(row[10] || "").trim() || undefined,
@@ -13457,12 +13593,68 @@ function doPost(e) {
       }
 
       var prSheet = getProgramRequestsSheetGS(ss);
-      var prId = "PR-" + new Date().getTime().toString().slice(-6);
-      var nowPr = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Riyadh", "yyyy/MM/dd HH:mm");
       var targetCardId = String(data.targetProgramCardId || "").trim();
       var targetTitle = String(data.targetProgramTitle || "").trim();
       var targetProgId = String(data.targetProgramId || "").trim();
+      var targetClsId = String(data.targetClassroomId || "").trim();
+      var targetClsName = String(data.targetClassroomName || "").trim();
       var stuNote = String(data.studentNote || "").trim();
+      var reqSource = String(data.source || "portal").trim();
+
+      // منع إعادة الإرسال إذا كان للطالب طلب قائم في ورقة طلبات_البرامج لنفس البرنامج
+      if (prSheet.getLastRow() >= 2) {
+        var existingRowsPr = prSheet.getRange(2, 1, prSheet.getLastRow() - 1, Math.max(12, prSheet.getLastColumn())).getValues();
+        for (var ei = existingRowsPr.length - 1; ei >= 0; ei--) {
+          var eRow = existingRowsPr[ei];
+          var eRegId = normRegDigitsGS(eRow[2]);
+          if (!eRegId || eRegId !== foundReg.id) continue;
+          var eCardId = String(eRow[5] || "").trim();
+          var eProgTitle = String(eRow[6] || "").trim();
+          var eProgId = String(eRow[7] || "").trim();
+          var matchesSameProgram =
+            (targetCardId && eCardId === targetCardId) ||
+            (!targetCardId && targetProgId && eProgId === targetProgId) ||
+            (!targetCardId && !targetProgId && targetTitle && eProgTitle === targetTitle);
+          if (!matchesSameProgram) continue;
+          var eStatus = String(eRow[8] || "pending").trim().toLowerCase();
+          var eReqId = String(eRow[0] || "").trim();
+          if (eStatus === "pending") {
+            return ContentService.createTextOutput(JSON.stringify({
+              success: false,
+              portalHandled: true,
+              requestStatus: "pending",
+              requestId: eReqId,
+              error: "طلبك السابق لهذا البرنامج ما زال قيد الانتظار والمراجعة، وسنتواصل معك قريباً بإذن الله."
+            })).setMimeType(ContentService.MimeType.JSON);
+          }
+          if (eStatus === "approved") {
+            return ContentService.createTextOutput(JSON.stringify({
+              success: false,
+              portalHandled: true,
+              requestStatus: "approved",
+              requestId: eReqId,
+              error: "تم قبول طلبك مسبقاً في هذا البرنامج ✅"
+            })).setMimeType(ContentService.MimeType.JSON);
+          }
+          if (eStatus === "rejected") {
+            return ContentService.createTextOutput(JSON.stringify({
+              success: false,
+              portalHandled: true,
+              requestStatus: "rejected",
+              requestId: eReqId,
+              error: "يرجى التواصل مع الإدارة بخصوص طلبك لهذا البرنامج."
+            })).setMimeType(ContentService.MimeType.JSON);
+          }
+        }
+      }
+
+      var prId = "PR-" + new Date().getTime().toString().slice(-6);
+      var nowPr = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Riyadh", "yyyy/MM/dd HH:mm");
+      var extraPrMeta = {
+        targetClassroomId: targetClsId,
+        targetClassroomName: targetClsName,
+        source: reqSource
+      };
 
       prSheet.appendRow([
         prId,
@@ -13476,7 +13668,8 @@ function doPost(e) {
         "pending",
         "قيد المراجعة",
         stuNote,
-        ""
+        "",
+        JSON.stringify(extraPrMeta)
       ]);
 
       var tgCfgPr = readTelegramConfigGS(ss);
@@ -13492,10 +13685,28 @@ function doPost(e) {
         }
       }
 
+      var tgNotifiedStudentPr = false;
+      if (tgCfgPr.botToken) {
+        var stuChatPr = findStudentTelegramChatIdGS(ss, foundReg.id, foundReg.name);
+        if (stuChatPr) {
+          var stuRecObj = renderTelegramTemplateGS(ss, tgCfgPr, "student_program_request_received", {
+            studentName: foundReg.name,
+            studentId: foundReg.id,
+            programName: targetTitle,
+            requestId: prId
+          });
+          if (stuRecObj.enabled && sendTelegramBotMessageGS(ss, stuChatPr, stuRecObj.text, "").ok) {
+            tgNotifiedStudentPr = true;
+          }
+        }
+      }
+
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         portalHandled: true,
         requestId: prId,
+        requestStatus: "pending",
+        telegramNotifiedStudent: tgNotifiedStudentPr,
         student: {
           id: foundReg.id,
           name: foundReg.name,
@@ -13524,7 +13735,7 @@ function doPost(e) {
       var rawRegIn = String(data.registrationId || "").trim();
       var uRegId = rawRegIn.toUpperCase() === "NEW" ? "" : normRegDigitsGS(rawRegIn);
       var uStatus = String(data.status || "approved").trim();
-      var uStatusLabel = String(data.statusLabel || (uStatus === "approved" ? "تمت الموافقة والترقية" : "مرفوض / مؤجل")).trim();
+      var uStatusLabel = String(data.statusLabel || (uStatus === "approved" ? "تمت الموافقة والترقية" : "مؤجل")).trim();
       var uTargetProgId = String(data.targetProgramId || "").trim();
       var uTargetProgName = String(data.targetProgramName || uTargetProgId).trim();
       var uAdminNotes = data.adminNotes !== undefined ? String(data.adminNotes) : undefined;
@@ -13543,7 +13754,19 @@ function doPost(e) {
         }
       }
 
+      var savedExtraClsId = "";
+      var savedExtraClsName = "";
+      var savedCardId = "";
       if (targetPrRow >= 2) {
+        try {
+          var rowValsU = prSheetU.getRange(targetPrRow, 1, 1, Math.max(13, prSheetU.getLastColumn())).getValues()[0];
+          savedCardId = String(rowValsU[5] || "").trim();
+          if (rowValsU[12]) {
+            var parsedExU = JSON.parse(String(rowValsU[12])) || {};
+            savedExtraClsId = String(parsedExU.targetClassroomId || "").trim();
+            savedExtraClsName = String(parsedExU.targetClassroomName || "").trim();
+          }
+        } catch (exErr) {}
         prSheetU.getRange(targetPrRow, 9).setValue(uStatus);
         prSheetU.getRange(targetPrRow, 10).setValue(uStatusLabel);
         if (uTargetProgId) prSheetU.getRange(targetPrRow, 8).setValue(uTargetProgId);
@@ -13558,14 +13781,30 @@ function doPost(e) {
         var rSheetU = getIDRegistrantsSheet(ss);
         var allRegsU = readAllRegistrantsGS(rSheetU);
         var uSheetProgVal = uTargetProgName || uTargetProgId;
-        var uSheetClsVal = String(data.targetClassroomName || data.targetClassroomId || "").trim();
+        var resolvedClsId = String(data.targetClassroomId || savedExtraClsId || "").trim();
+        var resolvedClsName = String(data.targetClassroomName || savedExtraClsName || "").trim();
+        if (!resolvedClsId && !resolvedClsName && savedCardId) {
+          try {
+            var pDataLookup = readPortalDataGS(ss);
+            if (pDataLookup && Array.isArray(pDataLookup.items)) {
+              for (var lk = 0; lk < pDataLookup.items.length; lk++) {
+                if (pDataLookup.items[lk].id === savedCardId) {
+                  resolvedClsId = String(pDataLookup.items[lk].targetClassroomId || "").trim();
+                  resolvedClsName = String(pDataLookup.items[lk].targetClassroomName || "").trim();
+                  break;
+                }
+              }
+            }
+          } catch (lkErr) {}
+        }
+        var uSheetClsVal = resolvedClsName || resolvedClsId;
         var foundExistingReg = false;
         if (uRegId) {
           for (var ru = 0; ru < allRegsU.length; ru++) {
             if (allRegsU[ru].id === uRegId) {
               rSheetU.getRange(allRegsU[ru].rowNumber, 3).setValue("مفعّل");
               rSheetU.getRange(allRegsU[ru].rowNumber, 9).setValue(uSheetProgVal);
-              if (data.targetClassroomId !== undefined || data.targetClassroomName !== undefined) {
+              if (uSheetClsVal) {
                 rSheetU.getRange(allRegsU[ru].rowNumber, 12).setValue(uSheetClsVal);
               }
               if (!matchedNameU) matchedNameU = allRegsU[ru].name;

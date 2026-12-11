@@ -9,7 +9,8 @@ export type PurgeModuleKey =
   | 'writing'
   | 'catch'
   | 'video'
-  | 'attendance';
+  | 'attendance'
+  | 'liveBroadcast';
 
 export type BagAllowedScope = 'all' | 'archived_only' | 'specific_cohorts' | 'specific_ids';
 
@@ -159,6 +160,17 @@ export interface StudentBagReportData {
     date: string;
   }>;
   attendance: Array<{ date: string; time: string; session: string; status: string }>;
+  liveBroadcast?: Array<{
+    date: string;
+    program: string;
+    classroom: string;
+    status: string;
+    joinedTime: string;
+    solvedCount: number;
+    averageScore: number | null;
+    finalEvaluation: string;
+    finalResultSummary: string;
+  }>;
 }
 
 export interface StudentBagPayload {
@@ -189,6 +201,7 @@ export const MODULE_SCOPE_LABELS_AR: Record<PurgeModuleKey, string> = {
   catch: 'تحدي الصيد AR (اجابات صيد + المحاولات)',
   video: 'الفيديو التفاعلي (فيديو_الإجابات + فيديو_التصحيح + تصحيح_الواجبات + المحاولات)',
   attendance: 'سجل الحضور والغياب (سجل_الحضور)',
+  liveBroadcast: 'حضور البث المباشر (حضور البث المباشر)',
 };
 
 export const PURGE_MODE_LABELS_AR: Record<PurgeModeType, string> = {

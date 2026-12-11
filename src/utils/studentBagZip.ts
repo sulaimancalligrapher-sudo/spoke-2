@@ -118,6 +118,7 @@ function buildStudentHtmlReport(payload: StudentBagPayload): string {
       <div class="card"><b>${rpt.video.length}</b><span>الدروس التفاعلية</span></div>
       <div class="card"><b>${rpt.corrections.length}</b><span>تصحيحات المعلم</span></div>
       <div class="card"><b>${rpt.attendance.length}</b><span>سجلات الحضور</span></div>
+      <div class="card"><b>${(rpt.liveBroadcast || []).length}</b><span>حضور البث المباشر</span></div>
     </div>
 
     <h2>تصحيحات وتقييمات المعلم</h2>
@@ -163,6 +164,23 @@ function buildStudentHtmlReport(payload: StudentBagPayload): string {
           rpt.attendance.map((a) => [a.date, a.time, a.session, a.status])
         )}</tbody></table>`
       : `<div class="empty">لا توجد سجلات حضور.</div>`}
+
+    <h2>سجل حضور وتقييمات البث المباشر</h2>
+    ${(rpt.liveBroadcast || []).length > 0
+      ? `<table><thead><tr><th>التاريخ</th><th>البرنامج</th><th>الفصل</th><th>حالة الحضور</th><th>وقت الحضور</th><th>التمارين المحلولة</th><th>متوسط الدرجة</th><th>التقييم النهائي</th><th>الناتج النهائي</th></tr></thead><tbody>${renderRows(
+          (rpt.liveBroadcast || []).map((lb) => [
+            lb.date,
+            lb.program,
+            lb.classroom,
+            lb.status,
+            lb.joinedTime,
+            lb.solvedCount,
+            lb.averageScore !== null && lb.averageScore !== undefined ? `${lb.averageScore}%` : '—',
+            lb.finalEvaluation,
+            lb.finalResultSummary,
+          ])
+        )}</tbody></table>`
+      : `<div class="empty">لا توجد سجلات حضور بث مباشر.</div>`}
 
     <div class="footer">تم إنشاء هذا التقرير تلقائياً ضمن حقيبة الطالب المضغوطة قبل الأرشفة أو الحذف النهائي.</div>
   </div>

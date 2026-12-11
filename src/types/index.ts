@@ -626,6 +626,27 @@ export type PortalItemActionType =
   | 'open_register'
   | 'open_program_request';
 
+export type PortalProgramCardColorTheme = 'white' | 'emerald' | 'blue' | 'amber' | 'violet';
+export type PortalProgramDurationUnit = 'days' | 'weeks' | 'months';
+export type PortalProgramFilterRule =
+  | 'all'
+  | 'online_live'
+  | 'in_person'
+  | 'recorded'
+  | 'free'
+  | 'offers'
+  | 'custom';
+
+export interface PortalProgramFilterTab {
+  id: string;
+  label: string;
+  labelEn?: string;
+  labelTh?: string;
+  rule: PortalProgramFilterRule;
+  enabled: boolean;
+  sortOrder: number;
+}
+
 export interface PortalSectionConfig {
   key: PortalSectionType;
   label: string;
@@ -666,17 +687,22 @@ export interface PortalContentItem {
   actionType?: PortalItemActionType;
   slug?: string;
   targetProgramId?: string;
+  targetClassroomId?: string;
+  targetClassroomName?: string;
   enabled: boolean;
   sortOrder: number;
   // حقول التسويق داخل المتجر والصفحة العامة (تطبق على بطاقات البرامج section === 'programs' كمصدر حقيقة موحد)
   showOnHome?: boolean;
   showInStore?: boolean;
+  cardColorTheme?: PortalProgramCardColorTheme;
   price?: number;
   compareAtPrice?: number | null;
   format?: StoreTrainingFormat;
   duration?: string;
   durationEn?: string;
   durationTh?: string;
+  durationValue?: string;
+  durationUnit?: PortalProgramDurationUnit;
   startDate?: string;
   startDateEn?: string;
   startDateTh?: string;
@@ -685,6 +711,8 @@ export interface PortalContentItem {
   instructorTh?: string;
   seatsTotal?: number;
   seatsLeft?: number;
+  showSeats?: boolean;
+  filterTabIds?: string[];
   syllabus?: string[];
   syllabusEn?: string[];
   syllabusTh?: string[];
@@ -740,6 +768,7 @@ export interface PortalSettingsConfig {
   storeSlotNoteTh?: string;
   uiTexts: Record<string, PortalUiTextEntry>;
   sections: PortalSectionConfig[];
+  programFilterTabs?: PortalProgramFilterTab[];
 }
 
 export interface PortalPublicData {
@@ -811,6 +840,7 @@ export interface ProgramRequestRecord {
   targetProgramTitle: string;
   targetProgramId?: string;
   targetClassroomId?: string;
+  targetClassroomName?: string;
   status: ProgramRequestStatus;
   statusLabel: string;
   studentNote?: string;

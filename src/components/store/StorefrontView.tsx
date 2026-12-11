@@ -14,13 +14,22 @@ import {
 } from 'lucide-react';
 import type {
   PortalContentItem,
+  PortalSettingsConfig,
   StoreProduct,
   StorePublicData,
   StoreTrainingFormat,
 } from '../../types';
 import { getProductPriceSummary } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
-import { getLocalizedItemField } from '../../utils/portalSheets';
+import {
+  PORTAL_PROGRAM_CARD_COLOR_STYLES,
+  doesProgramMatchFilterTab,
+  formatProgramDurationByLang,
+  getEffectiveProgramFilterTabs,
+  getLocalizedItemField,
+  getLocalizedProgramFilterLabel,
+  getPortalUiText,
+} from '../../utils/portalSheets';
 import {
   getLocalizedStoreBannerSubtitle,
   getLocalizedStoreBannerTitle,
@@ -35,6 +44,7 @@ import { StoreImage } from './StoreImage';
 interface StorefrontViewProps {
   storeData: StorePublicData;
   portalPrograms: PortalContentItem[];
+  portalSettings?: PortalSettingsConfig;
   favorites: string[];
   botUsername?: string;
   lang?: SupportedLang;
@@ -47,6 +57,7 @@ interface StorefrontViewProps {
 export const StorefrontView: React.FC<StorefrontViewProps> = ({
   storeData,
   portalPrograms,
+  portalSettings,
   favorites,
   botUsername,
   lang = 'ar',
@@ -69,7 +80,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc' | 'favorites'>(
     'featured'
   );
-  const [programFormatFilter, setProgramFormatFilter] = useState<'all' | StoreTrainingFormat>('all');
+  const [activeProgramTabId, setActiveProgramTabId] = useState<string>('all');
 
   const activeBanner = useMemo(
     () => banners.find((b) => b.is_active) || banners[0],
@@ -120,14 +131,22 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     return [...list].sort((a, b) => Number(b.is_featured) - Number(a.is_featured));
   }, [products, activeCategory, searchQuery, sortBy, favorites]);
 
+  const programFilterTabs = useMemo(
+    () => getEffectiveProgramFilterTabs(portalSettings),
+    [portalSettings]
+  );
+
+  const activeProgramTab = useMemo(
+    () => programFilterTabs.find((t) => t.id === activeProgramTabId) || null,
+    [programFilterTabs, activeProgramTabId]
+  );
+
   const storePrograms = useMemo(() => {
     return portalPrograms
       .filter((p) => p.enabled !== false && p.showInStore !== false)
-      .filter((p) =>
-        programFormatFilter === 'all' ? true : (p.format || 'online_live') === programFormatFilter
-      )
+      .filter((p) => doesProgramMatchFilterTab(p, activeProgramTab))
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-  }, [portalPrograms, programFormatFilter]);
+  }, [portalPrograms, activeProgramTab]);
 
   const tgHandle = (settings.telegram_username || botUsername || '').replace(/^@/, '').trim();
   const categoryNameById = useMemo(() => {
@@ -411,33 +430,36 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       <section id="store-programs" className="mx-auto max-w-6xl px-4 sm:px-6 space-y-6 pt-4">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-t border-slate-200 pt-10">
           <div className="space-y-1">
-            <p className="text-xs font-extrabold text-amber-700">{tUi('programs_kicker')}</p>
+            <p className="text-xs font-extrabold text-amber-700">
+              {portalSettings
+                ? getPortalUiText(portalSettings, 'programs_kicker', lang) || tUi('programs_kicker')
+                : tUi('programs_kicker')}
+            </p>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-amiri">
-              {tUi('programs_title')}
+              {portalSettings
+                ? getPortalUiText(portalSettings, 'programs_heading', lang) || tUi('programs_title')
+                : tUi('programs_title')}
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600">{tUi('programs_desc')}</p>
+            <p className="text-xs sm:text-sm text-slate-600">
+              {portalSettings
+                ? getPortalUiText(portalSettings, 'programs_subheading', lang) || tUi('programs_desc')
+                : tUi('programs_desc')}
+            </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {(
-              [
-                { id: 'all', label: tUi('format_all') },
-                { id: 'online_live', label: tUi('format_online_live') },
-                { id: 'in_person', label: tUi('format_in_person') },
-                { id: 'recorded', label: tUi('format_recorded') },
-              ] as const
-            ).map((f) => (
+            {programFilterTabs.map((tab) => (
               <button
-                key={f.id}
+                key={tab.id}
                 type="button"
-                onClick={() => setProgramFormatFilter(f.id)}
+                onClick={() => setActiveProgramTabId(tab.id)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
-                  programFormatFilter === f.id
+                  activeProgramTabId === tab.id
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                 }`}
               >
-                {f.label}
+                {getLocalizedProgramFilterLabel(tab, lang)}
               </button>
             ))}
           </div>
@@ -452,24 +474,31 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             {storePrograms.map((prog) => {
               const price = Math.max(0, Number(prog.price) || 0);
               const isFree = price <= 0;
+              const showSeats = prog.showSeats !== false;
               const seatsLeft = prog.seatsLeft !== undefined ? Number(prog.seatsLeft) : 15;
-              const soldOut = seatsLeft <= 0;
+              const soldOut = showSeats && seatsLeft <= 0;
 
               const progTitle = getLocalizedItemField(prog, 'title', lang);
               const progBadge =
                 getLocalizedItemField(prog, 'badgeText', lang) || tUi('program_badge_default');
               const progDesc = getLocalizedItemField(prog, 'description', lang);
-              const progDuration =
-                getLocalizedItemField(prog, 'duration', lang) || tUi('flexible_duration');
+              const progDuration = formatProgramDurationByLang(
+                prog,
+                lang,
+                tUi('flexible_duration')
+              );
               const progStart =
                 getLocalizedItemField(prog, 'startDate', lang) || tUi('open_start');
               const progBtnLabel =
                 getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
+              const theme =
+                PORTAL_PROGRAM_CARD_COLOR_STYLES[prog.cardColorTheme || 'white'] ||
+                PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
 
               return (
                 <article
                   key={prog.id}
-                  className="rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col justify-between shadow-xs hover:border-emerald-300 transition-colors"
+                  className={`rounded-2xl border overflow-hidden flex flex-col justify-between shadow-xs transition-colors ${theme.card}`}
                 >
                   <div>
                     <div
@@ -483,48 +512,58 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       />
                     </div>
                     <div className="p-5 space-y-3">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-500">
-                        <span className="text-emerald-800">{progBadge}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatLabels[prog.format || 'online_live']}</span>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                        <span className={`px-2 py-0.5 rounded-lg border ${theme.badge}`}>
+                          {progBadge}
+                        </span>
+                        <span aria-hidden="true" className={theme.meta}>
+                          ·
+                        </span>
+                        <span className={theme.meta}>{formatLabels[prog.format || 'online_live']}</span>
                       </div>
 
-                      <h3 className="text-lg font-extrabold text-slate-900 leading-snug">
+                      <h3 className={`text-lg font-extrabold leading-snug ${theme.title}`}>
                         {progTitle}
                       </h3>
 
                       {progDesc && (
-                        <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
+                        <p className={`text-xs leading-relaxed line-clamp-2 ${theme.desc}`}>
                           {progDesc}
                         </p>
                       )}
 
-                      <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-bold text-slate-600">
+                      <div
+                        className={`grid ${
+                          showSeats ? 'grid-cols-3' : 'grid-cols-2'
+                        } gap-2 pt-1 text-[11px] font-bold ${theme.meta}`}
+                      >
                         <div className="flex items-center gap-1 truncate">
-                          <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                           <span className="truncate">{progDuration}</span>
                         </div>
                         <div className="flex items-center gap-1 truncate">
-                          <Calendar className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                           <span className="tabular-nums truncate">{progStart}</span>
                         </div>
-                        <div className="flex items-center gap-1 truncate">
-                          <Users className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                          <span className={`tabular-nums ${soldOut ? 'text-rose-700' : ''}`}>
-                            {soldOut ? tUi('seats_full') : `${seatsLeft} ${tUi('seats_suffix')}`}
-                          </span>
-                        </div>
+                        {showSeats && (
+                          <div className="flex items-center gap-1 truncate">
+                            <Users className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                            <span className={`tabular-nums ${soldOut ? 'text-rose-500 font-extrabold' : ''}`}>
+                              {soldOut ? tUi('seats_full') : `${seatsLeft} ${tUi('seats_suffix')}`}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="px-5 pb-5 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                  <div className={`px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3 ${theme.divider}`}>
                     <div>
-                      <span className="text-lg font-extrabold text-emerald-900 tabular-nums">
+                      <span className={`text-lg font-extrabold tabular-nums ${theme.price}`}>
                         {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
                       </span>
                       {prog.compareAtPrice && prog.compareAtPrice > price && (
-                        <span className="block text-[11px] text-slate-400 line-through tabular-nums">
+                        <span className={`block text-[11px] line-through tabular-nums ${theme.comparePrice}`}>
                           {prog.compareAtPrice} {settings.currency}
                         </span>
                       )}
@@ -533,7 +572,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectProgram(prog)}
-                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-800 text-white text-xs font-extrabold transition-colors cursor-pointer"
+                      className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${theme.button}`}
                     >
                       {progBtnLabel}
                     </button>

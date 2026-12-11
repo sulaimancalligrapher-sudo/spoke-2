@@ -11,6 +11,7 @@ import {
   ExternalLink,
   ArrowLeft,
   ArrowRight,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   BookOpen,
@@ -43,11 +44,16 @@ import { getDirectImageUrl } from '../utils/mediaUrl';
 import { getPlayableVideoInfo } from '../video/videoSheets';
 import { sanitizeExternalUrl } from '../utils/googleSheets';
 import {
+  PORTAL_PROGRAM_CARD_COLOR_STYLES,
   buildTelegramBotStartLink,
+  doesProgramMatchFilterTab,
+  formatProgramDurationByLang,
   getAutoVideoThumbnail,
+  getEffectiveProgramFilterTabs,
   getGallerySlideUrls,
   getLocalizedItemField,
   getLocalizedPortalSetting,
+  getLocalizedProgramFilterLabel,
   getPortalUiText,
   getSavedPortalBotUsername,
   isPortalUiButtonVisible,
@@ -222,6 +228,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
   );
   const [selectedHomeProduct, setSelectedHomeProduct] = useState<StoreProduct | null>(null);
   const [selectedHomeProgram, setSelectedHomeProgram] = useState<PortalContentItem | null>(null);
+  const [activeProgramFilterId, setActiveProgramFilterId] = useState<string>('all');
 
   const pauseMobileRotation = () => {
     mobilePauseUntilRef.current = Date.now() + 9000;
@@ -744,149 +751,157 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
     }
 
     if (key === 'programs') {
-      const list = itemsBySection.programs.filter((p) => p.showOnHome !== false);
-      if (list.length === 0) return null;
+      const baseList = itemsBySection.programs.filter((p) => p.showOnHome !== false);
+      if (baseList.length === 0) return null;
+
+      const programFilterTabs = getEffectiveProgramFilterTabs(settings);
+      const activeFilterTab =
+        programFilterTabs.find((t) => t.id === activeProgramFilterId) || null;
+      const list = baseList.filter((p) => doesProgramMatchFilterTab(p, activeFilterTab));
+
       const showHeaderBtn = isPortalUiButtonVisible(settings, 'programs_header_btn');
       const currency = storeData?.settings.currency || DEFAULT_STORE_SETTINGS.currency;
-      const activeProgIdx = (mobileSlideMap.programs || 0) % list.length;
+      const activeProgIdx = list.length > 0 ? (mobileSlideMap.programs || 0) % list.length : 0;
+      const kickerText = getPortalUiText(settings, 'programs_kicker', currentLang);
+      const freeLabel = getPortalUiText(settings, 'program_free_label', currentLang);
+      const soldOutLabel = getPortalUiText(settings, 'program_sold_out_label', currentLang);
+      const seatsLeftSuffix = getPortalUiText(settings, 'program_seats_left_suffix', currentLang);
+      const openStartLabel = getStoreUiText(
+        storeData?.settings || DEFAULT_STORE_SETTINGS,
+        'open_start',
+        currentLang
+      );
+      const flexibleDurationLabel = getStoreUiText(
+        storeData?.settings || DEFAULT_STORE_SETTINGS,
+        'flexible_duration',
+        currentLang
+      );
 
-      const renderProgramCard = (prog: PortalContentItem, idx: number) => {
-        const isFirstStage =
-          prog.actionType === 'open_register' ||
-          (!prog.actionType && idx === 0);
+      const renderProgramCard = (prog: PortalContentItem) => {
         const isHighlighted =
           Boolean(highlightedProgramSlug) &&
           (prog.slug === highlightedProgramSlug || prog.id === highlightedProgramSlug);
 
         const title = getLocalizedItemField(prog, 'title', currentLang);
-        const subtitle = getLocalizedItemField(prog, 'subtitle', currentLang);
         const description = getLocalizedItemField(prog, 'description', currentLang);
-        const badgeText = getLocalizedItemField(prog, 'badgeText', currentLang);
+        const badgeText =
+          getLocalizedItemField(prog, 'badgeText', currentLang) ||
+          getPortalUiText(settings, 'program_badge_default', currentLang);
         const metaPrimary = getLocalizedItemField(prog, 'metaPrimary', currentLang);
         const metaSecondary = getLocalizedItemField(prog, 'metaSecondary', currentLang);
-        const duration = getLocalizedItemField(prog, 'duration', currentLang);
+        const durationText = formatProgramDurationByLang(
+          prog,
+          currentLang,
+          metaPrimary || flexibleDurationLabel
+        );
+        const startText =
+          getLocalizedItemField(prog, 'startDate', currentLang) ||
+          metaSecondary ||
+          openStartLabel;
         const priceNum = Math.max(0, Number(prog.price) || 0);
         const isFree = priceNum <= 0;
-        const formatLabel = prog.format
-          ? getPortalUiText(settings, PROGRAM_FORMAT_UI_KEYS[prog.format], currentLang)
-          : '';
+        const showSeats = prog.showSeats !== false;
         const seatsLeft =
-          prog.seatsLeft !== undefined ? Number(prog.seatsLeft) : undefined;
-        const freeLabel = getPortalUiText(settings, 'program_free_label', currentLang);
+          prog.seatsLeft !== undefined ? Number(prog.seatsLeft) : 15;
+        const soldOut = showSeats && seatsLeft <= 0;
+        const formatLabel = getPortalUiText(
+          settings,
+          PROGRAM_FORMAT_UI_KEYS[prog.format || 'online_live'],
+          currentLang
+        );
         const buttonLabel =
           getLocalizedItemField(prog, 'linkLabel', currentLang) ||
           getPortalUiText(settings, 'program_details_enroll_btn', currentLang);
+        const theme =
+          PORTAL_PROGRAM_CARD_COLOR_STYLES[prog.cardColorTheme || 'white'] ||
+          PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
 
         return (
           <article
             key={prog.id}
             id={`portal-prog-${prog.slug || prog.id}`}
             onClick={() => setSelectedHomeProgram(prog)}
-            className={`group rounded-2xl overflow-hidden flex flex-col justify-between border transition-all cursor-pointer ${
-              isFirstStage
-                ? 'bg-emerald-950 text-white border-emerald-900 hover:border-amber-400/60'
-                : 'bg-slate-50/70 text-slate-900 border-slate-200 hover:border-emerald-300'
+            className={`group rounded-2xl overflow-hidden flex flex-col justify-between border shadow-xs transition-all cursor-pointer ${
+              theme.card
             } ${isHighlighted ? 'ring-2 ring-amber-400 shadow-lg' : ''}`}
           >
             <div>
               {prog.mediaUrl && (
-                <div className="border-b border-current/10 overflow-hidden">
+                <div className="overflow-hidden">
                   <StoreImage
                     src={prog.mediaUrl}
                     alt={title}
-                    aspectClass="aspect-[16/9]"
+                    aspectClass="aspect-[16/10]"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                 </div>
               )}
 
-              <div className="p-5 sm:p-6 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span
-                    className={`text-xs font-bold ${
-                      isFirstStage ? 'text-amber-300' : 'text-emerald-800'
-                    }`}
-                  >
-                    {badgeText ||
-                      (isFirstStage
-                        ? getPortalUiText(settings, 'program_badge_stage1', currentLang)
-                        : getPortalUiText(settings, 'program_badge_default', currentLang))}
+              <div className="p-5 space-y-3">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                  <span className={`px-2 py-0.5 rounded-lg border ${theme.badge}`}>
+                    {badgeText}
                   </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-lg text-xs font-extrabold tabular-nums ${
-                      isFirstStage
-                        ? isFree
-                          ? 'bg-emerald-800/80 text-amber-200'
-                          : 'bg-amber-400 text-slate-950'
-                        : isFree
-                        ? 'bg-emerald-100 text-emerald-900'
-                        : 'bg-emerald-800 text-white'
-                    }`}
-                  >
-                    {isFree ? freeLabel : `${priceNum} ${currency}`}
-                  </span>
+                  {formatLabel && (
+                    <>
+                      <span aria-hidden="true" className={theme.meta}>
+                        ·
+                      </span>
+                      <span className={theme.meta}>{formatLabel}</span>
+                    </>
+                  )}
                 </div>
 
-                <h3 className="text-lg font-extrabold leading-snug">{title}</h3>
+                <h3 className={`text-lg font-extrabold leading-snug ${theme.title}`}>{title}</h3>
 
-                {subtitle && (
-                  <div
-                    className={`text-xs font-semibold ${
-                      isFirstStage ? 'text-emerald-100/80' : 'text-slate-500'
-                    }`}
-                  >
-                    {subtitle}
-                  </div>
+                {description && (
+                  <p className={`text-xs leading-relaxed line-clamp-2 ${theme.desc}`}>
+                    {description}
+                  </p>
                 )}
 
-                <p
-                  className={`text-xs sm:text-sm leading-relaxed line-clamp-3 ${
-                    isFirstStage ? 'text-emerald-50/90' : 'text-slate-600'
-                  }`}
+                <div
+                  className={`grid ${
+                    showSeats ? 'grid-cols-3' : 'grid-cols-2'
+                  } gap-2 pt-1 text-[11px] font-bold ${theme.meta}`}
                 >
-                  {description}
-                </p>
-
-                {(formatLabel || duration || seatsLeft !== undefined) && (
-                  <div
-                    className={`flex flex-wrap items-center gap-3 pt-1 text-[11px] font-bold ${
-                      isFirstStage ? 'text-emerald-200/80' : 'text-slate-500'
-                    }`}
-                  >
-                    {formatLabel && <span>{formatLabel}</span>}
-                    {(duration || metaPrimary) && (
-                      <span className="inline-flex items-center gap-1">
-                        <ClockIcon className="w-3 h-3" />
-                        <span>{duration || metaPrimary}</span>
-                      </span>
-                    )}
-                    {seatsLeft !== undefined && (
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Users className="w-3 h-3" />
-                        <span>
-                          {seatsLeft <= 0
-                            ? getPortalUiText(settings, 'program_sold_out_label', currentLang)
-                            : `${getPortalUiText(settings, 'program_seats_left_prefix', currentLang)} ${seatsLeft} ${getPortalUiText(settings, 'program_seats_left_suffix', currentLang)}`}
-                        </span>
-                      </span>
-                    )}
+                  <div className="flex items-center gap-1 truncate">
+                    <ClockIcon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span className="truncate">{durationText}</span>
                   </div>
-                )}
+                  <div className="flex items-center gap-1 truncate">
+                    <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span className="tabular-nums truncate">{startText}</span>
+                  </div>
+                  {showSeats && (
+                    <div className="flex items-center gap-1 truncate">
+                      <Users className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span
+                        className={`tabular-nums ${soldOut ? 'text-rose-500 font-extrabold' : ''}`}
+                      >
+                        {soldOut ? soldOutLabel : `${seatsLeft} ${seatsLeftSuffix}`}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-4 border-t border-current/10 space-y-3">
-              {!duration && (metaPrimary || metaSecondary) && (
-                <div
-                  className={`text-xs font-medium flex items-center gap-2 ${
-                    isFirstStage ? 'text-emerald-100/75' : 'text-slate-500'
-                  }`}
-                >
-                  {metaPrimary && <span>{metaPrimary}</span>}
-                  {metaPrimary && metaSecondary && <span aria-hidden="true">·</span>}
-                  {metaSecondary && <span>{metaSecondary}</span>}
-                </div>
-              )}
+            <div
+              className={`px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3 ${theme.divider}`}
+            >
+              <div>
+                <span className={`text-lg font-extrabold tabular-nums ${theme.price}`}>
+                  {isFree ? freeLabel : `${priceNum} ${currency}`}
+                </span>
+                {prog.compareAtPrice && prog.compareAtPrice > priceNum && (
+                  <span
+                    className={`block text-[11px] line-through tabular-nums ${theme.comparePrice}`}
+                  >
+                    {prog.compareAtPrice} {currency}
+                  </span>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -894,14 +909,12 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                   e.stopPropagation();
                   setSelectedHomeProgram(prog);
                 }}
-                className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer min-h-[42px] ${
-                  isFirstStage
-                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                    : 'bg-white hover:bg-emerald-50 text-emerald-900 border border-slate-300'
-                }`}
+                className={`px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${theme.button}`}
               >
                 <span>{buttonLabel}</span>
-                <ArrowLeft className="w-3.5 h-3.5" />
+                <ArrowLeft
+                  className={`w-3.5 h-3.5 ${currentLang !== 'ar' ? 'rotate-180' : ''}`}
+                />
               </button>
             </div>
           </article>
@@ -915,88 +928,126 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           className="border-y border-slate-200/80 bg-white"
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 sm:mb-8 pb-4 border-b border-slate-200">
-              <div>
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6 pb-4 border-b border-slate-200">
+              <div className="space-y-1">
+                {kickerText && (
+                  <p className="text-xs font-extrabold text-amber-700">{kickerText}</p>
+                )}
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-amiri">
                   {getPortalUiText(settings, 'programs_heading', currentLang)}
                 </h2>
-                <p className="text-sm text-slate-600 mt-1">
+                <p className="text-sm text-slate-600">
                   {getPortalUiText(settings, 'programs_subheading', currentLang)}
                 </p>
               </div>
-              {showHeaderBtn && (
-                <button
-                  type="button"
-                  onClick={() => onOpenRegistration()}
-                  className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto whitespace-nowrap"
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>{getPortalUiText(settings, 'programs_header_btn', currentLang)}</span>
-                </button>
-              )}
-            </div>
 
-            <div className="hidden lg:grid lg:grid-cols-3 gap-6">
-              {list.map((prog, idx) => renderProgramCard(prog, idx))}
-            </div>
-
-            <div className="lg:hidden space-y-3.5">
-              {renderProgramCard(list[activeProgIdx], activeProgIdx)}
-              {list.length > 1 && (
-                <div
-                  ref={(el) => {
-                    stripRefs.current.programs = el;
-                  }}
-                  className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x"
-                  style={{ scrollbarWidth: 'none' }}
-                >
-                  {list.map((prog, idx) => {
-                    const isActive = idx === activeProgIdx;
-                    const title = getLocalizedItemField(prog, 'title', currentLang);
-                    const priceNum = Math.max(0, Number(prog.price) || 0);
-                    return (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                {programFilterTabs.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {programFilterTabs.map((tab) => (
                       <button
-                        key={prog.id}
+                        key={tab.id}
                         type="button"
-                        data-active-mini={isActive ? 'true' : 'false'}
                         onClick={() => {
-                          pauseMobileRotation();
-                          setMobileSlideMap((p) => ({ ...p, programs: idx }));
+                          setActiveProgramFilterId(tab.id);
+                          setMobileSlideMap((p) => ({ ...p, programs: 0 }));
                         }}
-                        className={`w-44 shrink-0 snap-start rounded-xl border p-2 text-start flex items-center gap-2.5 transition-all cursor-pointer ${
-                          isActive
-                            ? 'bg-emerald-50/80 border-emerald-600 ring-1 ring-emerald-500/30 shadow-2xs'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
+                        className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                          activeProgramFilterId === tab.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                         }`}
                       >
-                        {prog.mediaUrl ? (
-                          <StoreImage
-                            src={prog.mediaUrl}
-                            alt={title}
-                            aspectClass="w-10 h-10"
-                            className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200"
-                          />
-                        ) : (
-                          <span className="w-10 h-10 rounded-lg bg-emerald-950 text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">
-                            {idx + 1}
-                          </span>
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 line-clamp-1">
-                            {title}
-                          </div>
-                          <div className="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">
-                            {priceNum <= 0
-                              ? getPortalUiText(settings, 'program_free_label', currentLang)
-                              : `${priceNum} ${currency}`}
-                          </div>
-                        </div>
+                        {getLocalizedProgramFilterLabel(tab, currentLang)}
                       </button>
-                    );
-                  })}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+
+                {showHeaderBtn && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRegistration()}
+                    className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto whitespace-nowrap"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>{getPortalUiText(settings, 'programs_header_btn', currentLang)}</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {list.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm font-semibold text-slate-500">
+                {getStoreUiText(
+                  storeData?.settings || DEFAULT_STORE_SETTINGS,
+                  'no_programs_found',
+                  currentLang
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="hidden lg:grid lg:grid-cols-3 gap-6">
+                  {list.map((prog) => renderProgramCard(prog))}
+                </div>
+
+                <div className="lg:hidden space-y-3.5">
+                  {renderProgramCard(list[activeProgIdx])}
+                  {list.length > 1 && (
+                    <div
+                      ref={(el) => {
+                        stripRefs.current.programs = el;
+                      }}
+                      className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x"
+                      style={{ scrollbarWidth: 'none' }}
+                    >
+                      {list.map((prog, idx) => {
+                        const isActive = idx === activeProgIdx;
+                        const title = getLocalizedItemField(prog, 'title', currentLang);
+                        const priceNum = Math.max(0, Number(prog.price) || 0);
+                        return (
+                          <button
+                            key={prog.id}
+                            type="button"
+                            data-active-mini={isActive ? 'true' : 'false'}
+                            onClick={() => {
+                              pauseMobileRotation();
+                              setMobileSlideMap((p) => ({ ...p, programs: idx }));
+                            }}
+                            className={`w-44 shrink-0 snap-start rounded-xl border p-2 text-start flex items-center gap-2.5 transition-all cursor-pointer ${
+                              isActive
+                                ? 'bg-emerald-50/80 border-emerald-600 ring-1 ring-emerald-500/30 shadow-2xs'
+                                : 'bg-white border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            {prog.mediaUrl ? (
+                              <StoreImage
+                                src={prog.mediaUrl}
+                                alt={title}
+                                aspectClass="w-10 h-10"
+                                className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200"
+                              />
+                            ) : (
+                              <span className="w-10 h-10 rounded-lg bg-emerald-950 text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 line-clamp-1">
+                                {title}
+                              </div>
+                              <div className="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">
+                                {priceNum <= 0 ? freeLabel : `${priceNum} ${currency}`}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </section>
       );
@@ -2111,17 +2162,9 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           botUsername={effectiveBotUsername}
           webhookUrl={webhookUrl || ''}
           lang={currentLang}
+          source="portal"
           onAddToCart={(prod) => addToCartAndOpenStore(prod)}
-          onEnrolled={(programId) => {
-            if (!onUpdatePortalData) return;
-            const nextItems = (portalData.items || []).map((item) => {
-              if (item.id === programId && item.seatsLeft !== undefined) {
-                return { ...item, seatsLeft: Math.max(0, Number(item.seatsLeft) - 1) };
-              }
-              return item;
-            });
-            onUpdatePortalData({ ...portalData, items: nextItems });
-          }}
+          onEnrolled={() => {}}
           onOpenStage1Onboarding={(programTitle) => {
             setSelectedHomeProgram(null);
             onOpenRegistration(programTitle);

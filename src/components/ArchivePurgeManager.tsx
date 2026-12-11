@@ -899,9 +899,9 @@ export const ArchivePurgeManager: React.FC<ArchivePurgeManagerProps> = ({
                     <div className="text-xs font-extrabold">{PURGE_MODE_LABELS_AR[m]}</div>
                     <div className="text-[11px] text-slate-500 mt-1">
                       {m === 'results_only' &&
-                        'يبقي الطالب مسجلاً في ID registrants وتيليغرام، ويصفي الإجابات والتصحيحات والحضور.'}
+                        'يبقي الطالب مسجلاً في ID registrants وتيليغرام، ويصفي الإجابات والتصحيحات والحضور (بما فيها حضور البث المباشر).'}
                       {m === 'full' &&
-                        'ينقل أو يحذف حساب الطالب من ID registrants وربط تيليغرام وجميع أوراق التمارين والحضور.'}
+                        'ينقل أو يحذف حساب الطالب من ID registrants وربط تيليغرام وجميع أوراق التمارين والحضور والبث المباشر.'}
                       {m === 'module' &&
                         'يستهدف تمريناً واحداً مع سجل محاولاته لإتاحة الإعادة أو تخفيف البيانات.'}
                     </div>

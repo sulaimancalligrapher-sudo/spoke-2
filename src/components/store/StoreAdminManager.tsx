@@ -27,6 +27,10 @@ import {
 } from 'lucide-react';
 import type {
   PortalContentItem,
+  PortalProgramCardColorTheme,
+  PortalProgramDurationUnit,
+  PortalProgramFilterRule,
+  PortalProgramFilterTab,
   PortalPublicData,
   ProgramRequestRecord,
   StoreBanner,
@@ -37,8 +41,9 @@ import type {
   StoreProduct,
   StorePublicData,
   StoreTrainingFormat,
+  StudentRegistrant,
 } from '../../types';
-import type { CourseProgram } from '../../utils/courseSchedule';
+import type { CourseClassroom, CourseProgram } from '../../utils/courseSchedule';
 import {
   fetchStoreDataFromSheets,
   saveStoreDataToSheets,
@@ -46,10 +51,15 @@ import {
   deleteStoreOrderInSheets,
 } from '../../utils/storeSheets';
 import {
+  DEFAULT_PORTAL_UI_TEXTS,
+  DEFAULT_PROGRAM_FILTER_TABS,
+  PORTAL_PROGRAM_CARD_COLOR_STYLES,
+  formatProgramDurationByLang,
   savePortalDataToSheets,
   updateProgramRequestStatusInSheets,
   deleteProgramRequestInSheets,
 } from '../../utils/portalSheets';
+import { normalizeDigits } from '../../utils/googleSheets';
 import { StoreImage } from './StoreImage';
 import { ProductFormModal } from './ProductFormModal';
 import { StoreTranslationsTab, countMissingStoreTranslations } from './StoreTranslationsTab';
@@ -60,6 +70,8 @@ interface StoreAdminManagerProps {
   portalData: PortalPublicData;
   onUpdatePortalData: (next: PortalPublicData) => void;
   programs: CourseProgram[];
+  courseClassrooms?: CourseClassroom[];
+  registrants?: StudentRegistrant[];
   programRequests: ProgramRequestRecord[];
   onRefreshProgramRequests: () => void;
   onRefreshRegistrants?: () => void;
@@ -98,6 +110,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   portalData,
   onUpdatePortalData,
   programs,
+  courseClassrooms = [],
+  registrants = [],
   programRequests,
   onRefreshProgramRequests,
   onRefreshRegistrants,
@@ -124,8 +138,15 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [isAddingNewProg, setIsAddingNewProg] = useState(false);
   const [confirmDeleteProgId, setConfirmDeleteProgId] = useState<string | null>(null);
   const [syllabusDraft, setSyllabusDraft] = useState('');
+  const [priceInputDraft, setPriceInputDraft] = useState('');
+  const [comparePriceDraft, setComparePriceDraft] = useState('');
   const [reqTargetProgMap, setReqTargetProgMap] = useState<Record<string, string>>({});
+  const [reqTargetClsMap, setReqTargetClsMap] = useState<Record<string, string>>({});
   const [processingReqId, setProcessingReqId] = useState<string | null>(null);
+  const [newFilterTabLabel, setNewFilterTabLabel] = useState('');
+  const [newFilterTabLabelEn, setNewFilterTabLabelEn] = useState('');
+  const [newFilterTabLabelTh, setNewFilterTabLabelTh] = useState('');
+  const [newFilterTabRule, setNewFilterTabRule] = useState<PortalProgramFilterRule>('custom');
 
   // Catalog (Category & Banner forms)
   const [catName, setCatName] = useState('');
@@ -162,10 +183,45 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     [storeData, portalPrograms]
   );
 
-  const storeProgramRequests = useMemo(
-    () => programRequests.filter((r) => r.source === 'store' || Boolean(r.paymentMethod)),
-    [programRequests]
-  );
+  const storeProgramRequests = useMemo(() => programRequests, [programRequests]);
+
+  const filterTabsList = useMemo<PortalProgramFilterTab[]>(() => {
+    const existing = portalData.settings.programFilterTabs;
+    return existing && existing.length > 0
+      ? [...existing].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+      : DEFAULT_PROGRAM_FILTER_TABS.map((t) => ({ ...t }));
+  }, [portalData.settings.programFilterTabs]);
+
+  const countActiveStudentsInClassroom = (programId?: string, classroomId?: string): number => {
+    if (!programId || !registrants || registrants.length === 0) return 0;
+    const progObj = programs.find((p) => p.id === programId);
+    const progNameLow = String(progObj?.name || '').trim().toLowerCase();
+    const clsObj = classroomId ? courseClassrooms.find((c) => c.id === classroomId) : undefined;
+    const clsNameLow = String(clsObj?.name || '').trim().toLowerCase();
+
+    return registrants.filter((reg) => {
+      const stLow = String(reg.status || '').trim().toLowerCase();
+      const disabled =
+        stLow === 'معطل' ||
+        stLow === 'معطّل' ||
+        stLow === 'لا' ||
+        stLow === 'no' ||
+        stLow === 'false' ||
+        stLow === 'disabled' ||
+        stLow === '0';
+      if (disabled) return false;
+      const rProg = String(reg.programId || '').trim();
+      const rProgLow = rProg.toLowerCase();
+      const progMatch = rProg === programId || (Boolean(progNameLow) && rProgLow === progNameLow);
+      if (!progMatch) return false;
+      if (classroomId) {
+        const rCls = String(reg.classroomId || '').trim();
+        const rClsLow = rCls.toLowerCase();
+        return rCls === classroomId || (Boolean(clsNameLow) && rClsLow === clsNameLow);
+      }
+      return true;
+    }).length;
+  };
 
   const lowStockProducts = useMemo(
     () => storeData.products.filter((p) => p.is_active && p.stock <= 5),
@@ -286,11 +342,39 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
+    const parsedPrice = Math.max(0, Number(normalizeDigits(priceInputDraft.trim())) || 0);
+    const parsedCompare = comparePriceDraft.trim()
+      ? Math.max(0, Number(normalizeDigits(comparePriceDraft.trim())) || 0)
+      : null;
+    const selectedClsObj = editingProgCard.targetClassroomId
+      ? courseClassrooms.find((c) => c.id === editingProgCard.targetClassroomId)
+      : undefined;
+    const seatsTotalNum =
+      editingProgCard.seatsTotal !== undefined ? Math.max(0, Number(editingProgCard.seatsTotal) || 0) : 30;
+    const computedSeatsLeft = editingProgCard.targetProgramId
+      ? Math.max(
+          0,
+          seatsTotalNum -
+            countActiveStudentsInClassroom(editingProgCard.targetProgramId, editingProgCard.targetClassroomId)
+        )
+      : Math.max(0, Number(editingProgCard.seatsLeft ?? seatsTotalNum));
+    const formattedArDur = editingProgCard.durationValue?.trim()
+      ? formatProgramDurationByLang(editingProgCard, 'ar')
+      : editingProgCard.duration;
+
     const updatedCard: PortalContentItem = {
       ...editingProgCard,
       section: 'programs',
+      price: parsedPrice,
+      compareAtPrice: parsedCompare && parsedCompare > 0 ? parsedCompare : null,
+      targetClassroomName: selectedClsObj?.name || editingProgCard.targetClassroomName || undefined,
+      duration: formattedArDur,
+      seatsTotal: seatsTotalNum,
+      seatsLeft: computedSeatsLeft,
+      showSeats: editingProgCard.showSeats !== false,
+      cardColorTheme: editingProgCard.cardColorTheme || 'white',
       syllabus: cleanedSyllabus,
-      actionType: Number(editingProgCard.price || 0) <= 0 ? 'open_register' : 'open_program_request',
+      actionType: 'open_program_request',
     };
     const exists = portalData.items.some((it) => it.id === updatedCard.id);
     const nextItems = exists
@@ -315,6 +399,56 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSaveProgramsSectionAndFilters = async (overridePortal?: PortalPublicData) => {
+    const target = overridePortal || portalData;
+    setBusy(true);
+    try {
+      const res = await savePortalDataToSheets(webhookUrl, target);
+      setBanner({
+        success: res.success,
+        text: res.success
+          ? 'تم حفظ عناوين قسم البرامج وأزرار التصنيف ومزامنتها في الصفحة العامة والمتجر!'
+          : res.message,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateProgramFilterTabs = (nextTabs: PortalProgramFilterTab[], persist = false) => {
+    const reordered = nextTabs.map((t, i) => ({ ...t, sortOrder: i + 1 }));
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        programFilterTabs: reordered,
+      },
+    };
+    onUpdatePortalData(nextPortal);
+    if (persist) {
+      handleSaveProgramsSectionAndFilters(nextPortal);
+    }
+  };
+
+  const updateProgramUiHeading = (
+    key: 'programs_kicker' | 'programs_heading' | 'programs_subheading',
+    langField: 'ar' | 'en' | 'th',
+    val: string
+  ) => {
+    const currEntry = portalData.settings.uiTexts?.[key] ||
+      DEFAULT_PORTAL_UI_TEXTS[key] || { ar: '', en: '', th: '', visible: true };
+    onUpdatePortalData({
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        uiTexts: {
+          ...(portalData.settings.uiTexts || {}),
+          [key]: { ...currEntry, [langField]: val },
+        },
+      },
+    });
   };
 
   const handleMoveProgramOrder = async (progId: string, dir: -1 | 1) => {
@@ -354,10 +488,23 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     req: ProgramRequestRecord,
     status: 'approved' | 'rejected'
   ) => {
+    const linkedCard = portalPrograms.find((p) => p.id === req.targetProgramCardId);
     const chosenProgId =
-      reqTargetProgMap[req.requestId] || req.targetProgramId || programs[0]?.id || '';
+      reqTargetProgMap[req.requestId] ||
+      req.targetProgramId ||
+      linkedCard?.targetProgramId ||
+      programs[0]?.id ||
+      '';
     const chosenProgName =
       programs.find((p) => p.id === chosenProgId)?.name || req.targetProgramTitle;
+    const progClassrooms = courseClassrooms.filter((c) => c.programId === chosenProgId);
+    const chosenClsId =
+      reqTargetClsMap[req.requestId] ??
+      req.targetClassroomId ??
+      linkedCard?.targetClassroomId ??
+      (progClassrooms.find((c) => c.isDefault)?.id || progClassrooms[0]?.id || '');
+    const chosenClsName =
+      progClassrooms.find((c) => c.id === chosenClsId)?.name || req.targetClassroomName || '';
 
     if (status === 'approved' && !chosenProgId) {
       setBanner({
@@ -377,6 +524,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         status,
         targetProgramId: chosenProgId,
         targetProgramName: chosenProgName,
+        targetClassroomId: chosenClsId,
+        targetClassroomName: chosenClsName,
         notifyStudentTelegram: true,
       });
       setBanner({ success: res.success, text: res.message });
@@ -735,6 +884,262 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       {/* TAB 3: UNIFIED PROGRAM MANAGEMENT & MARKETING */}
       {tab === 'programMarketing' && (
         <div className="space-y-5">
+          {/* Unified Headings & Filter Tabs Controller */}
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  عناوين قسم البرامج وأزرار التصنيف (المتجر + الصفحة العامة)
+                </h4>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  تحكم في العناوين الرئيسية والنصوص وأزرار التصفية (عن بُعد مباشر / حضوري / مجاني / عروض...) لتظهر بشكل متطابق في الصفحة العامة والمتجر.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleSaveProgramsSectionAndFilters()}
+                className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>حفظ العناوين والأقسام</span>
+              </button>
+            </div>
+
+            {/* Section Titles Editor */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(['programs_kicker', 'programs_heading', 'programs_subheading'] as const).map((uKey) => {
+                const labelMap: Record<typeof uKey, string> = {
+                  programs_kicker: 'العنوان التمهيدي الصغير (Kicker)',
+                  programs_heading: 'العنوان الرئيسي لقسم البرامج',
+                  programs_subheading: 'النص الوصفي تحت العنوان',
+                };
+                const entry = portalData.settings.uiTexts?.[uKey] ||
+                  DEFAULT_PORTAL_UI_TEXTS[uKey] || { ar: '', en: '', th: '' };
+                return (
+                  <div key={uKey} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <div className="text-xs font-extrabold text-slate-800">{labelMap[uKey]}</div>
+                    <input
+                      value={entry.ar}
+                      onChange={(e) => updateProgramUiHeading(uKey, 'ar', e.target.value)}
+                      placeholder="النص العربي"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        dir="ltr"
+                        value={entry.en}
+                        onChange={(e) => updateProgramUiHeading(uKey, 'en', e.target.value)}
+                        placeholder="English"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px]"
+                      />
+                      <input
+                        value={entry.th}
+                        onChange={(e) => updateProgramUiHeading(uKey, 'th', e.target.value)}
+                        placeholder="ภาษาไทย"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px]"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Filter Tabs Manager */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="text-xs font-extrabold text-slate-900">
+                  أزرار تصفية البرامج الظاهرة للزائر
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  يمكنك إخفاء أو حذف أو إضافة أي زر (وسيظهر فوراً في الصفحة العامة والمتجر)
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {filterTabsList.map((ft, fIdx) => (
+                  <div
+                    key={ft.id}
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5"
+                  >
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={ft.enabled !== false}
+                        onChange={(e) =>
+                          updateProgramFilterTabs(
+                            filterTabsList.map((x) =>
+                              x.id === ft.id ? { ...x, enabled: e.target.checked } : x
+                            )
+                          )
+                        }
+                      />
+                      <span className="text-[11px] text-slate-500">ظاهر</span>
+                    </label>
+                    <input
+                      value={ft.label}
+                      onChange={(e) =>
+                        updateProgramFilterTabs(
+                          filterTabsList.map((x) =>
+                            x.id === ft.id ? { ...x, label: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="عربي"
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold w-32"
+                    />
+                    <input
+                      dir="ltr"
+                      value={ft.labelEn || ''}
+                      onChange={(e) =>
+                        updateProgramFilterTabs(
+                          filterTabsList.map((x) =>
+                            x.id === ft.id ? { ...x, labelEn: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="English"
+                      className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] w-28"
+                    />
+                    <input
+                      value={ft.labelTh || ''}
+                      onChange={(e) =>
+                        updateProgramFilterTabs(
+                          filterTabsList.map((x) =>
+                            x.id === ft.id ? { ...x, labelTh: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="ภาษาไทย"
+                      className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] w-28"
+                    />
+                    <select
+                      disabled={ft.id === 'all'}
+                      value={ft.rule}
+                      onChange={(e) =>
+                        updateProgramFilterTabs(
+                          filterTabsList.map((x) =>
+                            x.id === ft.id
+                              ? { ...x, rule: e.target.value as PortalProgramFilterRule }
+                              : x
+                          )
+                        )
+                      }
+                      className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-bold"
+                    >
+                      {ft.id === 'all' && <option value="all">الكل (تلقائي)</option>}
+                      <option value="online_live">تلقائي: عن بُعد مباشر</option>
+                      <option value="in_person">تلقائي: حضوري</option>
+                      <option value="recorded">تلقائي: مسجل</option>
+                      <option value="free">تلقائي: مجاني</option>
+                      <option value="offers">تلقائي: عروض (سعر مخفّض)</option>
+                      <option value="custom">مخصص (ربط يدوي من داخل البرنامج)</option>
+                    </select>
+                    <div className="flex items-center gap-1 mr-auto">
+                      <button
+                        type="button"
+                        disabled={fIdx === 0}
+                        onClick={() => {
+                          const copy = [...filterTabsList];
+                          [copy[fIdx - 1], copy[fIdx]] = [copy[fIdx], copy[fIdx - 1]];
+                          updateProgramFilterTabs(copy);
+                        }}
+                        className="p-1 rounded border border-slate-200 disabled:opacity-30 cursor-pointer"
+                        title="تقديم"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={fIdx === filterTabsList.length - 1}
+                        onClick={() => {
+                          const copy = [...filterTabsList];
+                          [copy[fIdx + 1], copy[fIdx]] = [copy[fIdx], copy[fIdx + 1]];
+                          updateProgramFilterTabs(copy);
+                        }}
+                        className="p-1 rounded border border-slate-200 disabled:opacity-30 cursor-pointer"
+                        title="تأخير"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                      {ft.id !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateProgramFilterTabs(filterTabsList.filter((x) => x.id !== ft.id))
+                          }
+                          className="p-1 rounded border border-slate-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                          title="حذف الزر"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Add new Filter Tab row */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
+                <input
+                  value={newFilterTabLabel}
+                  onChange={(e) => setNewFilterTabLabel(e.target.value)}
+                  placeholder="اسم زر جديد (مثلاً: دبلومات / إجازة)"
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold w-48"
+                />
+                <input
+                  dir="ltr"
+                  value={newFilterTabLabelEn}
+                  onChange={(e) => setNewFilterTabLabelEn(e.target.value)}
+                  placeholder="EN (optional)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs w-28"
+                />
+                <input
+                  value={newFilterTabLabelTh}
+                  onChange={(e) => setNewFilterTabLabelTh(e.target.value)}
+                  placeholder="TH (optional)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs w-28"
+                />
+                <select
+                  value={newFilterTabRule}
+                  onChange={(e) => setNewFilterTabRule(e.target.value as PortalProgramFilterRule)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold"
+                >
+                  <option value="custom">مخصص (تحدده لكل برنامج)</option>
+                  <option value="free">تلقائي: مجاني</option>
+                  <option value="offers">تلقائي: عروض</option>
+                  <option value="online_live">تلقائي: عن بُعد مباشر</option>
+                  <option value="in_person">تلقائي: حضوري</option>
+                  <option value="recorded">تلقائي: مسجل</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleanLabel = newFilterTabLabel.trim();
+                    if (!cleanLabel) return;
+                    const newTab: PortalProgramFilterTab = {
+                      id: `ftab_${Date.now().toString().slice(-5)}`,
+                      label: cleanLabel,
+                      labelEn: newFilterTabLabelEn.trim() || undefined,
+                      labelTh: newFilterTabLabelTh.trim() || undefined,
+                      rule: newFilterTabRule,
+                      enabled: true,
+                      sortOrder: filterTabsList.length + 1,
+                    };
+                    updateProgramFilterTabs([...filterTabsList, newTab]);
+                    setNewFilterTabLabel('');
+                    setNewFilterTabLabelEn('');
+                    setNewFilterTabLabelTh('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة قسم تصفية</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
@@ -742,7 +1147,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   إدارة البرامج التدريبية الموحّدة (المتجر + الصفحة العامة)
                 </h4>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  مكان واحد لإضافة وتعديل جميع البرامج التدريبية؛ يمكنك التحكم بعرض كل برنامج في الصفحة العامة وفي المتجر، مع السعر والمقاعد والأدوات المقترحة.
+                  مكان واحد لإضافة وتعديل جميع البرامج التدريبية؛ مع لون البطاقة ونص الشارة وربط الفصل وحساب المقاعد تلقائياً.
                 </p>
               </div>
               <button
@@ -750,6 +1155,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 onClick={() => {
                   setIsAddingNewProg(true);
                   setSyllabusDraft('');
+                  setPriceInputDraft('0');
+                  setComparePriceDraft('');
                   setEditingProgCard({
                     id: `prog_card_${Date.now().toString().slice(-5)}`,
                     section: 'programs',
@@ -762,17 +1169,22 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     sortOrder: portalPrograms.length + 1,
                     showOnHome: true,
                     showInStore: true,
+                    cardColorTheme: 'white',
                     price: 0,
                     compareAtPrice: null,
                     format: 'online_live',
                     duration: '4 أسابيع',
+                    durationValue: '4',
+                    durationUnit: 'weeks',
                     startDate: 'تسجيل مفتوح',
                     instructor: '',
                     seatsTotal: 30,
-                    seatsLeft: 25,
+                    seatsLeft: 30,
+                    showSeats: true,
+                    filterTabIds: [],
                     syllabus: [],
                     recommendedProductIds: [],
-                    actionType: 'open_register',
+                    actionType: 'open_program_request',
                   });
                 }}
                 className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
@@ -788,11 +1200,32 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 const showOnHome = prog.showOnHome !== false;
                 const priceVal = Number(prog.price) || 0;
                 const linkedProgName = programs.find((p) => p.id === prog.targetProgramId)?.name;
+                const linkedClsName =
+                  courseClassrooms.find((c) => c.id === prog.targetClassroomId)?.name ||
+                  prog.targetClassroomName;
+                const activeCount = prog.targetProgramId
+                  ? countActiveStudentsInClassroom(prog.targetProgramId, prog.targetClassroomId)
+                  : 0;
+                const liveSeatsLeft =
+                  prog.targetProgramId && prog.seatsTotal !== undefined
+                    ? Math.max(0, Number(prog.seatsTotal) - activeCount)
+                    : prog.seatsLeft;
+                const colorInfo =
+                  PORTAL_PROGRAM_CARD_COLOR_STYLES[prog.cardColorTheme || 'white'] ||
+                  PORTAL_PROGRAM_CARD_COLOR_STYLES.white;
                 return (
                   <div key={prog.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1.5 min-w-0">
-                        <div className="text-sm font-extrabold text-slate-900">{prog.title || 'برنامج بدون عنوان'}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`w-3.5 h-3.5 rounded-full border shrink-0 ${colorInfo.swatch}`} title={colorInfo.label} />
+                          <span className="text-sm font-extrabold text-slate-900">{prog.title || 'برنامج بدون عنوان'}</span>
+                          {prog.badgeText && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                              {prog.badgeText}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -808,6 +1241,11 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           >
                             {showInStore ? 'بالمتجر' : 'مخفي من المتجر'}
                           </span>
+                          {prog.showSeats === false && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200 text-slate-700">
+                              المقاعد مخفية
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
                           <span className="font-bold text-emerald-800 tabular-nums">
@@ -815,16 +1253,22 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           </span>
                           <span>·</span>
                           <span>{FORMAT_LABELS[prog.format || 'online_live']}</span>
-                          {prog.seatsLeft !== undefined && (
+                          <span>·</span>
+                          <span>{formatProgramDurationByLang(prog, 'ar', 'مدة مرنة')}</span>
+                          {liveSeatsLeft !== undefined && (
                             <>
                               <span>·</span>
-                              <span className="tabular-nums">المقاعد المتبقية: {prog.seatsLeft}</span>
+                              <span className="tabular-nums">
+                                المتاح: {liveSeatsLeft} / {prog.seatsTotal ?? liveSeatsLeft}
+                              </span>
                             </>
                           )}
                         </div>
                         {linkedProgName && (
                           <div className="text-[11px] font-bold text-indigo-700">
-                            مربوط بمجموعة الجدول: {linkedProgName}
+                            مربوط بـ: {linkedProgName}
+                            {linkedClsName ? ` — فصل: ${linkedClsName}` : ''}
+                            {registrants.length > 0 ? ` (${activeCount} طالب مفعّل)` : ''}
                           </div>
                         )}
                       </div>
@@ -857,14 +1301,21 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                             onClick={() => {
                               setIsAddingNewProg(false);
                               setSyllabusDraft((prog.syllabus || []).join('\n'));
+                              setPriceInputDraft(String(prog.price ?? 0));
+                              setComparePriceDraft(prog.compareAtPrice ? String(prog.compareAtPrice) : '');
                               setEditingProgCard({
                                 ...prog,
                                 showOnHome: prog.showOnHome !== false,
                                 showInStore: prog.showInStore !== false,
+                                showSeats: prog.showSeats !== false,
+                                cardColorTheme: prog.cardColorTheme || 'white',
                                 price: prog.price ?? 0,
                                 format: prog.format || 'online_live',
+                                durationUnit: prog.durationUnit || 'weeks',
+                                durationValue: prog.durationValue || '',
                                 seatsTotal: prog.seatsTotal ?? 30,
                                 seatsLeft: prog.seatsLeft ?? 15,
+                                filterTabIds: prog.filterTabIds || [],
                                 recommendedProductIds: prog.recommendedProductIds || [],
                               });
                             }}
@@ -910,15 +1361,15 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
             </div>
           </div>
 
-          {/* Store Program Enrollments (from طلبات_البرامج where source==='store') */}
+          {/* Program Enrollment Requests (طلبات_البرامج) */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-extrabold text-slate-900">
-                  طلبات التسجيل في البرامج الواردة من المتجر
+                  طلبات الالتحاق بالبرامج (طلبات_البرامج)
                 </h4>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  عند اعتماد طلب من طالب جديد لا يملك ID مسبقاً، يُنشئ النظام له رقم ID تلقائياً ويفعّله على البرنامج المختار.
+                  عند الاعتماد يُنقل المشترك تلقائياً إلى البرنامج والفصل المحددين في ID registrants وتصله رسالة تيليغرام بالقبول.
                 </p>
               </div>
               <button
@@ -933,12 +1384,23 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
             {storeProgramRequests.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">
-                لا توجد طلبات التحاق برامج واردة من واجهة المتجر بعد.
+                لا توجد طلبات التحاق برامج مسجلة بعد.
               </p>
             ) : (
               <div className="space-y-3">
                 {storeProgramRequests.map((req) => {
-                  const chosenProg = reqTargetProgMap[req.requestId] ?? req.targetProgramId ?? (programs[0]?.id || '');
+                  const linkedCard = portalPrograms.find((p) => p.id === req.targetProgramCardId);
+                  const chosenProg =
+                    reqTargetProgMap[req.requestId] ??
+                    req.targetProgramId ??
+                    linkedCard?.targetProgramId ??
+                    (programs[0]?.id || '');
+                  const progClassrooms = courseClassrooms.filter((c) => c.programId === chosenProg);
+                  const chosenCls =
+                    reqTargetClsMap[req.requestId] ??
+                    req.targetClassroomId ??
+                    linkedCard?.targetClassroomId ??
+                    (progClassrooms.find((c) => c.isDefault)?.id || progClassrooms[0]?.id || '');
                   return (
                     <div
                       key={req.requestId}
@@ -965,15 +1427,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           </div>
                           <div className="text-xs text-slate-600 flex flex-wrap gap-3">
                             <span>البرنامج: <strong>{req.targetProgramTitle}</strong></span>
-                            {req.phone && <span dir="ltr" className="font-mono">{req.phone}</span>}
-                            {req.pricePaid !== undefined && (
-                              <span className="font-bold text-emerald-800">
-                                {req.pricePaid > 0 ? `${req.pricePaid} ${currency}` : 'مجاني'}
-                                {req.paymentMethod === 'bank_transfer' ? ' · تحويل بنكي' : req.paymentMethod === 'cod' ? ' · عند الاستلام' : ''}
-                              </span>
-                            )}
-                            {req.bankReference && (
-                              <span className="text-amber-800 font-bold">مرجع الحوالة: {req.bankReference}</span>
+                            {req.studentNote && (
+                              <span className="text-slate-700">ملاحظة الطالب: {req.studentNote}</span>
                             )}
                           </div>
                         </div>
@@ -981,9 +1436,15 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                           <select
                             value={chosenProg}
-                            onChange={(e) =>
-                              setReqTargetProgMap((prev) => ({ ...prev, [req.requestId]: e.target.value }))
-                            }
+                            onChange={(e) => {
+                              const nextPid = e.target.value;
+                              setReqTargetProgMap((prev) => ({ ...prev, [req.requestId]: nextPid }));
+                              const nextClsList = courseClassrooms.filter((c) => c.programId === nextPid);
+                              setReqTargetClsMap((prev) => ({
+                                ...prev,
+                                [req.requestId]: nextClsList[0]?.id || '',
+                              }));
+                            }}
                             className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
                           >
                             {programs.map((p) => (
@@ -992,6 +1453,22 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               </option>
                             ))}
                           </select>
+                          {progClassrooms.length > 0 && (
+                            <select
+                              value={chosenCls}
+                              onChange={(e) =>
+                                setReqTargetClsMap((prev) => ({ ...prev, [req.requestId]: e.target.value }))
+                              }
+                              className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                            >
+                              <option value="">-- اختر الفصل --</option>
+                              {progClassrooms.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                           {req.status !== 'approved' && (
                             <button
                               type="button"
@@ -1020,7 +1497,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               onRefreshProgramRequests();
                             }}
                             className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-700 cursor-pointer"
-                            title="حذف الطلب"
+                            title="حذف الطلب (يتيح للطالب إعادة التقديم)"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1831,13 +2308,43 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">العنوان الفرعي / الشارة</label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    نص الشارة على البطاقة (مثل: مجاني / عرض خاص / مميز)
+                  </label>
                   <input
                     value={editingProgCard.badgeText || ''}
                     onChange={(e) => setEditingProgCard({ ...editingProgCard, badgeText: e.target.value })}
-                    placeholder="مثال: دخول فوري · المرحلة ١"
+                    placeholder="مثال: مجاني أو عرض خاص"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
                   />
+                </div>
+              </div>
+
+              {/* Card Color Theme Selector (Independent of Price) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                <label className="block text-xs font-bold text-slate-800">
+                  لون البطاقة (مستقل تماماً عن السعر)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {(Object.keys(PORTAL_PROGRAM_CARD_COLOR_STYLES) as PortalProgramCardColorTheme[]).map((themeKey) => {
+                    const st = PORTAL_PROGRAM_CARD_COLOR_STYLES[themeKey];
+                    const selected = (editingProgCard.cardColorTheme || 'white') === themeKey;
+                    return (
+                      <button
+                        key={themeKey}
+                        type="button"
+                        onClick={() => setEditingProgCard({ ...editingProgCard, cardColorTheme: themeKey })}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+                          selected
+                            ? 'border-emerald-700 bg-white ring-2 ring-emerald-600/30 text-slate-900'
+                            : 'border-slate-200 bg-white/80 text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        <span className={`w-3.5 h-3.5 rounded-full border ${st.swatch}`} />
+                        <span>{st.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1863,38 +2370,64 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 />
               </div>
 
+              {/* Price (Free Toggle + Flexible Keyboard Input), Compare Price, Format */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    سعر التسجيل ({currency}) (0 = مجاني)
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700">السعر ({currency})</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const isCurrentlyFree = (Number(normalizeDigits(priceInputDraft)) || 0) <= 0;
+                        const nextStr = isCurrentlyFree ? '250' : '0';
+                        setPriceInputDraft(nextStr);
+                        setEditingProgCard({ ...editingProgCard, price: Number(nextStr) });
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold cursor-pointer ${
+                        (Number(normalizeDigits(priceInputDraft)) || 0) <= 0
+                          ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {(Number(normalizeDigits(priceInputDraft)) || 0) <= 0 ? 'مجاني ✓' : 'تعيين كمجاني'}
+                    </button>
+                  </div>
                   <input
-                    type="number"
-                    min="0"
-                    value={editingProgCard.price ?? 0}
-                    onChange={(e) =>
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={priceInputDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPriceInputDraft(raw);
+                      const cleaned = normalizeDigits(raw).replace(/[^0-9.]/g, '');
                       setEditingProgCard({
                         ...editingProgCard,
-                        price: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                        price: cleaned ? Math.max(0, Number(cleaned) || 0) : 0,
+                      });
+                    }}
+                    placeholder="0 أو أي مبلغ مثل 15000"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono tabular-nums focus:bg-white"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">سعر قبل الخصم</label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">سعر قبل الخصم (لإظهاره ضمن العروض)</label>
                   <input
-                    type="number"
-                    min="0"
-                    value={editingProgCard.compareAtPrice || ''}
-                    onChange={(e) =>
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={comparePriceDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setComparePriceDraft(raw);
+                      const cleaned = normalizeDigits(raw).replace(/[^0-9.]/g, '');
                       setEditingProgCard({
                         ...editingProgCard,
-                        compareAtPrice: e.target.value ? Math.max(0, Number(e.target.value) || 0) : null,
-                      })
-                    }
+                        compareAtPrice: cleaned ? Math.max(0, Number(cleaned) || 0) : null,
+                      });
+                    }}
                     placeholder="اختياري"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono tabular-nums focus:bg-white"
                   />
                 </div>
                 <div>
@@ -1916,7 +2449,59 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Program + Classroom Linking + Instructor */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">البرنامج الدراسي (عند القبول)</label>
+                  <select
+                    value={editingProgCard.targetProgramId || ''}
+                    onChange={(e) => {
+                      const nextPid = e.target.value;
+                      const progCls = courseClassrooms.filter((c) => c.programId === nextPid);
+                      const firstCls = progCls.find((c) => c.isDefault) || progCls[0];
+                      setEditingProgCard({
+                        ...editingProgCard,
+                        targetProgramId: nextPid,
+                        targetClassroomId: firstCls?.id || '',
+                        targetClassroomName: firstCls?.name || '',
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                  >
+                    <option value="">-- اختر البرنامج --</option>
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">الفصل المرتبط (يدخل الطالب إليه تلقائياً)</label>
+                  <select
+                    disabled={!editingProgCard.targetProgramId}
+                    value={editingProgCard.targetClassroomId || ''}
+                    onChange={(e) => {
+                      const clsId = e.target.value;
+                      const clsObj = courseClassrooms.find((c) => c.id === clsId);
+                      setEditingProgCard({
+                        ...editingProgCard,
+                        targetClassroomId: clsId,
+                        targetClassroomName: clsObj?.name || '',
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold disabled:opacity-50"
+                  >
+                    <option value="">-- كل الفصول / بدون تحديد فصل --</option>
+                    {courseClassrooms
+                      .filter((c) => c.programId === editingProgCard.targetProgramId)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">اسم المدرب / المشرف</label>
                   <input
@@ -1927,36 +2512,39 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">الربط بمجموعة الجدول اليومي</label>
-                  <select
-                    value={editingProgCard.targetProgramId || ''}
-                    onChange={(e) =>
-                      setEditingProgCard({ ...editingProgCard, targetProgramId: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                  >
-                    <option value="">-- اختر مجموعة البرنامج عند القبول --</option>
-                    {programs.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {/* Duration (Value + Days/Weeks/Months) + Start Date + Seats linked to Classroom */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">المدة</label>
-                  <input
-                    value={editingProgCard.duration || ''}
-                    onChange={(e) =>
-                      setEditingProgCard({ ...editingProgCard, duration: e.target.value })
-                    }
-                    placeholder="4 أسابيع"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      value={editingProgCard.durationValue || ''}
+                      onChange={(e) =>
+                        setEditingProgCard({ ...editingProgCard, durationValue: e.target.value })
+                      }
+                      placeholder="مثال: 4"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono tabular-nums"
+                    />
+                    <select
+                      value={editingProgCard.durationUnit || 'weeks'}
+                      onChange={(e) =>
+                        setEditingProgCard({
+                          ...editingProgCard,
+                          durationUnit: e.target.value as PortalProgramDurationUnit,
+                        })
+                      }
+                      className="w-full px-2 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                    >
+                      <option value="days">أيام</option>
+                      <option value="weeks">أسابيع</option>
+                      <option value="months">شهور</option>
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">تاريخ البدء</label>
@@ -1970,36 +2558,92 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">إجمالي المقاعد</label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700">إجمالي مقاعد الفصل</label>
+                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingProgCard.showSeats !== false}
+                        onChange={(e) =>
+                          setEditingProgCard({ ...editingProgCard, showSeats: e.target.checked })
+                        }
+                      />
+                      <span>إظهار بالبطاقة</span>
+                    </label>
+                  </div>
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
                     value={editingProgCard.seatsTotal ?? 30}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const clean = normalizeDigits(e.target.value).replace(/[^0-9]/g, '');
                       setEditingProgCard({
                         ...editingProgCard,
-                        seatsTotal: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                        seatsTotal: clean ? Math.max(0, Number(clean) || 0) : 0,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono tabular-nums"
                   />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">المقاعد المتبقية</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={editingProgCard.seatsLeft ?? 15}
-                    onChange={(e) =>
-                      setEditingProgCard({
-                        ...editingProgCard,
-                        seatsLeft: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
-                  />
+                  {editingProgCard.targetProgramId && (
+                    <div className="mt-1 text-[11px] font-bold text-emerald-800">
+                      المفعّلون حالياً بالفصل:{' '}
+                      {countActiveStudentsInClassroom(
+                        editingProgCard.targetProgramId,
+                        editingProgCard.targetClassroomId
+                      )}{' '}
+                      · المتبقي:{' '}
+                      {Math.max(
+                        0,
+                        (editingProgCard.seatsTotal ?? 0) -
+                          countActiveStudentsInClassroom(
+                            editingProgCard.targetProgramId,
+                            editingProgCard.targetClassroomId
+                          )
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
+
+              {/* Filter Tabs Assignment */}
+              {filterTabsList.some((ft) => ft.id !== 'all') && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800">
+                    ربط البرنامج بأزرار التصفية / الأقسام (اختياري)
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {filterTabsList
+                      .filter((ft) => ft.id !== 'all')
+                      .map((ft) => {
+                        const selectedIds = editingProgCard.filterTabIds || [];
+                        const checked = selectedIds.includes(ft.id);
+                        return (
+                          <label
+                            key={ft.id}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                              checked
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                                : 'border-slate-200 bg-white text-slate-600'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const nextIds = e.target.checked
+                                  ? [...selectedIds, ft.id]
+                                  : selectedIds.filter((x) => x !== ft.id);
+                                setEditingProgCard({ ...editingProgCard, filterTabIds: nextIds });
+                              }}
+                            />
+                            <span>{ft.label}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">محاور البرنامج (كل محور في سطر)</label>

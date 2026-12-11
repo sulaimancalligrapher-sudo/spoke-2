@@ -229,7 +229,8 @@ export const StudentBagDownloadPortal: React.FC<StudentBagDownloadPortalProps> =
       r.catchGame.length +
       r.video.length +
       r.corrections.length +
-      r.attendance.length
+      r.attendance.length +
+      (r.liveBroadcast?.length || 0)
     );
   }, [bagPayload]);
 

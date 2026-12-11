@@ -107,6 +107,7 @@ export type TelegramTemplateKey =
   | 'student_id_not_found'
   | 'student_disabled'
   | 'student_stage_transfer'
+  | 'student_program_request_received'
   | 'student_program_approved'
   | 'student_video_correction'
   | 'student_marking_image'
@@ -191,6 +192,21 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     ],
     defaultText:
       '<b>تهانينا يا {studentName}!</b>\nتم قبولك وتحويل حسابك إلى: <b>{programName}</b>.\nيمكنك الآن الدخول إلى صفحتك الخاصة لبدء التدريب.',
+  },
+  {
+    key: 'student_program_request_received',
+    audience: 'student',
+    labelAr: 'تأكيد استلام طلب الالتحاق ببرنامج',
+    descriptionAr: 'تُرسل للطالب المشترك فور إرسال طلبه للانضمام إلى برنامج تدريبي (قيد الانتظار).',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم الطالب' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{programName}', label: 'اسم البرنامج' },
+      { token: '{requestId}', label: 'رقم الطلب' },
+    ],
+    defaultText:
+      '📩 <b>تم استلام طلب التحاقك بنجاح</b>\nمرحباً يا {studentName}، تم استلام طلبك للانضمام إلى برنامج: <b>{programName}</b> (رقم الطلب: <code>{requestId}</code>).\nطلبك الآن <b>قيد الانتظار والمراجعة</b> وسنتواصل معك قريباً بإذن الله.',
   },
   {
     key: 'student_program_approved',
@@ -529,6 +545,10 @@ export const DEFAULT_STUDENT_TG_TRANSLATIONS: Partial<
   student_stage_transfer: {
     th: '<b>ขอแสดงความยินดีคุณ {studentName}!</b>\nคุณได้รับการอนุมัติและย้ายเข้าสู่หลักสูตร: <b>{programName}</b> เรียบร้อยแล้ว\nสามารถเข้าสู่หน้าส่วนตัวเพื่อเริ่มฝึกฝนได้ทันที',
     en: '<b>Congratulations, {studentName}!</b>\nYou have been approved and transferred to: <b>{programName}</b>.\nYou can now sign in to your page and start training.',
+  },
+  student_program_request_received: {
+    th: '📩 <b>ได้รับคำขอสมัครเรียนของคุณแล้ว</b>\nสวัสดีคุณ {studentName} เราได้รับคำขอเข้าร่วมหลักสูตร <b>{programName}</b> (รหัสคำขอ: <code>{requestId}</code>) เรียบร้อยแล้ว\nขณะนี้อยู่ระหว่าง <b>รอการตรวจสอบ</b> และจะติดต่อกลับโดยเร็ว',
+    en: '📩 <b>Enrollment Request Received</b>\nHello {studentName}, we received your request to join <b>{programName}</b> (Ref: <code>{requestId}</code>).\nYour request is currently <b>pending review</b> and we will contact you soon.',
   },
   student_program_approved: {
     th: '<b>ขอแสดงความยินดีคุณ {studentName}!</b>\nคำขอเข้าร่วมหลักสูตรของคุณได้รับการอนุมัติแล้ว: <b>{programName}</b> (ID: <code>{studentId}</code>)\nเข้าสู่ระบบเพื่อเริ่มเรียนได้ทันที',

@@ -45,6 +45,7 @@ import {
   RegistrationQuestionType,
   RegistrationSubmissionRecord,
   StorePublicData,
+  StudentRegistrant,
 } from '../types';
 import { StoreAdminManager } from './store/StoreAdminManager';
 import { getLocalStoreData, saveLocalStoreData } from '../utils/storeSheets';
@@ -66,7 +67,7 @@ import {
   updateProgramRequestStatusInSheets,
 } from '../utils/portalSheets';
 import { getDirectImageUrl } from '../utils/mediaUrl';
-import { sanitizeExternalUrl } from '../utils/googleSheets';
+import { fetchIDRegistrantsDetailed, sanitizeExternalUrl } from '../utils/googleSheets';
 import { translateBatchWithAI, translateSingleWithAI } from '../utils/translations';
 
 interface PortalAdminManagerProps {
@@ -185,6 +186,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   const [reqNotesMap, setReqNotesMap] = useState<Record<string, string>>({});
   const [processingReqId, setProcessingReqId] = useState<string | null>(null);
   const [confirmDeleteReqId, setConfirmDeleteReqId] = useState<string | null>(null);
+  const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
 
   const getClassroomsForProg = (progId?: string) =>
     courseClassrooms.filter((c) => c.programId === progId);
@@ -258,9 +260,19 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     }
   };
 
+  const loadRegistrants = async () => {
+    try {
+      const res = await fetchIDRegistrantsDetailed(webhookUrl);
+      if (Array.isArray(res.registrants)) {
+        setRegistrants(res.registrants);
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     loadSubmissions();
     loadProgramRequests();
+    loadRegistrants();
   }, [webhookUrl]);
 
   const handleSavePortal = async (overrideData?: PortalPublicData) => {
@@ -884,9 +896,13 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     req: ProgramRequestRecord,
     nextStatus: ProgramRequestStatus
   ) => {
+    const linkedCard = (portalData.items || []).find(
+      (it) => it.section === 'programs' && it.id === req.targetProgramCardId
+    );
     const chosenProgId =
       reqTargetMap[req.requestId] ||
       req.targetProgramId ||
+      linkedCard?.targetProgramId ||
       programs.find((p) => p.id !== portalData.settings.stage1DefaultProgramId)?.id ||
       programs[0]?.id ||
       '';
@@ -897,6 +913,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     const chosenClsId =
       reqClassroomMap[req.requestId] ||
       req.targetClassroomId ||
+      linkedCard?.targetClassroomId ||
       defaultCls?.id ||
       '';
     const clsObj = progClassrooms.find((c) => c.id === chosenClsId);
@@ -927,7 +944,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
           : res.message,
       });
 
-      await Promise.all([loadProgramRequests(), loadSubmissions()]);
+      await Promise.all([loadProgramRequests(), loadSubmissions(), loadRegistrants()]);
       if (onRefreshRegistrants) onRefreshRegistrants();
     } finally {
       setProcessingReqId(null);
@@ -3490,9 +3507,14 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
           portalData={portalData}
           onUpdatePortalData={onUpdatePortalData}
           programs={programs}
+          courseClassrooms={courseClassrooms}
+          registrants={registrants}
           programRequests={programRequests}
           onRefreshProgramRequests={loadProgramRequests}
-          onRefreshRegistrants={onRefreshRegistrants}
+          onRefreshRegistrants={() => {
+            loadRegistrants();
+            onRefreshRegistrants?.();
+          }}
           webhookUrl={webhookUrl}
           geminiApiKey={geminiApiKey}
           onOpenStorePreview={onOpenStorePreview}

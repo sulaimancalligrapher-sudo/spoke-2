@@ -1,5 +1,8 @@
 import {
   PortalContentItem,
+  PortalProgramCardColorTheme,
+  PortalProgramDurationUnit,
+  PortalProgramFilterTab,
   PortalPublicData,
   PortalSectionConfig,
   PortalSettingsConfig,
@@ -62,6 +65,7 @@ export const PORTAL_UI_TEXT_METADATA: { key: string; group: string; isButton?: b
   { key: 'hero_step_3', group: 'القسم الترحيبي' },
   { key: 'about_heading', group: 'عن المؤسسة' },
   { key: 'about_subheading', group: 'عن المؤسسة' },
+  { key: 'programs_kicker', group: 'قسم البرامج' },
   { key: 'programs_heading', group: 'قسم البرامج' },
   { key: 'programs_subheading', group: 'قسم البرامج' },
   { key: 'programs_header_btn', group: 'قسم البرامج', isButton: true },
@@ -104,6 +108,12 @@ export const DEFAULT_PORTAL_UI_TEXTS: Record<string, PortalUiTextEntry> = {
     ar: 'مسار مترابط يجمع بين التعريف الأكاديمي والتأهيل التمهيدي ثم التدريب المتخصص',
     en: 'Structured educational path combining introductory onboarding and guided training',
     th: 'เส้นทางการเรียนรู้ที่เป็นระบบตั้งแต่ขั้นพื้นฐานจนถึงขั้นสูง',
+    visible: true,
+  },
+  programs_kicker: {
+    ar: 'البرامج والمسارات التدريبية',
+    en: 'Training Programs & Bundles',
+    th: 'หลักสูตรอบรมและแพ็กเกจ',
     visible: true,
   },
   programs_heading: { ar: 'البرامج والمسارات التدريبية', en: 'Training Programs & Tracks', th: 'หลักสูตรและแผนการฝึกอบรม', visible: true },
@@ -201,6 +211,106 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettingsConfig = {
   storeSlotNoteTh: 'เลือกชมอุปกรณ์คัดลายมือ เครื่องเขียน และหลักสูตรอบรมเฉพาะทางในร้านค้าของเรา',
   uiTexts: DEFAULT_PORTAL_UI_TEXTS,
   sections: DEFAULT_PORTAL_SECTIONS,
+  programFilterTabs: [
+    { id: 'all', label: 'الكل', labelEn: 'All', labelTh: 'ทั้งหมด', rule: 'all', enabled: true, sortOrder: 1 },
+    { id: 'online_live', label: 'عن بُعد مباشر', labelEn: 'Live Online', labelTh: 'เรียนสดออนไลน์', rule: 'online_live', enabled: true, sortOrder: 2 },
+    { id: 'in_person', label: 'حضوري', labelEn: 'In-Person', labelTh: 'เรียนในสถานที่', rule: 'in_person', enabled: true, sortOrder: 3 },
+    { id: 'recorded', label: 'مسجل', labelEn: 'Recorded', labelTh: 'วิดีโอบันทึก', rule: 'recorded', enabled: true, sortOrder: 4 },
+    { id: 'free', label: 'مجاني', labelEn: 'Free', labelTh: 'ฟรี', rule: 'free', enabled: true, sortOrder: 5 },
+    { id: 'offers', label: 'عروض', labelEn: 'Offers', labelTh: 'โปรโมชัน', rule: 'offers', enabled: true, sortOrder: 6 },
+  ],
+};
+
+export const DEFAULT_PROGRAM_FILTER_TABS: PortalProgramFilterTab[] = [
+  { id: 'all', label: 'الكل', labelEn: 'All', labelTh: 'ทั้งหมด', rule: 'all', enabled: true, sortOrder: 1 },
+  { id: 'online_live', label: 'عن بُعد مباشر', labelEn: 'Live Online', labelTh: 'เรียนสดออนไลน์', rule: 'online_live', enabled: true, sortOrder: 2 },
+  { id: 'in_person', label: 'حضوري', labelEn: 'In-Person', labelTh: 'เรียนในสถานที่', rule: 'in_person', enabled: true, sortOrder: 3 },
+  { id: 'recorded', label: 'مسجل', labelEn: 'Recorded', labelTh: 'วิดีโอบันทึก', rule: 'recorded', enabled: true, sortOrder: 4 },
+  { id: 'free', label: 'مجاني', labelEn: 'Free', labelTh: 'ฟรี', rule: 'free', enabled: true, sortOrder: 5 },
+  { id: 'offers', label: 'عروض', labelEn: 'Offers', labelTh: 'โปรโมชัน', rule: 'offers', enabled: true, sortOrder: 6 },
+];
+
+export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
+  PortalProgramCardColorTheme,
+  {
+    label: string;
+    swatch: string;
+    card: string;
+    title: string;
+    desc: string;
+    meta: string;
+    badge: string;
+    price: string;
+    comparePrice: string;
+    divider: string;
+    button: string;
+  }
+> = {
+  white: {
+    label: 'أبيض كلاسيكي (افتراضي)',
+    swatch: 'bg-white border-slate-300',
+    card: 'bg-white text-slate-900 border-slate-200 hover:border-emerald-300',
+    title: 'text-slate-900',
+    desc: 'text-slate-600',
+    meta: 'text-slate-600',
+    badge: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    price: 'text-emerald-900',
+    comparePrice: 'text-slate-400',
+    divider: 'border-slate-100',
+    button: 'bg-slate-900 hover:bg-emerald-800 text-white',
+  },
+  emerald: {
+    label: 'أخضر زمردي داكن',
+    swatch: 'bg-emerald-950 border-emerald-800',
+    card: 'bg-emerald-950 text-white border-emerald-900 hover:border-amber-400/60',
+    title: 'text-white',
+    desc: 'text-emerald-100/90',
+    meta: 'text-emerald-200/90',
+    badge: 'bg-emerald-800/90 text-amber-200 border-emerald-700',
+    price: 'text-amber-300',
+    comparePrice: 'text-emerald-300/60',
+    divider: 'border-emerald-800/80',
+    button: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+  },
+  blue: {
+    label: 'أزرق أكاديمي',
+    swatch: 'bg-sky-50 border-sky-300',
+    card: 'bg-sky-50/85 text-slate-900 border-sky-200 hover:border-sky-400',
+    title: 'text-sky-950',
+    desc: 'text-slate-700',
+    meta: 'text-sky-900/80',
+    badge: 'bg-sky-600 text-white border-sky-700',
+    price: 'text-sky-900',
+    comparePrice: 'text-slate-400',
+    divider: 'border-sky-200/80',
+    button: 'bg-sky-800 hover:bg-sky-900 text-white',
+  },
+  amber: {
+    label: 'ذهبي دافئ (عروض)',
+    swatch: 'bg-amber-50 border-amber-300',
+    card: 'bg-amber-50/85 text-slate-900 border-amber-200 hover:border-amber-400',
+    title: 'text-amber-950',
+    desc: 'text-slate-700',
+    meta: 'text-amber-900/80',
+    badge: 'bg-amber-500 text-slate-950 border-amber-600',
+    price: 'text-amber-900',
+    comparePrice: 'text-slate-400',
+    divider: 'border-amber-200/80',
+    button: 'bg-amber-700 hover:bg-amber-800 text-white',
+  },
+  violet: {
+    label: 'بنفسجي راقٍ',
+    swatch: 'bg-violet-50 border-violet-300',
+    card: 'bg-violet-50/80 text-slate-900 border-violet-200 hover:border-violet-400',
+    title: 'text-violet-950',
+    desc: 'text-slate-700',
+    meta: 'text-violet-900/80',
+    badge: 'bg-violet-700 text-white border-violet-800',
+    price: 'text-violet-900',
+    comparePrice: 'text-slate-400',
+    divider: 'border-violet-200/80',
+    button: 'bg-violet-800 hover:bg-violet-900 text-white',
+  },
 };
 
 export const DEFAULT_PORTAL_ITEMS: PortalContentItem[] = [
@@ -562,6 +672,20 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       : { ...defEntry };
   });
 
+  const normalizedFilterTabs: PortalProgramFilterTab[] = Array.isArray(s.programFilterTabs) && s.programFilterTabs.length > 0
+    ? s.programFilterTabs
+        .map((t, idx) => ({
+          id: String(t.id || `ftab_${idx + 1}`),
+          label: String(t.label || '').trim() || 'قسم',
+          labelEn: t.labelEn ? String(t.labelEn).trim() : undefined,
+          labelTh: t.labelTh ? String(t.labelTh).trim() : undefined,
+          rule: t.rule || 'custom',
+          enabled: t.enabled !== false,
+          sortOrder: Number(t.sortOrder) || idx + 1,
+        }))
+        .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+    : DEFAULT_PROGRAM_FILTER_TABS.map((t) => ({ ...t }));
+
   const settings: PortalSettingsConfig = {
     ...DEFAULT_PORTAL_SETTINGS,
     ...s,
@@ -581,6 +705,7 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
     socialChannels: mergedChannels,
     uiTexts: mergedUiTexts,
     sections: mergedSections,
+    programFilterTabs: normalizedFilterTabs,
   };
 
   const rawItems = Array.isArray(raw?.items) ? raw.items : DEFAULT_PORTAL_ITEMS;
@@ -627,10 +752,13 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       actionType: it.actionType || defaultAction,
       slug: it.slug ? String(it.slug).trim() : undefined,
       targetProgramId: it.targetProgramId ? String(it.targetProgramId).trim() : undefined,
+      targetClassroomId: it.targetClassroomId ? String(it.targetClassroomId).trim() : undefined,
+      targetClassroomName: it.targetClassroomName ? String(it.targetClassroomName).trim() : undefined,
       enabled: it.enabled !== false,
       sortOrder: Number(it.sortOrder) || idx + 1,
       showOnHome: it.showOnHome !== undefined ? Boolean(it.showOnHome) : undefined,
       showInStore: it.showInStore !== undefined ? Boolean(it.showInStore) : undefined,
+      cardColorTheme: it.cardColorTheme || undefined,
       price: it.price !== undefined && it.price !== null ? Math.max(0, Number(it.price) || 0) : undefined,
       compareAtPrice:
         it.compareAtPrice !== undefined && it.compareAtPrice !== null && Number(it.compareAtPrice) > 0
@@ -640,6 +768,8 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       duration: it.duration ? String(it.duration).trim() : undefined,
       durationEn: it.durationEn ? String(it.durationEn).trim() : undefined,
       durationTh: it.durationTh ? String(it.durationTh).trim() : undefined,
+      durationValue: it.durationValue ? String(it.durationValue).trim() : undefined,
+      durationUnit: it.durationUnit || undefined,
       startDate: it.startDate ? String(it.startDate).trim() : undefined,
       startDateEn: it.startDateEn ? String(it.startDateEn).trim() : undefined,
       startDateTh: it.startDateTh ? String(it.startDateTh).trim() : undefined,
@@ -650,6 +780,10 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
         it.seatsTotal !== undefined && it.seatsTotal !== null ? Math.max(0, Number(it.seatsTotal) || 0) : undefined,
       seatsLeft:
         it.seatsLeft !== undefined && it.seatsLeft !== null ? Math.max(0, Number(it.seatsLeft) || 0) : undefined,
+      showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
+      filterTabIds: Array.isArray(it.filterTabIds)
+        ? it.filterTabIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : undefined,
       syllabus: Array.isArray(it.syllabus) ? it.syllabus.map((x) => String(x || '').trim()).filter(Boolean) : undefined,
       syllabusEn: Array.isArray(it.syllabusEn) ? it.syllabusEn.map((x) => String(x || '').trim()).filter(Boolean) : undefined,
       syllabusTh: Array.isArray(it.syllabusTh) ? it.syllabusTh.map((x) => String(x || '').trim()).filter(Boolean) : undefined,
@@ -661,6 +795,92 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
   items.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
 
   return { settings, items };
+}
+
+export function getEffectiveProgramFilterTabs(
+  settings?: PortalSettingsConfig | null
+): PortalProgramFilterTab[] {
+  const raw =
+    settings?.programFilterTabs && settings.programFilterTabs.length > 0
+      ? settings.programFilterTabs
+      : DEFAULT_PROGRAM_FILTER_TABS;
+  return raw
+    .filter((t) => t.enabled !== false)
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+}
+
+export function getLocalizedProgramFilterLabel(
+  tab: PortalProgramFilterTab,
+  lang: SupportedLang
+): string {
+  if (lang === 'en') return (tab.labelEn || tab.label || '').trim();
+  if (lang === 'th') return (tab.labelTh || tab.labelEn || tab.label || '').trim();
+  return (tab.label || '').trim();
+}
+
+export function doesProgramMatchFilterTab(
+  prog: PortalContentItem,
+  tab?: PortalProgramFilterTab | null
+): boolean {
+  if (!tab || tab.rule === 'all') return true;
+  if (Array.isArray(prog.filterTabIds) && prog.filterTabIds.includes(tab.id)) {
+    return true;
+  }
+  const priceNum = Math.max(0, Number(prog.price) || 0);
+  switch (tab.rule) {
+    case 'online_live':
+      return (prog.format || 'online_live') === 'online_live';
+    case 'in_person':
+      return prog.format === 'in_person';
+    case 'recorded':
+      return prog.format === 'recorded';
+    case 'free':
+      return priceNum <= 0;
+    case 'offers':
+      return Boolean(prog.compareAtPrice && Number(prog.compareAtPrice) > priceNum);
+    case 'custom':
+    default:
+      return Array.isArray(prog.filterTabIds) && prog.filterTabIds.includes(tab.id);
+  }
+}
+
+export function formatProgramDurationByLang(
+  prog: PortalContentItem,
+  lang: SupportedLang,
+  fallback = ''
+): string {
+  const valRaw = String(prog.durationValue || '').trim();
+  const unit: PortalProgramDurationUnit | undefined = prog.durationUnit;
+  if (valRaw && unit) {
+    const num = Number(normalizeDigits(valRaw));
+    if (lang === 'en') {
+      const enMap: Record<PortalProgramDurationUnit, [string, string]> = {
+        days: ['Day', 'Days'],
+        weeks: ['Week', 'Weeks'],
+        months: ['Month', 'Months'],
+      };
+      const [sing, plur] = enMap[unit];
+      return `${valRaw} ${num === 1 ? sing : plur}`;
+    }
+    if (lang === 'th') {
+      const thMap: Record<PortalProgramDurationUnit, string> = {
+        days: 'วัน',
+        weeks: 'สัปดาห์',
+        months: 'เดือน',
+      };
+      return `${valRaw} ${thMap[unit]}`;
+    }
+    const arMap: Record<PortalProgramDurationUnit, [string, string, string]> = {
+      days: ['يوم', 'يومان', 'أيام'],
+      weeks: ['أسبوع', 'أسبوعان', 'أسابيع'],
+      months: ['شهر', 'شهران', 'شهور'],
+    };
+    const [sing, dual, plur] = arMap[unit];
+    if (num === 2) return dual;
+    if (!isNaN(num) && num >= 3 && num <= 10) return `${valRaw} ${plur}`;
+    return `${valRaw} ${sing}`;
+  }
+  return getLocalizedItemField(prog, 'duration', lang) || fallback;
 }
 
 export function getPortalUiText(
@@ -1595,6 +1815,49 @@ export async function deleteRegistrationSubmissionInSheets(
 // طلبات الالتحاق بالبرامج للمشتركين الحاليين (ورقة: "طلبات_البرامج")
 // =========================================================================
 
+const STORAGE_KEY_PROGRAM_CARD_RECEIPTS = 'faseeh_program_card_receipts_v1';
+
+export interface LocalProgramCardReceipt {
+  programCardId: string;
+  studentId: string;
+  studentName: string;
+  requestId: string;
+  status: ProgramRequestStatus;
+  updatedAt: string;
+}
+
+export function getLocalProgramCardReceipt(
+  programCardId: string,
+  studentId?: string
+): LocalProgramCardReceipt | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PROGRAM_CARD_RECEIPTS);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, LocalProgramCardReceipt>;
+    if (!map || typeof map !== 'object') return null;
+    const normSid = studentId ? normalizeDigits(studentId.trim()) : '';
+    if (normSid) {
+      return map[`${programCardId}::${normSid}`] || null;
+    }
+    const matching = Object.values(map).filter((r) => r.programCardId === programCardId);
+    if (matching.length === 0) return null;
+    matching.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return matching[0];
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalProgramCardReceipt(receipt: LocalProgramCardReceipt): void {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PROGRAM_CARD_RECEIPTS);
+    const map: Record<string, LocalProgramCardReceipt> = raw ? JSON.parse(raw) : {};
+    const key = `${receipt.programCardId}::${normalizeDigits(receipt.studentId)}`;
+    map[key] = receipt;
+    localStorage.setItem(STORAGE_KEY_PROGRAM_CARD_RECEIPTS, JSON.stringify(map));
+  } catch {}
+}
+
 export async function submitProgramRequestToSheets(
   webhookUrl: string,
   payload: {
@@ -1603,13 +1866,18 @@ export async function submitProgramRequestToSheets(
     targetProgramCardId: string;
     targetProgramTitle: string;
     targetProgramId?: string;
+    targetClassroomId?: string;
+    targetClassroomName?: string;
     studentNote?: string;
+    source?: 'portal' | 'store';
   }
 ): Promise<{
   success: boolean;
   notFound?: boolean;
   disabled?: boolean;
+  requestStatus?: ProgramRequestStatus;
   requestId?: string;
+  telegramNotifiedStudent?: boolean;
   student?: StudentRegistrant;
   error?: string;
 }> {
@@ -1630,7 +1898,10 @@ export async function submitProgramRequestToSheets(
         targetProgramCardId: payload.targetProgramCardId,
         targetProgramTitle: payload.targetProgramTitle,
         targetProgramId: payload.targetProgramId || '',
+        targetClassroomId: payload.targetClassroomId || '',
+        targetClassroomName: payload.targetClassroomName || '',
         studentNote: payload.studentNote || '',
+        source: payload.source || 'portal',
       });
 
       if (res.success && res.data?.portalHandled) {
@@ -1653,20 +1924,50 @@ export async function submitProgramRequestToSheets(
             targetProgramCardId: payload.targetProgramCardId,
             targetProgramTitle: payload.targetProgramTitle,
             targetProgramId: payload.targetProgramId,
+            targetClassroomId: payload.targetClassroomId,
             status: 'pending',
             statusLabel: 'قيد المراجعة',
             studentNote: payload.studentNote,
+            source: payload.source || 'portal',
           },
           ...existingLocal,
         ]);
-        return { success: true, requestId: reqId, student: stu };
+        saveLocalProgramCardReceipt({
+          programCardId: payload.targetProgramCardId,
+          studentId: stu.id,
+          studentName: stu.name,
+          requestId: reqId,
+          status: 'pending',
+          updatedAt: new Date().toISOString(),
+        });
+        return {
+          success: true,
+          requestId: reqId,
+          requestStatus: 'pending',
+          telegramNotifiedStudent: Boolean(res.data?.telegramNotifiedStudent),
+          student: stu,
+        };
       }
 
       if (res.data?.portalHandled) {
+        const srvStatus = res.data?.requestStatus as ProgramRequestStatus | undefined;
+        const srvReqId = res.data?.requestId ? String(res.data.requestId) : undefined;
+        if (srvStatus && srvReqId) {
+          saveLocalProgramCardReceipt({
+            programCardId: payload.targetProgramCardId,
+            studentId: cleanId,
+            studentName: cleanName,
+            requestId: srvReqId,
+            status: srvStatus,
+            updatedAt: new Date().toISOString(),
+          });
+        }
         return {
           success: false,
           notFound: Boolean(res.data?.notFound),
           disabled: Boolean(res.data?.disabled),
+          requestStatus: srvStatus,
+          requestId: srvReqId,
           error:
             res.error ||
             res.data?.error ||

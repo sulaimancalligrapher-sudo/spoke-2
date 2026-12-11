@@ -1,24 +1,31 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   Calendar,
-  Check,
   CheckCircle2,
   Clock,
-  Copy,
   MessageCircle,
+  RefreshCw,
   ShoppingCart,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import type {
   PortalContentItem,
+  ProgramRequestStatus,
   StoreProduct,
   StoreSettings,
   StoreTrainingFormat,
 } from '../../types';
-import { submitStoreProgramEnrollmentToSheets } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
-import { getLocalizedItemField } from '../../utils/portalSheets';
+import {
+  buildTelegramBotStartLink,
+  formatProgramDurationByLang,
+  getLocalProgramCardReceipt,
+  getLocalizedItemField,
+  submitProgramRequestToSheets,
+} from '../../utils/portalSheets';
 import { getLocalizedStoreProductName, getStoreUiText } from '../../utils/storeI18n';
 import { StoreImage } from './StoreImage';
 
@@ -29,6 +36,7 @@ interface StoreProgramModalProps {
   botUsername?: string;
   webhookUrl: string;
   lang?: SupportedLang;
+  source?: 'portal' | 'store';
   onAddToCart: (product: StoreProduct) => void;
   onEnrolled: (programId: string) => void;
   onOpenStage1Onboarding?: (programTitle: string) => void;
@@ -42,6 +50,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
   botUsername,
   webhookUrl,
   lang = 'ar',
+  source = 'portal',
   onAddToCart,
   onEnrolled,
   onOpenStage1Onboarding,
@@ -57,15 +66,15 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
 
   const price = Math.max(0, Number(program.price) || 0);
   const isFree = price <= 0;
+  const showSeats = program.showSeats !== false;
   const seatsLeft = program.seatsLeft !== undefined ? Number(program.seatsLeft) : 15;
-  const soldOut = seatsLeft <= 0;
+  const soldOut = showSeats && seatsLeft <= 0;
 
   const progTitle = getLocalizedItemField(program, 'title', lang);
   const progBadge =
     getLocalizedItemField(program, 'badgeText', lang) || tUi('program_badge_default');
   const progDesc = getLocalizedItemField(program, 'description', lang);
-  const progDuration =
-    getLocalizedItemField(program, 'duration', lang) || tUi('flexible_duration');
+  const progDuration = formatProgramDurationByLang(program, lang, tUi('flexible_duration'));
   const progStart = getLocalizedItemField(program, 'startDate', lang) || tUi('open_start');
 
   const localizedSyllabus = (program.syllabus || []).map((line, i) => {
@@ -74,41 +83,47 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
     return line;
   });
 
-  const [applicantType, setApplicantType] = useState<'new' | 'existing'>('new');
-  const [studentName, setStudentName] = useState('');
-  const [studentId, setStudentId] = useState('');
-  const [studentPhone, setStudentPhone] = useState('');
-  const [telegramUsername, setTelegramUsername] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'bank_transfer' | 'free'>(
-    isFree ? 'free' : settings.bank_transfer_enabled ? 'bank_transfer' : 'cod'
-  );
-  const [bankReference, setBankReference] = useState('');
+  const initialReceipt = getLocalProgramCardReceipt(program.id);
+
+  const [studentName, setStudentName] = useState(initialReceipt?.studentName || '');
+  const [studentId, setStudentId] = useState(initialReceipt?.studentId || '');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [confirmedRequestId, setConfirmedRequestId] = useState<string | null>(null);
-  const [tgNotified, setTgNotified] = useState(false);
-  const [copiedIban, setCopiedIban] = useState(false);
+  const [receiptState, setReceiptState] = useState<{
+    status: ProgramRequestStatus;
+    requestId: string;
+    tgNotifiedStudent?: boolean;
+    justSubmitted?: boolean;
+  } | null>(() =>
+    initialReceipt
+      ? {
+          status: initialReceipt.status,
+          requestId: initialReceipt.requestId,
+        }
+      : null
+  );
 
-  const tgHandle = (settings.telegram_username || botUsername || '').replace(/^@/, '').trim();
-  const tgUrl = tgHandle ? `https://t.me/${tgHandle}` : '';
-
-  const copyIban = () => {
-    navigator.clipboard.writeText(settings.bank_iban);
-    setCopiedIban(true);
-    window.setTimeout(() => setCopiedIban(false), 1800);
-  };
+  const tgHandle = (botUsername || settings.telegram_username || '').replace(/^@/, '').trim();
+  const tgDirectLink =
+    buildTelegramBotStartLink(tgHandle, studentId) || (tgHandle ? `https://t.me/${tgHandle}` : '');
+  const tgSupportHandle = (settings.telegram_username || botUsername || '').replace(/^@/, '').trim();
+  const tgSupportUrl = tgSupportHandle ? `https://t.me/${tgSupportHandle}` : tgDirectLink;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (soldOut || submitting) return;
-    if (applicantType === 'existing' && !studentId.trim()) {
+
+    const cleanName = studentName.trim();
+    const cleanId = studentId.trim();
+
+    if (!cleanName || !cleanId) {
       setErrorMsg(
         lang === 'th'
-          ? 'กรุณากรอกรหัสผู้เรียน (ID) หรือเปลี่ยนเป็นผู้สมัครใหม่'
+          ? 'กรุณากรอกชื่อ-นามสกุล และรหัสผู้เรียน (ID) ให้ครบถ้วน'
           : lang === 'en'
-          ? 'Please enter your Subscriber ID or switch to New Applicant.'
-          : 'يرجى إدخال رقم المشترك (ID) أو التحويل إلى «متقدم جديد».'
+          ? 'Please enter both your full name and Subscriber ID.'
+          : 'يرجى إدخال الاسم الكامل ورقم الاشتراك (ID) معاً.'
       );
       return;
     }
@@ -116,39 +131,306 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
     setErrorMsg('');
     setSubmitting(true);
     try {
-      const res = await submitStoreProgramEnrollmentToSheets(webhookUrl, {
-        programCardId: program.id,
-        programTitle: program.title,
+      const res = await submitProgramRequestToSheets(webhookUrl, {
+        studentName: cleanName,
+        studentId: cleanId,
+        targetProgramCardId: program.id,
+        targetProgramTitle: program.title,
         targetProgramId: program.targetProgramId,
-        studentName: studentName.trim(),
-        studentId: applicantType === 'existing' ? studentId.trim() : '',
-        phone: studentPhone.trim(),
-        telegramUsername: telegramUsername.trim(),
-        paymentMethod: isFree ? 'free' : paymentMethod,
-        bankReference: bankReference.trim(),
-        pricePaid: price,
-        currency: settings.currency,
-        notes: notes.trim(),
+        targetClassroomId: program.targetClassroomId,
+        targetClassroomName: program.targetClassroomName,
+        studentNote: notes.trim(),
+        source,
       });
 
-      if (!res.success) {
+      if (res.success) {
+        setReceiptState({
+          status: 'pending',
+          requestId: res.requestId || `PR-${Date.now().toString().slice(-6)}`,
+          tgNotifiedStudent: Boolean(res.telegramNotifiedStudent),
+          justSubmitted: true,
+        });
+        onEnrolled(program.id);
+        return;
+      }
+
+      if (
+        res.requestStatus === 'pending' ||
+        res.requestStatus === 'approved' ||
+        res.requestStatus === 'rejected'
+      ) {
+        setReceiptState({
+          status: res.requestStatus,
+          requestId: res.requestId || '',
+          justSubmitted: false,
+        });
+        return;
+      }
+
+      if (res.notFound) {
         setErrorMsg(
           res.error ||
             (lang === 'th'
-              ? 'ไม่สามารถส่งคำขอได้ในขณะนี้'
+              ? 'ไม่พบชื่อหรือรหัสผู้เรียน (ID) นี้ในระบบ หากเป็นผู้เรียนใหม่กรุณาใช้ปุ่มลงทะเบียนผู้เรียนใหม่ด้านบน'
               : lang === 'en'
-              ? 'Unable to submit enrollment right now.'
-              : 'تعذر تسجيل الطلب حالياً.')
+              ? 'Name and Subscriber ID do not match our records. If you are new, please use the New Student Registration button above.'
+              : 'الاسم أو رقم الاشتراك (ID) غير مطابق لسجلاتنا. إذا كنت طالباً جديداً اضغط على زر «طالب جديد؟ سجّل الآن» أعلاه.')
         );
         return;
       }
 
-      setConfirmedRequestId(res.requestId || `ENR-${Date.now().toString().slice(-5)}`);
-      setTgNotified(Boolean(res.telegramNotified));
-      onEnrolled(program.id);
+      setErrorMsg(
+        res.error ||
+          (lang === 'th'
+            ? 'ไม่สามารถส่งคำขอได้ในขณะนี้'
+            : lang === 'en'
+            ? 'Unable to submit enrollment right now.'
+            : 'تعذر تسجيل الطلب حالياً.')
+      );
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const renderStatusCard = () => {
+    if (!receiptState) return null;
+
+    if (receiptState.status === 'approved') {
+      return (
+        <div className="space-y-4 py-2">
+          <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 text-center space-y-2.5">
+            <CheckCircle2 className="h-11 w-11 text-emerald-700 mx-auto" />
+            <h3 className="text-lg font-extrabold text-emerald-950">
+              {lang === 'th'
+                ? 'คุณได้รับการตอบรับในหลักสูตรนี้แล้ว'
+                : lang === 'en'
+                ? 'Your Request Was Already Approved'
+                : 'تم قبول طلبك مسبقاً في هذا البرنامج'}
+            </h3>
+            <p className="text-xs text-emerald-900 leading-relaxed">
+              {lang === 'th'
+                ? 'บัญชีของคุณเปิดใช้งานสำหรับหลักสูตรนี้เรียบร้อยแล้ว สามารถเข้าเรียนผ่านพอร์ทัลผู้เรียนได้ทันที'
+                : lang === 'en'
+                ? 'Your enrollment has already been approved. You can access your classes from the Student Portal.'
+                : 'تم اعتماد التحاقك بهذا البرنامج مسبقاً، ويمكنك متابعة حصصك وجدولك مباشرة من بوابة الطالب.'}
+            </p>
+            {receiptState.requestId && (
+              <div className="text-[11px] font-mono font-bold text-emerald-800">
+                #{receiptState.requestId}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {tgDirectLink && (
+              <a
+                href={tgDirectLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-sky-700 transition-colors"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>{tUi('tg_confirm_activation')}</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setReceiptState(null);
+                setErrorMsg('');
+              }}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 py-2.5 text-xs font-bold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'th'
+                  ? 'ตรวจสอบด้วยรหัสผู้เรียนอื่น'
+                  : lang === 'en'
+                  ? 'Check or Submit with Another ID'
+                  : 'التحقق أو التقديم برقم اشتراك آخر'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
+            >
+              {tUi('close_back_store')}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (receiptState.status === 'rejected') {
+      return (
+        <div className="space-y-4 py-2">
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-center space-y-2.5">
+            <AlertCircle className="h-11 w-11 text-amber-700 mx-auto" />
+            <h3 className="text-lg font-extrabold text-amber-950">
+              {lang === 'th'
+                ? 'กรุณาติดต่อฝ่ายบริหาร'
+                : lang === 'en'
+                ? 'Please Contact Administration'
+                : 'يرجى التواصل مع الإدارة'}
+            </h3>
+            <p className="text-xs text-amber-900 leading-relaxed">
+              {lang === 'th'
+                ? 'กรุณาติดต่อฝ่ายบริหารเกี่ยวกับคำขอสมัครหลักสูตรนี้ของคุณเพื่อดำเนินการต่อ'
+                : lang === 'en'
+                ? 'Please reach out to the academy administration regarding your request for this program.'
+                : 'يرجى التواصل مع إدارة الأكاديمية بخصوص طلبك لهذا البرنامج لاستكمال الإجراءات اللازمة.'}
+            </p>
+            {receiptState.requestId && (
+              <div className="text-[11px] font-mono font-bold text-amber-800">
+                #{receiptState.requestId}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {tgSupportUrl && (
+              <a
+                href={tgSupportUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-sky-700 transition-colors"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>
+                  {lang === 'th'
+                    ? 'ติดต่อฝ่ายบริหารผ่าน Telegram'
+                    : lang === 'en'
+                    ? 'Contact Administration on Telegram'
+                    : 'التواصل مع الإدارة عبر تيليغرام'}
+                </span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setReceiptState(null);
+                setErrorMsg('');
+              }}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 py-2.5 text-xs font-bold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'th'
+                  ? 'ตรวจสอบด้วยรหัสผู้เรียนอื่น'
+                  : lang === 'en'
+                  ? 'Check with Another Subscriber ID'
+                  : 'التحقق أو التقديم برقم اشتراك آخر'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
+            >
+              {tUi('close_back_store')}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // Pending confirmation / waiting view
+    return (
+      <div className="space-y-4 py-2">
+        <div className="flex flex-col items-center text-center space-y-2">
+          <CheckCircle2 className="h-12 w-12 text-emerald-700" />
+          <h3 className="text-xl font-extrabold text-slate-900">
+            {receiptState.justSubmitted
+              ? tUi('enroll_success_title')
+              : lang === 'th'
+              ? 'คำขอของคุณอยู่ระหว่างรอการตรวจสอบ'
+              : lang === 'en'
+              ? 'Your Request Is Pending Review'
+              : 'طلبك قيد الانتظار والمراجعة'}
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-sm">
+            {lang === 'th'
+              ? 'ได้รับคำขอของคุณเรียบร้อยแล้ว ขณะนี้อยู่ระหว่างรอการยืนยันและจะติดต่อกลับโดยเร็ว'
+              : lang === 'en'
+              ? 'Your request is queued for confirmation and we will contact you soon.'
+              : 'تم استلام طلبك وهو حالياً في انتظار التأكيد وسنتواصل معك قريباً بإذن الله.'}
+          </p>
+          {receiptState.requestId && (
+            <p className="text-xs text-slate-500">
+              {tUi('ref_number_label')}{' '}
+              <span className="font-mono font-extrabold text-slate-900 select-all">
+                {receiptState.requestId}
+              </span>
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs sm:text-sm">
+          {studentName && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">{tUi('trainee_label')}</span>
+              <span className="font-bold text-slate-900">
+                {studentName} {studentId ? `(${studentId})` : ''}
+              </span>
+            </div>
+          )}
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">{tUi('program_label')}</span>
+            <span className="font-bold text-emerald-900">{progTitle}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500">{tUi('fees_label')}</span>
+            <span className="font-extrabold text-slate-900 tabular-nums">
+              {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
+            </span>
+          </div>
+          <div className="pt-2 border-t border-slate-200 text-xs text-slate-600 leading-relaxed">
+            {receiptState.tgNotifiedStudent ? tUi('enroll_tg_notified') : tUi('enroll_sheet_saved')}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {tgDirectLink && (
+            <a
+              href={tgDirectLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-xs font-extrabold text-white hover:bg-sky-700 transition-colors"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>{tUi('tg_confirm_activation')}</span>
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setReceiptState(null);
+              setErrorMsg('');
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 py-2.5 text-xs font-bold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>
+              {lang === 'th'
+                ? 'ตรวจสอบสถานะ / สมัครด้วยรหัสผู้เรียนอื่น'
+                : lang === 'en'
+                ? 'Refresh Status / Submit Another ID'
+                : 'تحديث الحالة / التقديم برقم اشتراك آخر'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
+          >
+            {tUi('close_back_store')}
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -179,7 +461,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
 
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 font-bold">
-                <span>{progBadge}</span>
+                <span className="text-emerald-800">{progBadge}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatLabels[program.format || 'online_live']}</span>
                 {getLocalizedItemField(program, 'instructor', lang) && (
@@ -205,7 +487,11 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2 pt-1 text-xs text-slate-700 font-bold">
+              <div
+                className={`grid ${
+                  showSeats ? 'grid-cols-3' : 'grid-cols-2'
+                } gap-2 pt-1 text-xs text-slate-700 font-bold`}
+              >
                 <div className="flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                   <span className="truncate">{progDuration}</span>
@@ -214,14 +500,16 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                   <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                   <span className="tabular-nums truncate">{progStart}</span>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  <span className={`tabular-nums ${soldOut ? 'text-rose-700 font-extrabold' : ''}`}>
-                    {soldOut
-                      ? tUi('seats_full')
-                      : `${seatsLeft} ${tUi('seats_available_suffix')}`}
-                  </span>
-                </div>
+                {showSeats && (
+                  <div className="flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    <span className={`tabular-nums ${soldOut ? 'text-rose-700 font-extrabold' : ''}`}>
+                      {soldOut
+                        ? tUi('seats_full')
+                        : `${seatsLeft} ${tUi('seats_available_suffix')}`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {progDesc && <p className="text-sm leading-relaxed text-slate-600 pt-1">{progDesc}</p>}
@@ -288,119 +576,64 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
             </div>
           </div>
 
-          {/* Enrollment Form / Receipt Column */}
-          <div className="md:col-span-6 p-6 md:p-7 flex flex-col justify-center">
-            {confirmedRequestId ? (
-              <div className="space-y-5 py-4">
-                <div className="flex flex-col items-center text-center space-y-2">
-                  <CheckCircle2 className="h-12 w-12 text-emerald-700" />
-                  <h3 className="text-xl font-extrabold text-slate-900">
-                    {tUi('enroll_success_title')}
-                  </h3>
-                  <p className="text-sm text-slate-600">
-                    {tUi('ref_number_label')}{' '}
-                    <span className="font-mono font-extrabold text-slate-900 select-all">
-                      {confirmedRequestId}
-                    </span>
-                  </p>
+          {/* Enrollment Form / Status Column */}
+          <div className="md:col-span-6 p-6 md:p-7 flex flex-col justify-center space-y-4">
+            {/* Always-Visible New Student Direct Registration Button */}
+            {onOpenStage1Onboarding && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs text-emerald-950 font-bold leading-snug">
+                  {lang === 'th'
+                    ? 'ยังไม่มีรหัสผู้เรียน? สมัครเป็นผู้เรียนใหม่ได้ทันที'
+                    : lang === 'en'
+                    ? 'New student without an ID yet?'
+                    : 'طالب جديد وليس لديك رقم اشتراك؟'}
                 </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs sm:text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">{tUi('trainee_label')}</span>
-                    <span className="font-bold text-slate-900">{studentName}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">{tUi('program_label')}</span>
-                    <span className="font-bold text-emerald-900">{progTitle}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">{tUi('fees_label')}</span>
-                    <span className="font-extrabold text-slate-900 tabular-nums">
-                      {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
-                    </span>
-                  </div>
-                  <div className="pt-2 border-t border-slate-200 text-xs text-slate-600 leading-relaxed">
-                    {tgNotified ? tUi('enroll_tg_notified') : tUi('enroll_sheet_saved')}
-                  </div>
-                </div>
-
-                {tgUrl && (
-                  <a
-                    href={tgUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-xs font-extrabold text-white hover:bg-sky-700 transition-colors"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    <span>{tUi('tg_confirm_activation')}</span>
-                  </a>
-                )}
-
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  onClick={() => {
+                    onClose();
+                    onOpenStage1Onboarding(program.title);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
                 >
-                  {tUi('close_back_store')}
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'th'
+                      ? 'ลงทะเบียนผู้เรียนใหม่'
+                      : lang === 'en'
+                      ? 'Register New Student'
+                      : 'سجّل كطالب جديد الآن'}
+                  </span>
                 </button>
               </div>
+            )}
+
+            {receiptState ? (
+              renderStatusCard()
             ) : (
               <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
                 <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">{tUi('enroll_form_title')}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">{tUi('enroll_form_subtitle')}</p>
+                  <h3 className="text-lg font-extrabold text-slate-900">
+                    {lang === 'th'
+                      ? 'สมัครเข้าร่วมหลักสูตรสำหรับผู้เรียนปัจจุบัน'
+                      : lang === 'en'
+                      ? 'Subscriber Program Request'
+                      : 'طلب الالتحاق للمشتركين الحاليين'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                    {lang === 'th'
+                      ? 'กรอกชื่อ-นามสกุลและรหัสผู้เรียน (ID) ให้ตรงกับทะเบียนผู้เรียนเพื่อส่งคำขอ'
+                      : lang === 'en'
+                      ? 'Enter your full name and Subscriber ID matching your academy record.'
+                      : 'أدخل اسمك الكامل ورقم الاشتراك (ID) المطابق لسجل المشتركين لإرسال طلب الانضمام.'}
+                  </p>
                 </div>
 
-                {isFree && onOpenStage1Onboarding && (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs text-emerald-950 font-bold">
-                      {tUi('stage1_free_note')}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenStage1Onboarding(program.title);
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer shrink-0"
-                    >
-                      {tUi('stage1_free_btn')}
-                    </button>
-                  </div>
-                )}
-
                 {errorMsg && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800 leading-relaxed">
                     {errorMsg}
                   </div>
                 )}
-
-                {/* Existing subscriber vs new applicant */}
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setApplicantType('new')}
-                    className={`py-2 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
-                      applicantType === 'new'
-                        ? 'bg-white text-emerald-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {tUi('applicant_new')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setApplicantType('existing')}
-                    className={`py-2 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
-                      applicantType === 'existing'
-                        ? 'bg-white text-emerald-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {tUi('applicant_existing')}
-                  </button>
-                </div>
 
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -415,135 +648,30 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                   />
                 </div>
 
-                {applicantType === 'existing' && (
-                  <div>
-                    <label className="mb-1 block text-xs font-bold text-slate-700">
-                      {tUi('student_id_label')}
-                    </label>
-                    <input
-                      required
-                      dir="ltr"
-                      value={studentId}
-                      onChange={(e) => setStudentId(e.target.value)}
-                      placeholder="1001"
-                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-mono focus:border-emerald-700 focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-bold text-slate-700">
-                      {tUi('phone_label')}
-                    </label>
-                    <input
-                      required
-                      type="tel"
-                      dir="ltr"
-                      value={studentPhone}
-                      onChange={(e) => setStudentPhone(e.target.value)}
-                      placeholder="05xxxxxxxx"
-                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-700 focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-bold text-slate-700">
-                      {tUi('tg_username_label')}
-                    </label>
-                    <input
-                      dir="ltr"
-                      value={telegramUsername}
-                      onChange={(e) => setTelegramUsername(e.target.value)}
-                      placeholder="@username"
-                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none"
-                    />
-                  </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    {tUi('student_id_label')}
+                  </label>
+                  <input
+                    required
+                    dir="ltr"
+                    value={studentId}
+                    onChange={(e) => setStudentId(e.target.value)}
+                    placeholder="1001"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-mono focus:border-emerald-700 focus:bg-white focus:outline-none"
+                  />
                 </div>
-
-                {!isFree && (
-                  <div className="space-y-2.5 pt-1">
-                    <label className="block text-xs font-extrabold text-slate-900">
-                      {tUi('payment_method_label')}
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {settings.bank_transfer_enabled && (
-                        <button
-                          type="button"
-                          onClick={() => setPaymentMethod('bank_transfer')}
-                          className={`rounded-xl border p-3 ${
-                            lang === 'ar' ? 'text-right' : 'text-left'
-                          } cursor-pointer transition-colors ${
-                            paymentMethod === 'bank_transfer'
-                              ? 'border-emerald-800 bg-emerald-50 ring-1 ring-emerald-800'
-                              : 'border-slate-300 bg-white'
-                          }`}
-                        >
-                          <span className="block text-xs font-extrabold text-slate-900">
-                            {tUi('bank_transfer_title')}
-                          </span>
-                          <span className="block text-[11px] text-slate-500 mt-0.5">
-                            {tUi('bank_transfer_note')}
-                          </span>
-                        </button>
-                      )}
-                      {settings.cod_enabled && (
-                        <button
-                          type="button"
-                          onClick={() => setPaymentMethod('cod')}
-                          className={`rounded-xl border p-3 ${
-                            lang === 'ar' ? 'text-right' : 'text-left'
-                          } cursor-pointer transition-colors ${
-                            paymentMethod === 'cod'
-                              ? 'border-emerald-800 bg-emerald-50 ring-1 ring-emerald-800'
-                              : 'border-slate-300 bg-white'
-                          }`}
-                        >
-                          <span className="block text-xs font-extrabold text-slate-900">
-                            {tUi('pay_at_attendance_title')}
-                          </span>
-                          <span className="block text-[11px] text-slate-500 mt-0.5">
-                            {tUi('pay_at_attendance_note')}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-
-                    {paymentMethod === 'bank_transfer' && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2 text-xs">
-                        <p className="font-extrabold text-slate-900">
-                          {settings.bank_name} · {settings.bank_account_name}
-                        </p>
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
-                          <span className="font-mono text-slate-900 select-all">{settings.bank_iban}</span>
-                          <button
-                            type="button"
-                            onClick={copyIban}
-                            className="inline-flex items-center gap-1 text-amber-700 font-extrabold cursor-pointer shrink-0"
-                          >
-                            {copiedIban ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                            <span>{copiedIban ? tUi('copied_btn') : tUi('copy_btn')}</span>
-                          </button>
-                        </div>
-                        <input
-                          value={bankReference}
-                          onChange={(e) => setBankReference(e.target.value)}
-                          placeholder={tUi('bank_ref_placeholder')}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-emerald-700 focus:outline-none"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
                     {tUi('notes_label')}
                   </label>
-                  <input
+                  <textarea
+                    rows={2}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={tUi('notes_placeholder')}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none resize-none"
                   />
                 </div>
 
@@ -556,6 +684,10 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                     ? tUi('seats_full')
                     : submitting
                     ? tUi('submitting_enroll')
+                    : lang === 'th'
+                    ? 'ส่งคำขอเข้าร่วมหลักสูตร'
+                    : lang === 'en'
+                    ? 'Submit Program Request'
                     : isFree
                     ? tUi('submit_enroll_free')
                     : `${tUi('submit_enroll_paid')} (${price} ${settings.currency})`}

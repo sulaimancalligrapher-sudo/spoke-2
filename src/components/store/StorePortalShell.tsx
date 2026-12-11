@@ -208,15 +208,8 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
     });
   };
 
-  const handleProgramEnrolled = (programCardId: string) => {
-    if (onUpdatePortalData) {
-      const nextItems = (portalData.items || []).map((it) => {
-        if (it.id !== programCardId) return it;
-        const currentSeats = it.seatsLeft !== undefined ? Number(it.seatsLeft) : 15;
-        return { ...it, seatsLeft: Math.max(0, currentSeats - 1) };
-      });
-      onUpdatePortalData({ ...portalData, items: nextItems });
-    }
+  const handleProgramEnrolled = (_programCardId: string) => {
+    // Classroom-linked seat counts update dynamically once admin approves the enrollment request.
   };
 
   const totalCartItems = useMemo(() => cart.reduce((sum, x) => sum + x.qty, 0), [cart]);
@@ -481,6 +474,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           <StorefrontView
             storeData={storeData}
             portalPrograms={portalPrograms}
+            portalSettings={portalData.settings}
             favorites={favorites}
             botUsername={botUsername}
             lang={activeLang}
@@ -523,6 +517,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           botUsername={botUsername}
           webhookUrl={webhookUrl}
           lang={activeLang}
+          source="store"
           onAddToCart={(prod) => handleAddToCart(prod)}
           onEnrolled={handleProgramEnrolled}
           onOpenStage1Onboarding={(title) => onOpenStage1Registration(title)}
