@@ -685,12 +685,10 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
                     : submitting
                     ? tUi('submitting_enroll')
                     : lang === 'th'
-                    ? 'ส่งคำขอเข้าร่วมหลักสูตร'
+                    ? 'ยืนยันคำขอ'
                     : lang === 'en'
-                    ? 'Submit Program Request'
-                    : isFree
-                    ? tUi('submit_enroll_free')
-                    : `${tUi('submit_enroll_paid')} (${price} ${settings.currency})`}
+                    ? 'Confirm Request'
+                    : 'تأكيد الطلب'}
                 </button>
               </form>
             )}

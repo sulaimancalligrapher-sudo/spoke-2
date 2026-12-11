@@ -10163,6 +10163,7 @@ function doGet(e) {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         portalHandled: true,
+        portalSchemaVersion: 2,
         portalData: pData,
         botUsername: tgInfo.botUsername || ""
       })).setMimeType(ContentService.MimeType.JSON);
@@ -13130,6 +13131,7 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         portalHandled: true,
+        portalSchemaVersion: 2,
         portalData: pDataPost,
         botUsername: tgInfoPost.botUsername || ""
       })).setMimeType(ContentService.MimeType.JSON);
@@ -13140,6 +13142,7 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         portalHandled: true,
+        portalSchemaVersion: 2,
         portalData: readPortalDataGS(ss),
         message: "تم حفظ ومزامنة محتوى البوابة العامة في ورقة محتوى_البوابة_العامة بنجاح!"
       })).setMimeType(ContentService.MimeType.JSON);

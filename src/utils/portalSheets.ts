@@ -249,7 +249,7 @@ export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
   white: {
     label: 'أبيض كلاسيكي (افتراضي)',
     swatch: 'bg-white border-slate-300',
-    card: 'bg-white text-slate-900 border-slate-200 hover:border-emerald-300',
+    card: 'bg-white text-slate-900 border-slate-200 hover:border-emerald-400',
     title: 'text-slate-900',
     desc: 'text-slate-600',
     meta: 'text-slate-600',
@@ -262,53 +262,53 @@ export const PORTAL_PROGRAM_CARD_COLOR_STYLES: Record<
   emerald: {
     label: 'أخضر زمردي داكن',
     swatch: 'bg-emerald-950 border-emerald-800',
-    card: 'bg-emerald-950 text-white border-emerald-900 hover:border-amber-400/60',
+    card: 'bg-emerald-950 text-white border-emerald-800 hover:border-amber-400',
     title: 'text-white',
     desc: 'text-emerald-100/90',
-    meta: 'text-emerald-200/90',
-    badge: 'bg-emerald-800/90 text-amber-200 border-emerald-700',
+    meta: 'text-emerald-200',
+    badge: 'bg-emerald-800 text-amber-200 border-emerald-700',
     price: 'text-amber-300',
     comparePrice: 'text-emerald-300/60',
-    divider: 'border-emerald-800/80',
+    divider: 'border-emerald-800',
     button: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
   },
   blue: {
     label: 'أزرق أكاديمي',
-    swatch: 'bg-sky-50 border-sky-300',
-    card: 'bg-sky-50/85 text-slate-900 border-sky-200 hover:border-sky-400',
+    swatch: 'bg-sky-200 border-sky-500',
+    card: 'bg-sky-100 text-slate-950 border-sky-300 hover:border-sky-500',
     title: 'text-sky-950',
-    desc: 'text-slate-700',
-    meta: 'text-sky-900/80',
-    badge: 'bg-sky-600 text-white border-sky-700',
-    price: 'text-sky-900',
-    comparePrice: 'text-slate-400',
-    divider: 'border-sky-200/80',
+    desc: 'text-sky-900/80',
+    meta: 'text-sky-900',
+    badge: 'bg-sky-700 text-white border-sky-800',
+    price: 'text-sky-950',
+    comparePrice: 'text-sky-700/60',
+    divider: 'border-sky-200',
     button: 'bg-sky-800 hover:bg-sky-900 text-white',
   },
   amber: {
     label: 'ذهبي دافئ (عروض)',
-    swatch: 'bg-amber-50 border-amber-300',
-    card: 'bg-amber-50/85 text-slate-900 border-amber-200 hover:border-amber-400',
+    swatch: 'bg-amber-200 border-amber-500',
+    card: 'bg-amber-100 text-amber-950 border-amber-300 hover:border-amber-500',
     title: 'text-amber-950',
-    desc: 'text-slate-700',
-    meta: 'text-amber-900/80',
+    desc: 'text-amber-950/80',
+    meta: 'text-amber-900',
     badge: 'bg-amber-500 text-slate-950 border-amber-600',
-    price: 'text-amber-900',
-    comparePrice: 'text-slate-400',
-    divider: 'border-amber-200/80',
-    button: 'bg-amber-700 hover:bg-amber-800 text-white',
+    price: 'text-amber-950',
+    comparePrice: 'text-amber-800/60',
+    divider: 'border-amber-200',
+    button: 'bg-amber-800 hover:bg-amber-900 text-white',
   },
   violet: {
     label: 'بنفسجي راقٍ',
-    swatch: 'bg-violet-50 border-violet-300',
-    card: 'bg-violet-50/80 text-slate-900 border-violet-200 hover:border-violet-400',
+    swatch: 'bg-violet-200 border-violet-500',
+    card: 'bg-violet-100 text-violet-950 border-violet-300 hover:border-violet-500',
     title: 'text-violet-950',
-    desc: 'text-slate-700',
-    meta: 'text-violet-900/80',
+    desc: 'text-violet-950/80',
+    meta: 'text-violet-900',
     badge: 'bg-violet-700 text-white border-violet-800',
-    price: 'text-violet-900',
-    comparePrice: 'text-slate-400',
-    divider: 'border-violet-200/80',
+    price: 'text-violet-950',
+    comparePrice: 'text-violet-700/60',
+    divider: 'border-violet-200',
     button: 'bg-violet-800 hover:bg-violet-900 text-white',
   },
 };
@@ -1102,6 +1102,7 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
   botUsername?: string;
 }> {
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  const localBefore = getLocalPortalData();
   if (url.startsWith('http')) {
     try {
       const res = await callGoogleSheetsPost(url, { action: 'get_portal_data' });
@@ -1109,7 +1110,40 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
         const rawBot = String(res.data.botUsername || '').replace(/^@/, '').trim();
         if (rawBot) savePortalBotUsername(rawBot);
         if (res.data.portalData && (res.data.portalData.settings || (res.data.portalData.items || []).length > 0)) {
-          const normalized = normalizePortalPublicData(res.data.portalData);
+          let normalized = normalizePortalPublicData(res.data.portalData);
+          // If the deployed Apps Script is older (missing portalSchemaVersion >= 2), preserve local v2 program fields so colors, seats, and tabs don't revert on reload
+          const schemaVer = Number(res.data?.portalSchemaVersion) || 0;
+          if (schemaVer < 2) {
+            const localItemMap = new Map((localBefore.items || []).map((x) => [x.id, x]));
+            normalized = {
+              settings: {
+                ...normalized.settings,
+                programFilterTabs:
+                  localBefore.settings.programFilterTabs && localBefore.settings.programFilterTabs.length > 0
+                    ? localBefore.settings.programFilterTabs
+                    : normalized.settings.programFilterTabs,
+              },
+              items: normalized.items.map((srvItem) => {
+                const loc = localItemMap.get(srvItem.id);
+                if (!loc || srvItem.section !== 'programs') return srvItem;
+                return {
+                  ...srvItem,
+                  cardColorTheme: srvItem.cardColorTheme || loc.cardColorTheme,
+                  targetClassroomId: srvItem.targetClassroomId || loc.targetClassroomId,
+                  targetClassroomName: srvItem.targetClassroomName || loc.targetClassroomName,
+                  durationValue: srvItem.durationValue || loc.durationValue,
+                  durationUnit: srvItem.durationUnit || loc.durationUnit,
+                  showSeats: loc.showSeats !== undefined ? loc.showSeats : srvItem.showSeats,
+                  filterTabIds:
+                    srvItem.filterTabIds && srvItem.filterTabIds.length > 0
+                      ? srvItem.filterTabIds
+                      : loc.filterTabIds,
+                  seatsTotal: loc.seatsTotal !== undefined ? loc.seatsTotal : srvItem.seatsTotal,
+                  seatsLeft: loc.seatsLeft !== undefined ? loc.seatsLeft : srvItem.seatsLeft,
+                };
+              }),
+            };
+          }
           if (rawBot && !normalized.settings.telegramBotUsername) {
             normalized.settings.telegramBotUsername = rawBot;
           }
@@ -1121,12 +1155,11 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
       console.warn('Error fetching portal data from Sheets:', e);
     }
   }
-  const local = getLocalPortalData();
   const cachedBot = getSavedPortalBotUsername();
-  if (cachedBot && !local.settings.telegramBotUsername) {
-    local.settings.telegramBotUsername = cachedBot;
+  if (cachedBot && !localBefore.settings.telegramBotUsername) {
+    localBefore.settings.telegramBotUsername = cachedBot;
   }
-  return { success: false, data: local, botUsername: local.settings.telegramBotUsername || cachedBot };
+  return { success: false, data: localBefore, botUsername: localBefore.settings.telegramBotUsername || cachedBot };
 }
 
 export async function savePortalDataToSheets(
@@ -1152,11 +1185,12 @@ export async function savePortalDataToSheets(
       message: res.error || 'تعذر حفظ محتوى البوابة في Google Sheets.',
     };
   }
-  if (res.data?.portalHandled !== true) {
+  if (res.data?.portalHandled !== true || (Number(res.data?.portalSchemaVersion) || 0) < 2) {
     return {
       success: false,
       needsScriptUpdate: true,
-      message: 'تم الحفظ محلياً، لكن كود Google Apps Script المنشور قديم. انسخ الكود المحدث وانشر إصداراً جديداً (New Version).',
+      message:
+        'تم الحفظ محلياً في المتصفح، ولكن كود Google Apps Script المنشور قديم (لا يحفظ الألوان أو المقاعد/الفصول الجديدة في الشيت). انسخ الكود المحدث من الإعدادات وانشر إصداراً جديداً (New Version).',
     };
   }
   return {
