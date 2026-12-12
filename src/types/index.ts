@@ -692,6 +692,7 @@ export interface PortalContentItem {
   mediaUrl?: string;
   galleryImages?: string[];
   thumbnailUrl?: string;
+  chatThumbnailUrl?: string;
   linkUrl?: string;
   linkLabel?: string;
   linkLabelEn?: string;
@@ -798,8 +799,18 @@ export interface PortalSettingsConfig {
   customCardColors?: PortalCustomCardColor[];
   hiddenPresetCardColors?: string[];
   dismissedSimilarityKeys?: string[];
+  blockedDevices?: string[];
+  blockedContacts?: BlockedContactEntry[];
   accessShareImageUrl?: string;
   registerShareImageUrl?: string;
+}
+
+export interface BlockedContactEntry {
+  type: 'phone' | 'email' | 'social';
+  value: string;
+  displayValue?: string;
+  studentName?: string;
+  blockedAt?: string;
 }
 
 export interface PortalPublicData {
@@ -856,6 +867,8 @@ export interface RegistrationSubmissionRecord {
   answers: Record<string, string>;
   attachments: RegistrationAttachment[];
   adminNotes?: string;
+  deviceId?: string;
+  location?: string;
 }
 
 export type ProgramRequestStatus = 'pending' | 'approved' | 'rejected';

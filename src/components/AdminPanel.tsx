@@ -248,6 +248,67 @@ type AdminPanelTabId =
   | 'translations4'
   | 'translations5';
 
+type AdminTabGroupId = 'content' | 'students' | 'portal' | 'comms' | 'system';
+
+const ADMIN_TAB_GROUPS: {
+  id: AdminTabGroupId;
+  label: string;
+  items: { id: AdminPanelTabId; label: string }[];
+}[] = [
+  {
+    id: 'content',
+    label: 'الدروس والتمارين',
+    items: [
+      { id: 'lessons', label: 'الدروس' },
+      { id: 'matching', label: 'الوصل' },
+      { id: 'dictation', label: 'الإملاء' },
+      { id: 'writing', label: 'الكتابة' },
+      { id: 'catch', label: 'صيد' },
+      { id: 'video', label: 'فيديو' },
+    ],
+  },
+  {
+    id: 'students',
+    label: 'الطلاب والصفوف',
+    items: [
+      { id: 'subscribers', label: 'المشتركون' },
+      { id: 'schedule', label: 'الجداول' },
+      { id: 'liveAttendance', label: 'البث' },
+      { id: 'marking', label: 'التصحيح' },
+      { id: 'submissions', label: 'النتائج' },
+      { id: 'archive', label: 'الأرشيف' },
+    ],
+  },
+  {
+    id: 'portal',
+    label: 'البوابة والواجهة',
+    items: [
+      { id: 'homeContent', label: 'الرئيسية' },
+      { id: 'portal', label: 'البوابة' },
+      { id: 'pdf', label: 'الشهادات' },
+    ],
+  },
+  {
+    id: 'comms',
+    label: 'التواصل والترجمة',
+    items: [
+      { id: 'telegram', label: 'تيليغرام' },
+      { id: 'email', label: 'البريد' },
+      { id: 'translations', label: 'الترجمة' },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'الإعدادات والنظام',
+    items: [
+      { id: 'sheets', label: 'Google Sheets' },
+      { id: 'aiMonitor', label: 'الذكاء' },
+    ],
+  },
+];
+
+const ADMIN_TABS_COMPACT_KEY = 'admin_tabs_compact_icons_only';
+
 const TASHKEEL_BUTTONS = [
   { char: '\u064E', label: 'ـَ', name: 'فتحة' },
   { char: '\u064F', label: 'ـُ', name: 'ضمة' },
@@ -382,10 +443,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   }, [initialTab]);
 
+  const [compactIconsOnly, setCompactIconsOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(ADMIN_TABS_COMPACT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleCompactIconsOnly = () => {
+    setCompactIconsOnly((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(ADMIN_TABS_COMPACT_KEY, next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+
+  const activeTabGroup =
+    ADMIN_TAB_GROUPS.find((g) => g.items.some((it) => it.id === activeTab)) || ADMIN_TAB_GROUPS[0];
+
   const selectTab = (tab: AdminPanelTabId) => {
     const resolved = resolveInitialTab(tab);
     setActiveTab(resolved);
     onTabChange?.(resolved);
+    if (resolved === 'submissions' && answers1Submissions.length === 0 && !loadingAnswers1) {
+      handleLoadAnswers1();
+    }
   };
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
@@ -1275,255 +1360,128 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
 
       {/* Main Admin Body */}
       <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 flex flex-col gap-6">
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-slate-200">
-          <button
-            onClick={() => selectTab('lessons')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'lessons'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>إدارة الكلمات والدروس ({curriculum.length})</span>
-          </button>
+        {/* Grouped Navigation Tabs */}
+        <div className="bg-white rounded-3xl p-2.5 sm:p-3 border border-slate-200/90 shadow-2xs space-y-2.5">
+          {/* Row 1: 5 Concise Parent Groups + Compact Icon-Only Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-0">
+              {ADMIN_TAB_GROUPS.map((group) => {
+                const isGroupActive = group.id === activeTabGroup.id;
+                const renderGroupIcon = () => {
+                  const iconCls = `w-4 h-4 shrink-0 ${isGroupActive ? 'text-white' : 'text-slate-600'}`;
+                  if (group.id === 'content') return <BookOpen className={iconCls} />;
+                  if (group.id === 'students') return <Users className={iconCls} />;
+                  if (group.id === 'portal') return <Globe className={iconCls} />;
+                  if (group.id === 'comms') return <Languages className={iconCls} />;
+                  return <Settings className={iconCls} />;
+                };
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => {
+                      if (!isGroupActive && group.items[0]) {
+                        selectTab(group.items[0].id);
+                      }
+                    }}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      isGroupActive
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200/80'
+                    }`}
+                  >
+                    {renderGroupIcon()}
+                    <span>{group.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <button
-            onClick={() => selectTab('matching')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'matching'
-                ? 'bg-purple-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-purple-400" />
-            <span>تمرين الوصل (وصل)</span>
-          </button>
+            <button
+              type="button"
+              onClick={toggleCompactIconsOnly}
+              className={`px-3 py-2 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                compactIconsOnly
+                  ? 'bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
+              }`}
+              title={compactIconsOnly ? 'عرض أسماء التبويبات مع الأيقونات' : 'تصغير الشريط إلى أيقونات فقط'}
+            >
+              <Sliders className="w-3.5 h-3.5 shrink-0" />
+              <span>{compactIconsOnly ? 'عرض الأسماء' : 'أيقونات فقط'}</span>
+            </button>
+          </div>
 
-          <button
-            onClick={() => selectTab('dictation')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'dictation'
-                ? 'bg-teal-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-teal-400" />
-            <span>تمرين الإملاء (كلمات)</span>
-          </button>
+          {/* Row 2: Active Group Sub-Tabs (Compact 1-2 Word Labels or Icon-Only) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {activeTabGroup.items.map((item) => {
+              const isActive = activeTab === item.id;
+              const getTabStyle = () => {
+                if (!isActive) {
+                  return 'bg-slate-50/80 text-slate-700 hover:bg-slate-100 border border-slate-200/80';
+                }
+                if (item.id === 'writing' || item.id === 'pdf') {
+                  return 'bg-amber-500 text-slate-950 border border-amber-500 shadow-xs';
+                }
+                if (item.id === 'matching') return 'bg-purple-600 text-white border border-purple-600 shadow-xs';
+                if (item.id === 'dictation' || item.id === 'liveAttendance') return 'bg-teal-600 text-white border border-teal-600 shadow-xs';
+                if (item.id === 'catch' || item.id === 'telegram') return 'bg-sky-600 text-white border border-sky-600 shadow-xs';
+                if (item.id === 'video' || item.id === 'subscribers' || item.id === 'archive' || item.id === 'translations') {
+                  return 'bg-indigo-600 text-white border border-indigo-600 shadow-xs';
+                }
+                if (item.id === 'email') return 'bg-rose-600 text-white border border-rose-600 shadow-xs';
+                if (item.id === 'portal' || item.id === 'aiMonitor') return 'bg-slate-900 text-white border border-slate-900 shadow-xs';
+                return 'bg-emerald-600 text-white border border-emerald-600 shadow-xs';
+              };
 
-          <button
-            onClick={() => selectTab('writing')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'writing'
-                ? 'bg-amber-500 text-slate-950 shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Pencil className={`w-4 h-4 ${activeTab === 'writing' ? 'text-slate-950' : 'text-amber-500'}`} />
-            <span>تمرين الكتابة</span>
-          </button>
+              const renderTabIcon = () => {
+                const darkActive = item.id === 'writing' || item.id === 'pdf';
+                const whiteCls = isActive ? (darkActive ? 'text-slate-950' : 'text-white') : '';
+                if (item.id === 'lessons') return <BookOpen className={`w-4 h-4 shrink-0 ${whiteCls || 'text-emerald-600'}`} />;
+                if (item.id === 'matching') return <Sparkles className={`w-4 h-4 shrink-0 ${whiteCls || 'text-purple-500'}`} />;
+                if (item.id === 'dictation') return <Sparkles className={`w-4 h-4 shrink-0 ${whiteCls || 'text-teal-500'}`} />;
+                if (item.id === 'writing') return <Pencil className={`w-4 h-4 shrink-0 ${whiteCls || 'text-amber-500'}`} />;
+                if (item.id === 'catch') return <Target className={`w-4 h-4 shrink-0 ${whiteCls || 'text-sky-600'}`} />;
+                if (item.id === 'video') return <Film className={`w-4 h-4 shrink-0 ${whiteCls || 'text-indigo-600'}`} />;
+                if (item.id === 'marking') return <ClipboardCheck className={`w-4 h-4 shrink-0 ${whiteCls || 'text-emerald-700'}`} />;
+                if (item.id === 'schedule') return <Calendar className={`w-4 h-4 shrink-0 ${whiteCls || 'text-emerald-600'}`} />;
+                if (item.id === 'liveAttendance') return <Radio className={`w-4 h-4 shrink-0 ${whiteCls || 'text-teal-600'}`} />;
+                if (item.id === 'subscribers') return <Users className={`w-4 h-4 shrink-0 ${whiteCls || 'text-indigo-600'}`} />;
+                if (item.id === 'archive') return <Archive className={`w-4 h-4 shrink-0 ${whiteCls || 'text-indigo-700'}`} />;
+                if (item.id === 'submissions') return <Table className={`w-4 h-4 shrink-0 ${whiteCls || 'text-emerald-600'}`} />;
+                if (item.id === 'homeContent') return <LayoutGrid className={`w-4 h-4 shrink-0 ${whiteCls || 'text-emerald-600'}`} />;
+                if (item.id === 'portal') return <Globe className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-emerald-700'}`} />;
+                if (item.id === 'pdf') return <FileText className={`w-4 h-4 shrink-0 ${whiteCls || 'text-amber-600'}`} />;
+                if (item.id === 'telegram') return <Bot className={`w-4 h-4 shrink-0 ${whiteCls || 'text-sky-600'}`} />;
+                if (item.id === 'email') return <Mail className={`w-4 h-4 shrink-0 ${whiteCls || 'text-rose-600'}`} />;
+                if (item.id === 'translations') return <Languages className={`w-4 h-4 shrink-0 ${whiteCls || 'text-indigo-500'}`} />;
+                if (item.id === 'sheets') return <Settings className={`w-4 h-4 shrink-0 ${whiteCls || 'text-emerald-600'}`} />;
+                return <Activity className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-emerald-600'}`} />;
+              };
 
-          <button
-            onClick={() => selectTab('catch')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'catch'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Target className={`w-4 h-4 ${activeTab === 'catch' ? 'text-white' : 'text-sky-600'}`} />
-            <span>صيد</span>
-          </button>
+              const displayLabel =
+                item.id === 'lessons' ? `${item.label} (${curriculum.length})` : item.label;
 
-          <button
-            onClick={() => selectTab('video')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'video'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Film className={`w-4 h-4 ${activeTab === 'video' ? 'text-white' : 'text-indigo-600'}`} />
-            <span>فيديو تفاعلي</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('marking')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'marking'
-                ? 'bg-emerald-700 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <ClipboardCheck className={`w-4 h-4 ${activeTab === 'marking' ? 'text-white' : 'text-emerald-700'}`} />
-            <span>التصحيح والمعلمين</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('schedule')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'schedule'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Calendar className={`w-4 h-4 ${activeTab === 'schedule' ? 'text-white' : 'text-emerald-600'}`} />
-            <span>المجموعات والجدول اليومي</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('liveAttendance')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'liveAttendance'
-                ? 'bg-teal-700 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Radio className={`w-4 h-4 ${activeTab === 'liveAttendance' ? 'text-white' : 'text-teal-600'}`} />
-            <span>حضور البث المباشر</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('subscribers')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'subscribers'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Users className={`w-4 h-4 ${activeTab === 'subscribers' ? 'text-white' : 'text-indigo-600'}`} />
-            <span>المشتركون والأجهزة</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('archive')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'archive'
-                ? 'bg-indigo-700 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Archive className={`w-4 h-4 ${activeTab === 'archive' ? 'text-white' : 'text-indigo-700'}`} />
-            <span>الأرشيف وتصفية المجموعات</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('telegram')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'telegram'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Bot className={`w-4 h-4 ${activeTab === 'telegram' ? 'text-white' : 'text-sky-600'}`} />
-            <span>بوت تيليغرام والإشعارات</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('email')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'email'
-                ? 'bg-rose-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Mail className={`w-4 h-4 ${activeTab === 'email' ? 'text-white' : 'text-rose-600'}`} />
-            <span>البريد الإلكتروني</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('homeContent')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'homeContent'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <LayoutGrid className={`w-4 h-4 ${activeTab === 'homeContent' ? 'text-white' : 'text-emerald-600'}`} />
-            <span>محتوى الصفحة الرئيسية</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('portal')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'portal'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Globe className={`w-4 h-4 ${activeTab === 'portal' ? 'text-emerald-400' : 'text-emerald-700'}`} />
-            <span>البوابة العامة والتسجيل</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('pdf')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'pdf'
-                ? 'bg-amber-500 text-slate-950 shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <FileText className={`w-4 h-4 ${activeTab === 'pdf' ? 'text-slate-950' : 'text-amber-600'}`} />
-            <span>تقارير PDF والشهادات</span>
-          </button>
-
-          <button
-            onClick={() => {
-              selectTab('submissions');
-              if (answers1Submissions.length === 0 && !loadingAnswers1) {
-                handleLoadAnswers1();
-              }
-            }}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'submissions'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Table className="w-4 h-4" />
-            <span>نتائج الطلاب (answers 1)</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('sheets')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'sheets'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Settings className="w-4 h-4 text-emerald-500" />
-            <span>إعدادات ربط Google Sheets</span>
-            {sheetsConfig.enabled && sheetsConfig.webhookUrl && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            )}
-          </button>
-
-          <button
-            onClick={() => selectTab('aiMonitor')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'aiMonitor'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Activity className={`w-4 h-4 ${activeTab === 'aiMonitor' ? 'text-emerald-400' : 'text-emerald-600'}`} />
-            <span>مراقب الذكاء و Groq</span>
-          </button>
-
-          <button
-            onClick={() => selectTab('translations')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'translations'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-            }`}
-          >
-            <Languages className={`w-4 h-4 ${activeTab === 'translations' ? 'text-white' : 'text-indigo-500'}`} />
-            <span>إدارة وتخصيص الترجمة الموحدة</span>
-          </button>
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectTab(item.id)}
+                  title={displayLabel}
+                  aria-label={displayLabel}
+                  className={`flex items-center gap-1.5 ${
+                    compactIconsOnly ? 'px-3 py-2.5' : 'px-3.5 py-2'
+                  } rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${getTabStyle()}`}
+                >
+                  {renderTabIcon()}
+                  {!compactIconsOnly && <span>{displayLabel}</span>}
+                  {item.id === 'sheets' && sheetsConfig.enabled && sheetsConfig.webhookUrl && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* TAB 1: LESSONS & WORDS MANAGEMENT */}

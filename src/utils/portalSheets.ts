@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import {
+  BlockedContactEntry,
   PortalContentItem,
   PortalCustomCardColor,
   PortalProgramCardColorTheme,
@@ -999,6 +1000,20 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
     dismissedSimilarityKeys: Array.isArray(s.dismissedSimilarityKeys)
       ? Array.from(new Set(s.dismissedSimilarityKeys.map((k) => String(k || '').trim()).filter(Boolean)))
       : [],
+    blockedDevices: Array.isArray(s.blockedDevices)
+      ? Array.from(new Set(s.blockedDevices.map((d) => String(d || '').trim().toUpperCase()).filter(Boolean)))
+      : [],
+    blockedContacts: Array.isArray(s.blockedContacts)
+      ? s.blockedContacts
+          .filter((c): c is BlockedContactEntry => Boolean(c && c.type && c.value))
+          .map((c) => ({
+            type: c.type,
+            value: String(c.value || '').trim().toLowerCase(),
+            displayValue: c.displayValue ? String(c.displayValue).trim() : String(c.value || '').trim(),
+            studentName: c.studentName ? String(c.studentName).trim() : undefined,
+            blockedAt: c.blockedAt ? String(c.blockedAt).trim() : undefined,
+          }))
+      : [],
     accessShareImageUrl: s.accessShareImageUrl ? String(s.accessShareImageUrl).trim() : '',
     registerShareImageUrl: s.registerShareImageUrl ? String(s.registerShareImageUrl).trim() : '',
   };
@@ -1031,6 +1046,7 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
       mediaUrl: primaryMedia,
       galleryImages: cleanGallery.length > 0 ? cleanGallery : primaryMedia && it.section === 'gallery' ? [primaryMedia] : undefined,
       thumbnailUrl: it.thumbnailUrl ? String(it.thumbnailUrl).trim() : undefined,
+      chatThumbnailUrl: it.chatThumbnailUrl ? String(it.chatThumbnailUrl).trim() : undefined,
       linkUrl: it.linkUrl ? String(it.linkUrl).trim() : undefined,
       linkLabel: it.linkLabel ? String(it.linkLabel).trim() : undefined,
       linkLabelEn: it.linkLabelEn ? String(it.linkLabelEn).trim() : undefined,
@@ -1341,6 +1357,7 @@ async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<voi
           actionType: it.actionType || '',
           mediaUrl: it.mediaUrl || '',
           thumbnailUrl: it.thumbnailUrl || '',
+          chatThumbnailUrl: it.chatThumbnailUrl || '',
           galleryImages: Array.isArray(it.galleryImages) ? it.galleryImages.slice(0, 10) : [],
         })),
     };
@@ -1874,6 +1891,95 @@ export async function sendCustomAdminEmails(
   }
 }
 
+export function isDevPreviewOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname.toLowerCase();
+  return (
+    h.startsWith('ais-dev-') ||
+    h.startsWith('ais-pre-') ||
+    h === 'localhost' ||
+    h === '127.0.0.1'
+  );
+}
+
+function normBlockedPhoneClient(raw?: string): string {
+  const digits = normalizeDigits(String(raw || '')).replace(/\D+/g, '');
+  if (digits.length < 7) return '';
+  if (digits.startsWith('66') && digits.length >= 10 && digits.length <= 12) return '0' + digits.slice(2);
+  if (digits.startsWith('0066') && digits.length >= 12) return '0' + digits.slice(4);
+  if (digits.startsWith('00') && digits.length > 10) return digits.slice(2);
+  return digits;
+}
+
+function normBlockedSocialClient(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me|line\.me\/ti\/p\/~?|line\.me|wa\.me)\/?/i, '')
+    .replace(/^@+/, '')
+    .replace(/[/?#].*$/, '')
+    .trim();
+}
+
+export function isRegistrationBlockedBySettings(
+  settings: PortalSettingsConfig,
+  candidate: {
+    deviceId?: string;
+    phone?: string;
+    email?: string;
+    telegramUsername?: string;
+    answers?: Record<string, string>;
+  }
+): boolean {
+  const devUpper = String(candidate.deviceId || '').trim().toUpperCase();
+  if (devUpper && Array.isArray(settings.blockedDevices)) {
+    if (settings.blockedDevices.some((d) => String(d || '').trim().toUpperCase() === devUpper)) {
+      return true;
+    }
+  }
+  const blockedContacts = Array.isArray(settings.blockedContacts) ? settings.blockedContacts : [];
+  if (blockedContacts.length === 0) return false;
+
+  const phonesToCheck = new Set<string>();
+  const emailsToCheck = new Set<string>();
+  const socialsToCheck = new Set<string>();
+
+  const p0 = normBlockedPhoneClient(candidate.phone);
+  if (p0) phonesToCheck.add(p0);
+  const e0 = String(candidate.email || '').trim().toLowerCase();
+  if (e0 && e0.includes('@')) emailsToCheck.add(e0);
+  const s0 = normBlockedSocialClient(candidate.telegramUsername);
+  if (s0 && s0.length >= 3) socialsToCheck.add(s0);
+
+  if (candidate.answers && typeof candidate.answers === 'object') {
+    for (const [k, rawV] of Object.entries(candidate.answers)) {
+      const v = String(rawV || '').trim();
+      if (!v || /^https?:\/\/drive\.google\.com/i.test(v)) continue;
+      const kl = k.toLowerCase();
+      if (kl.includes('هاتف') || kl.includes('جوال') || kl.includes('واتس') || kl.includes('phone') || kl.includes('tel')) {
+        const pn = normBlockedPhoneClient(v);
+        if (pn) phonesToCheck.add(pn);
+      }
+      if (v.includes('@') && v.includes('.') && !v.includes(' ')) {
+        emailsToCheck.add(v.toLowerCase());
+      }
+      if (kl.includes('تيليغرام') || kl.includes('لاين') || kl.includes('تواصل') || kl.includes('telegram') || kl.includes('line') || kl.includes('معرف')) {
+        const sn = normBlockedSocialClient(v);
+        if (sn && sn.length >= 3) socialsToCheck.add(sn);
+      }
+    }
+  }
+
+  return blockedContacts.some((bc) => {
+    const val = String(bc.value || '').trim().toLowerCase();
+    if (!val) return false;
+    if (bc.type === 'phone') return phonesToCheck.has(normBlockedPhoneClient(val) || val);
+    if (bc.type === 'email') return emailsToCheck.has(val);
+    if (bc.type === 'social') return socialsToCheck.has(normBlockedSocialClient(val) || val);
+    return false;
+  });
+}
+
 export async function submitPortalRegistrationToSheets(
   webhookUrl: string,
   payload: {
@@ -1888,9 +1994,13 @@ export async function submitPortalRegistrationToSheets(
     stage1ProgramName?: string;
     stage1DefaultClassroomId?: string;
     stage1DefaultClassroomName?: string;
+    deviceId?: string;
+    lat?: number | null;
+    lng?: number | null;
   }
 ): Promise<{
   success: boolean;
+  blocked?: boolean;
   registrationId?: string;
   student?: StudentRegistrant;
   telegramDeepLink?: string;
@@ -1900,6 +2010,19 @@ export async function submitPortalRegistrationToSheets(
   message?: string;
   offlineFallback?: boolean;
 }> {
+  // Fast local blacklist guard before making request / creating offline ID
+  if (
+    isRegistrationBlockedBySettings(payload.settings, {
+      deviceId: payload.deviceId,
+      phone: payload.phone,
+      email: payload.email,
+      telegramUsername: payload.telegramUsername,
+      answers: payload.answers,
+    })
+  ) {
+    return { success: false, blocked: true, message: 'BLOCKED' };
+  }
+
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
   const stage1ProgId = payload.settings.stage1DefaultProgramId || DEFAULT_PROGRAM_ID;
   const stage1ProgName = payload.stage1ProgramName || 'القسم الافتراضي (المرحلة التمهيدية)';
@@ -1936,7 +2059,14 @@ export async function submitPortalRegistrationToSheets(
         registrationIdMode: idMode,
         registrationIdLength: idLength,
         appBaseUrl: originBase,
+        deviceId: payload.deviceId || '',
+        lat: payload.lat ?? null,
+        lng: payload.lng ?? null,
       });
+
+      if (res.data?.blocked === true || res.data?.errorCode === 'REGISTRATION_BLOCKED') {
+        return { success: false, blocked: true, message: 'BLOCKED' };
+      }
 
       if (res.success && res.data?.portalHandled && res.data?.registrationId) {
         const regId = String(res.data.registrationId);
@@ -1983,6 +2113,8 @@ export async function submitPortalRegistrationToSheets(
             phone: payload.phone,
             answers: payload.answers,
             attachments: payload.attachments,
+            deviceId: payload.deviceId || undefined,
+            location: res.data.locationLabel ? String(res.data.locationLabel) : undefined,
           },
           ...localSubs,
         ]);

@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbydVvz3BxdYs4KcFKhjaFx6o0D-LNWG-BQWXZ_wxehgCq4JpDxyMvZkzk5mwM1FrjtkYw/exec';
+  'https://script.google.com/macros/s/AKfycbzzgdcPad0z39bdZ4M-thhR0t-lxROJL0sVfhJSkyIEdKpbZj56TIAD-DEE1ZsL_f-P1A/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -9507,6 +9507,7 @@ function readPortalDataGS(ss) {
       mediaUrl: String(row[5] || "").trim() || undefined,
       galleryImages: Array.isArray(extra.galleryImages) ? extra.galleryImages : undefined,
       thumbnailUrl: extra.thumbnailUrl || undefined,
+      chatThumbnailUrl: extra.chatThumbnailUrl || undefined,
       linkUrl: String(row[6] || "").trim() || undefined,
       linkLabel: String(row[7] || "").trim() || undefined,
       linkLabelEn: extra.linkLabelEn || undefined,
@@ -9666,6 +9667,7 @@ function writePortalDataGS(ss, dataObj) {
       descriptionTh: it.descriptionTh || "",
       galleryImages: Array.isArray(it.galleryImages) ? it.galleryImages : [],
       thumbnailUrl: it.thumbnailUrl || "",
+      chatThumbnailUrl: it.chatThumbnailUrl || "",
       linkLabelEn: it.linkLabelEn || "",
       linkLabelTh: it.linkLabelTh || "",
       badgeTextEn: it.badgeTextEn || "",
@@ -9814,17 +9816,21 @@ function writeRegistrationQuestionsGS(ss, questions) {
 
 function getRegistrationSubmissionsSheetGS(ss) {
   var sheet = ss.getSheetByName(REG_SUBMISSIONS_SHEET_NAME);
+  var headers = [
+    "تاريخ التسجيل", "رقم المشترك ID", "اسم المتقدم", "البرنامج الحالي",
+    "المرحلة", "الحالة", "معرف تيليغرام", "البريد الإلكتروني",
+    "رقم الهاتف", "الإجابات JSON", "المرفقات JSON", "ملاحظات الإدارة",
+    "معرف الجهاز", "الموقع الجغرافي"
+  ];
   if (!sheet) {
     sheet = ss.insertSheet(REG_SUBMISSIONS_SHEET_NAME);
-    var headers = [
-      "تاريخ التسجيل", "رقم المشترك ID", "اسم المتقدم", "البرنامج الحالي",
-      "المرحلة", "الحالة", "معرف تيليغرام", "البريد الإلكتروني",
-      "رقم الهاتف", "الإجابات JSON", "المرفقات JSON", "ملاحظات الإدارة"
-    ];
     sheet.appendRow(headers);
     sheet.getRange(1, 1, 1, headers.length).setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
     sheet.setFrozenRows(1);
     sheet.setRightToLeft(true);
+  } else if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < 14) {
+    sheet.getRange(1, 13, 1, 2).setValues([["معرف الجهاز", "الموقع الجغرافي"]])
+      .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
   }
   return sheet;
 }
@@ -9832,7 +9838,7 @@ function getRegistrationSubmissionsSheetGS(ss) {
 function readRegistrationSubmissionsGS(ss) {
   var sheet = ss.getSheetByName(REG_SUBMISSIONS_SHEET_NAME);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(12, sheet.getLastColumn())).getValues();
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(14, sheet.getLastColumn())).getValues();
   var list = [];
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
@@ -9856,7 +9862,9 @@ function readRegistrationSubmissionsGS(ss) {
       phone: String(row[8] || "").trim() || undefined,
       answers: (ansObj && typeof ansObj === "object") ? ansObj : {},
       attachments: Array.isArray(attArr) ? attArr : [],
-      adminNotes: String(row[11] || "").trim() || undefined
+      adminNotes: String(row[11] || "").trim() || undefined,
+      deviceId: String(row[12] || "").trim() || undefined,
+      location: String(row[13] || "").trim() || undefined
     });
   }
   return list.reverse();
@@ -13436,14 +13444,6 @@ function doPost(e) {
 
     if (data.action === "submit_portal_registration") {
       if (data.appBaseUrl) saveAppBaseUrlGS(data.appBaseUrl);
-      var regSheetSub = getIDRegistrantsSheet(ss);
-      var subSheet = getRegistrationSubmissionsSheetGS(ss);
-      var newRegId = generateNextRegistrantIdGS(
-        regSheetSub,
-        ss,
-        String(data.registrationIdMode || "random"),
-        Number(data.registrationIdLength) || 7
-      );
       var regStudentName = String(data.studentName || "").trim();
       if (!regStudentName) {
         return ContentService.createTextOutput(JSON.stringify({
@@ -13452,48 +13452,14 @@ function doPost(e) {
           error: "يرجى إدخال الاسم الكامل في استمارة التسجيل."
         })).setMimeType(ContentService.MimeType.JSON);
       }
-      var stage1ProgramId = String(data.stage1DefaultProgramId || "prog_default").trim() || "prog_default";
-      var stage1ClassroomId = String(data.stage1DefaultClassroomId || "").trim();
-      var stage1ProgramName = String(data.stage1ProgramName || "القسم الافتراضي (المرحلة التمهيدية)").trim();
-      var stage1ClassroomName = String(data.stage1DefaultClassroomName || stage1ClassroomId || "").trim();
-      var activeBaseUrlSub = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
-      var nowSub = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Bangkok", "yyyy/MM/dd HH:mm");
 
-      // 1. إضافة المشترك فوراً في ورقة ID registrants بالمسميات المقروءة للبرنامج والفصل واللغة المفضلة
-      var tgCfgSub = readTelegramConfigGS(ss);
-      var cleanBotUser = String(tgCfgSub.botUsername || data.botUsername || "").replace(/^@/, "").trim();
       var regEmail = String(data.email || "").trim();
-      var regLang = normPreferredLangGS(data.preferredLang || data.lang || "ar");
-      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, "[]", "مسموح", "", "", stage1ProgramName || stage1ProgramId, "", "", stage1ClassroomName, "", "", regEmail, regLang]);
-      var createdRegRowNum = regSheetSub.getLastRow();
-      var syncSubRes = syncRegistrantLinkAndQrCellsGS(regSheetSub, createdRegRowNum, newRegId, regStudentName, activeBaseUrlSub, cleanBotUser);
-      var createdDirectUrl = String(syncSubRes.directLoginUrl || "").trim();
-      var createdQrUrl = String(syncSubRes.qrImageUrl || "").trim();
-      var tgDeepLink = String(syncSubRes.telegramDirectUrl || "").trim() || (cleanBotUser ? ("https://t.me/" + cleanBotUser + "?start=" + newRegId) : "");
-      var createdTgQrUrl = String(syncSubRes.telegramQrImageUrl || "").trim() || (tgDeepLink ? buildQrImageUrlGS(tgDeepLink) : "");
-
-      // 2. حفظ تفاصيل الطلب في ورقة طلبات_التسجيل
-      var ansMap = (data.answers && typeof data.answers === "object") ? data.answers : {};
-      var attList = Array.isArray(data.attachments) ? data.attachments : [];
       var regPhone = String(data.phone || "").trim();
       var regTgUser = String(data.telegramUsername || "").trim();
-      var stage1StatusLabel = "المرحلة 1 - في القسم الافتراضي (" + stage1ProgramName + ")";
-      subSheet.appendRow([
-        nowSub,
-        newRegId,
-        regStudentName,
-        stage1ProgramId,
-        "stage1_default",
-        stage1StatusLabel,
-        regTgUser,
-        regEmail,
-        regPhone,
-        JSON.stringify(ansMap),
-        JSON.stringify(attList),
-        ""
-      ]);
+      var regDeviceId = String(data.deviceId || "").trim();
+      var ansMap = (data.answers && typeof data.answers === "object") ? data.answers : {};
+      var attList = Array.isArray(data.attachments) ? data.attachments : [];
 
-      // 3. فحص تشابه البيانات مع مشتركين أو طلبات سابقة + إشعار الإدارة عبر تيليغرام
       var normPhoneSimGS = function(rawVal) {
         var digits = normRegDigitsGS(rawVal).replace(/[^0-9]/g, "");
         if (digits.length < 7) return "";
@@ -13521,18 +13487,181 @@ function doPost(e) {
           .trim()
           .toLowerCase();
       };
+
+      // فحص قائمة المنع الصامتة قبل إنشاء رقم تسجيل أو كتابة أي صف في الأوراق
+      var curPhoneNorm = normPhoneSimGS(regPhone);
+      var curEmailNorm = String(regEmail || "").trim().toLowerCase();
+      var curTgNorm = normSocialSimGS(regTgUser);
+      try {
+        var pDataSec = readPortalDataGS(ss);
+        var settingsSec = (pDataSec && pDataSec.settings) ? pDataSec.settings : {};
+        var bDevices = Array.isArray(settingsSec.blockedDevices) ? settingsSec.blockedDevices : [];
+        var bContacts = Array.isArray(settingsSec.blockedContacts) ? settingsSec.blockedContacts : [];
+        var isBlockedReg = false;
+        if (regDeviceId) {
+          var regDevLow = regDeviceId.toLowerCase();
+          for (var bdIdx = 0; bdIdx < bDevices.length; bdIdx++) {
+            if (String(bDevices[bdIdx] || "").trim().toLowerCase() === regDevLow) {
+              isBlockedReg = true;
+              break;
+            }
+          }
+        }
+        if (!isBlockedReg && bContacts.length > 0) {
+          var ansVals = [];
+          var ansKeysSec = Object.keys(ansMap);
+          for (var akSec = 0; akSec < ansKeysSec.length; akSec++) {
+            var vSec = String(ansMap[ansKeysSec[akSec]] || "").trim();
+            if (vSec) ansVals.push(vSec);
+          }
+          for (var bcIdx = 0; bcIdx < bContacts.length; bcIdx++) {
+            var bc = bContacts[bcIdx];
+            if (!bc || !bc.value) continue;
+            var bcVal = String(bc.value || "").trim().toLowerCase();
+            if (bc.type === "phone") {
+              var bcPhone = normPhoneSimGS(bcVal);
+              if (bcPhone && curPhoneNorm === bcPhone) { isBlockedReg = true; break; }
+              for (var av1 = 0; av1 < ansVals.length; av1++) {
+                if (bcPhone && normPhoneSimGS(ansVals[av1]) === bcPhone) { isBlockedReg = true; break; }
+              }
+            } else if (bc.type === "email") {
+              if (curEmailNorm && curEmailNorm === bcVal) { isBlockedReg = true; break; }
+              for (var av2 = 0; av2 < ansVals.length; av2++) {
+                if (ansVals[av2].toLowerCase() === bcVal) { isBlockedReg = true; break; }
+              }
+            } else if (bc.type === "social") {
+              var bcSoc = normSocialSimGS(bcVal);
+              if (bcSoc && curTgNorm === bcSoc) { isBlockedReg = true; break; }
+              for (var av3 = 0; av3 < ansVals.length; av3++) {
+                if (bcSoc && normSocialSimGS(ansVals[av3]) === bcSoc) { isBlockedReg = true; break; }
+              }
+            }
+            if (isBlockedReg) break;
+          }
+        }
+        if (isBlockedReg) {
+          try {
+            var tgCfgSec = readTelegramConfigGS(ss);
+            if (tgCfgSec.botToken && tgCfgSec.adminChatId) {
+              sendTelegramBotMessageGS(
+                ss,
+                tgCfgSec.adminChatId,
+                "⛔ <b>محاولة تسجيل محظورة</b> تم صدّها صامتاً قبل إنشاء رقم للمشترك.\\n• الاسم المدخل: " + regStudentName + (regPhone ? "\\n• الهاتف: " + regPhone : "") + (regDeviceId ? "\\n• الجهاز: <code>" + regDeviceId + "</code>" : ""),
+                ""
+              );
+            }
+          } catch (tgBlkErr) {}
+          return ContentService.createTextOutput(JSON.stringify({
+            success: false,
+            portalHandled: true,
+            blocked: true,
+            errorCode: "REGISTRATION_BLOCKED",
+            error: "BLOCKED"
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+      } catch (secErr) {}
+
+      var regSheetSub = getIDRegistrantsSheet(ss);
+      var subSheet = getRegistrationSubmissionsSheetGS(ss);
+      var newRegId = generateNextRegistrantIdGS(
+        regSheetSub,
+        ss,
+        String(data.registrationIdMode || "random"),
+        Number(data.registrationIdLength) || 7
+      );
+      var stage1ProgramId = String(data.stage1DefaultProgramId || "prog_default").trim() || "prog_default";
+      var stage1ClassroomId = String(data.stage1DefaultClassroomId || "").trim();
+      var stage1ProgramName = String(data.stage1ProgramName || "القسم الافتراضي (المرحلة التمهيدية)").trim();
+      var stage1ClassroomName = String(data.stage1DefaultClassroomName || stage1ClassroomId || "").trim();
+      var activeBaseUrlSub = String(data.appBaseUrl || getAppBaseUrlGS() || "").trim();
+      var nowSub = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Bangkok", "yyyy/MM/dd HH:mm");
+
+      var regLocDisplay = "";
+      var hasGeoSub = data.lat !== undefined && data.lat !== null && data.lng !== undefined && data.lng !== null && String(data.lat) !== "" && String(data.lng) !== "" && !isNaN(Number(data.lat)) && !isNaN(Number(data.lng));
+      if (hasGeoSub) {
+        var rLatN = Number(data.lat);
+        var rLngN = Number(data.lng);
+        var geoLblSub = reverseGeocodeLocGS(rLatN, rLngN);
+        var coordText = rLatN.toFixed(5) + ", " + rLngN.toFixed(5);
+        regLocDisplay = (geoLblSub && geoLblSub !== "غير متاح" && geoLblSub.indexOf(rLatN.toFixed(4)) === -1)
+          ? (geoLblSub + " (" + coordText + ")")
+          : coordText;
+      }
+
+      // 1. إضافة المشترك فوراً في ورقة ID registrants بالمسميات المقروءة للبرنامج والفصل واللغة المفضلة
+      var tgCfgSub = readTelegramConfigGS(ss);
+      var cleanBotUser = String(tgCfgSub.botUsername || data.botUsername || "").replace(/^@/, "").trim();
+      var regLang = normPreferredLangGS(data.preferredLang || data.lang || "ar");
+      var initialDevicesList = regDeviceId
+        ? [{ deviceId: regDeviceId, location: regLocDisplay || "تسجيل جديد", lastLogin: nowSub }]
+        : [];
+      regSheetSub.appendRow([newRegId, regStudentName, "مفعّل", 1, JSON.stringify(initialDevicesList), "مسموح", "", "", stage1ProgramName || stage1ProgramId, "", "", stage1ClassroomName, "", "", regEmail, regLang]);
+      var createdRegRowNum = regSheetSub.getLastRow();
+      var syncSubRes = syncRegistrantLinkAndQrCellsGS(regSheetSub, createdRegRowNum, newRegId, regStudentName, activeBaseUrlSub, cleanBotUser);
+      var createdDirectUrl = String(syncSubRes.directLoginUrl || "").trim();
+      var createdQrUrl = String(syncSubRes.qrImageUrl || "").trim();
+      var tgDeepLink = String(syncSubRes.telegramDirectUrl || "").trim() || (cleanBotUser ? ("https://t.me/" + cleanBotUser + "?start=" + newRegId) : "");
+      var createdTgQrUrl = String(syncSubRes.telegramQrImageUrl || "").trim() || (tgDeepLink ? buildQrImageUrlGS(tgDeepLink) : "");
+
+      // 2. حفظ تفاصيل الطلب في ورقة طلبات_التسجيل
+      var stage1StatusLabel = "المرحلة 1 - في القسم الافتراضي (" + stage1ProgramName + ")";
+      subSheet.appendRow([
+        nowSub,
+        newRegId,
+        regStudentName,
+        stage1ProgramId,
+        "stage1_default",
+        stage1StatusLabel,
+        regTgUser,
+        regEmail,
+        regPhone,
+        JSON.stringify(ansMap),
+        JSON.stringify(attList),
+        "",
+        regDeviceId,
+        regLocDisplay
+      ]);
+
+      // 3. فحص تشابه البيانات والجهاز والموقع مع مشتركين أو طلبات سابقة + إشعار الإدارة عبر تيليغرام
+      var parseCoordsRegGS = function(locStr) {
+        var m = String(locStr || "").match(new RegExp("(-?\\\\d+(?:\\\\.\\\\d+)?)\\\\s*,\\\\s*(-?\\\\d+(?:\\\\.\\\\d+)?)"));
+        if (!m) return null;
+        var a = Number(m[1]);
+        var b = Number(m[2]);
+        if (isNaN(a) || isNaN(b) || Math.abs(a) > 90 || Math.abs(b) > 180) return null;
+        return { lat: a, lng: b };
+      };
+      var calcDistMetersRegGS = function(c1, c2) {
+        var R = 6371000;
+        var toRad = Math.PI / 180;
+        var dLat = (c2.lat - c1.lat) * toRad;
+        var dLng = (c2.lng - c1.lng) * toRad;
+        var sa = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(c1.lat * toRad) * Math.cos(c2.lat * toRad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return R * 2 * Math.atan2(Math.sqrt(sa), Math.sqrt(1 - sa));
+      };
+      var isLocMatchRegGS = function(locA, locB) {
+        var a = String(locA || "").trim();
+        var b = String(locB || "").trim();
+        if (!a || !b || a === "غير متاح" || b === "غير متاح" || a === "تسجيل جديد" || b === "تسجيل جديد") return false;
+        var ca = parseCoordsRegGS(a);
+        var cb = parseCoordsRegGS(b);
+        if (ca && cb) {
+          return calcDistMetersRegGS(ca, cb) <= 150;
+        }
+        return a.toLowerCase() === b.toLowerCase() && a.length >= 4;
+      };
       var simWarningLines = [];
       try {
-        var curPhoneNorm = normPhoneSimGS(regPhone);
-        var curEmailNorm = String(regEmail || "").trim().toLowerCase();
-        var curTgNorm = normSocialSimGS(regTgUser);
         var curNameNorm = normNameSimGS(regStudentName);
+        var curDevNorm = String(regDeviceId || "").trim().toLowerCase();
         var seenMatchIds = {};
         var prevSubs = readRegistrationSubmissionsGS(ss);
         for (var psIdx = 0; psIdx < prevSubs.length; psIdx++) {
           var ps = prevSubs[psIdx];
           if (!ps || String(ps.registrationId) === String(newRegId)) continue;
           var reasons = [];
+          if (curDevNorm && String(ps.deviceId || "").trim().toLowerCase() === curDevNorm) reasons.push("نفس الجهاز");
+          if (regLocDisplay && isLocMatchRegGS(regLocDisplay, ps.location)) reasons.push("نفس الموقع الجغرافي");
           if (curPhoneNorm && normPhoneSimGS(ps.phone) === curPhoneNorm) reasons.push("نفس الهاتف");
           if (curEmailNorm && String(ps.email || "").trim().toLowerCase() === curEmailNorm) reasons.push("نفس البريد");
           if (curTgNorm && normSocialSimGS(ps.telegramUsername) === curTgNorm) reasons.push("نفس تيليغرام");
@@ -13549,6 +13678,16 @@ function doPost(e) {
             var pr = prevRegs[prIdx];
             if (!pr || String(pr.id) === String(newRegId) || seenMatchIds[pr.id]) continue;
             var rReasons = [];
+            var prDevs = Array.isArray(pr.devices) ? pr.devices : [];
+            for (var pdIdx = 0; pdIdx < prDevs.length; pdIdx++) {
+              var pDevObj = prDevs[pdIdx] || {};
+              if (curDevNorm && String(pDevObj.deviceId || "").trim().toLowerCase() === curDevNorm && rReasons.indexOf("نفس الجهاز") === -1) {
+                rReasons.push("نفس الجهاز");
+              }
+              if (regLocDisplay && isLocMatchRegGS(regLocDisplay, pDevObj.location) && rReasons.indexOf("نفس الموقع الجغرافي") === -1) {
+                rReasons.push("نفس الموقع الجغرافي");
+              }
+            }
             if (curEmailNorm && String(pr.email || "").trim().toLowerCase() === curEmailNorm) rReasons.push("نفس البريد");
             if (curNameNorm && curNameNorm.length >= 6 && normNameSimGS(pr.name) === curNameNorm) rReasons.push("تشابه الاسم");
             if (rReasons.length > 0) {
@@ -13763,7 +13902,7 @@ function doPost(e) {
           name: regStudentName,
           status: "مفعّل",
           maxDevices: 1,
-          devices: [],
+          devices: initialDevicesList,
           requireLocation: false,
           directLoginUrl: createdDirectUrl,
           qrImageUrl: createdQrUrl,

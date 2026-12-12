@@ -35,8 +35,14 @@ import {
   FolderOpen,
   Unlink,
   CalendarDays,
+  ShieldOff,
 } from 'lucide-react';
-import { PortalPublicData, RegistrationSubmissionRecord, StudentRegistrant } from '../types';
+import {
+  BlockedContactEntry,
+  PortalPublicData,
+  RegistrationSubmissionRecord,
+  StudentRegistrant,
+} from '../types';
 import {
   CourseClassroom,
   CourseCustomSchedulePlan,
@@ -72,6 +78,9 @@ import {
 import {
   buildDuplicateClusters,
   DuplicateEntityCluster,
+  normalizeEmailForMatch,
+  normalizePhoneForMatch,
+  normalizeSocialForMatch,
 } from '../utils/duplicateDetection';
 import { getDirectImageUrl } from '../utils/mediaUrl';
 
@@ -289,6 +298,13 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const [localDismissedKeys, setLocalDismissedKeys] = useState<string[]>(() =>
     (portalData || getLocalPortalData()).settings.dismissedSimilarityKeys || []
   );
+  const [savingBlockKey, setSavingBlockKey] = useState<string | null>(null);
+  const [localBlockedDevices, setLocalBlockedDevices] = useState<string[]>(() =>
+    (portalData || getLocalPortalData()).settings.blockedDevices || []
+  );
+  const [localBlockedContacts, setLocalBlockedContacts] = useState<BlockedContactEntry[]>(() =>
+    (portalData || getLocalPortalData()).settings.blockedContacts || []
+  );
 
   // Filters & search
   const [searchQuery, setSearchQuery] = useState('');
@@ -392,9 +408,154 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     if (portalData?.settings?.dismissedSimilarityKeys) {
       setLocalDismissedKeys(portalData.settings.dismissedSimilarityKeys);
     }
-  }, [portalData?.settings?.dismissedSimilarityKeys]);
+    if (portalData?.settings?.blockedDevices) {
+      setLocalBlockedDevices(portalData.settings.blockedDevices);
+    }
+    if (portalData?.settings?.blockedContacts) {
+      setLocalBlockedContacts(portalData.settings.blockedContacts);
+    }
+  }, [
+    portalData?.settings?.dismissedSimilarityKeys,
+    portalData?.settings?.blockedDevices,
+    portalData?.settings?.blockedContacts,
+  ]);
 
   const effectiveDismissedKeys = portalData?.settings?.dismissedSimilarityKeys ?? localDismissedKeys;
+  const effectiveBlockedDevices = portalData?.settings?.blockedDevices ?? localBlockedDevices;
+  const effectiveBlockedContacts = portalData?.settings?.blockedContacts ?? localBlockedContacts;
+
+  const blockedDevicesSet = useMemo(
+    () => new Set(effectiveBlockedDevices.map((d) => String(d || '').trim().toLowerCase()).filter(Boolean)),
+    [effectiveBlockedDevices]
+  );
+
+  const isMemberContactsBlocked = (m: { phone?: string; email?: string; social?: string }): boolean => {
+    const pNorm = normalizePhoneForMatch(m.phone);
+    const eNorm = normalizeEmailForMatch(m.email);
+    const sNorm = normalizeSocialForMatch(m.social);
+    return effectiveBlockedContacts.some(
+      (b) =>
+        (b.type === 'phone' && pNorm && normalizePhoneForMatch(b.value) === pNorm) ||
+        (b.type === 'email' && eNorm && normalizeEmailForMatch(b.value) === eNorm) ||
+        (b.type === 'social' && sNorm && normalizeSocialForMatch(b.value) === sNorm)
+    );
+  };
+
+  const handleToggleBlockDeviceId = async (deviceId: string, labelName?: string) => {
+    const clean = String(deviceId || '').trim();
+    if (!clean) return;
+    setSavingBlockKey(`dev:${clean}`);
+    try {
+      const basePortal = portalData || getLocalPortalData();
+      const prev = basePortal.settings.blockedDevices || localBlockedDevices || [];
+      const exists = prev.some((d) => d.trim().toLowerCase() === clean.toLowerCase());
+      const nextDevices = exists
+        ? prev.filter((d) => d.trim().toLowerCase() !== clean.toLowerCase())
+        : Array.from(new Set([...prev, clean]));
+      setLocalBlockedDevices(nextDevices);
+      const nextPortal: PortalPublicData = {
+        ...basePortal,
+        settings: {
+          ...basePortal.settings,
+          blockedDevices: nextDevices,
+        },
+      };
+      onUpdatePortalData?.(nextPortal);
+      const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+      setStatusBanner({
+        type: res.success ? 'success' : 'warning',
+        text: exists
+          ? `تم إلغاء حظر الجهاز (${clean.slice(0, 12)}) من التسجيل.`
+          : `تم منع التسجيل من هذا الجهاز (${labelName || clean.slice(0, 12)}) بصمت وحفظه في الشيت.`,
+      });
+    } finally {
+      setSavingBlockKey(null);
+    }
+  };
+
+  const handleToggleBlockMemberContacts = async (m: {
+    id?: string;
+    name?: string;
+    phone?: string;
+    email?: string;
+    social?: string;
+  }) => {
+    const pNorm = normalizePhoneForMatch(m.phone);
+    const eNorm = normalizeEmailForMatch(m.email);
+    const sNorm = normalizeSocialForMatch(m.social);
+    const nowIso = new Date().toISOString().slice(0, 10);
+    const entries: BlockedContactEntry[] = [];
+    if (pNorm) entries.push({ type: 'phone', value: pNorm, displayValue: m.phone, studentName: m.name, blockedAt: nowIso });
+    if (eNorm) entries.push({ type: 'email', value: eNorm, displayValue: m.email, studentName: m.name, blockedAt: nowIso });
+    if (sNorm) entries.push({ type: 'social', value: sNorm, displayValue: m.social, studentName: m.name, blockedAt: nowIso });
+    if (entries.length === 0) return;
+    setSavingBlockKey(`contacts:${m.id || m.name || ''}`);
+    try {
+      const basePortal = portalData || getLocalPortalData();
+      const prev = basePortal.settings.blockedContacts || localBlockedContacts || [];
+      const currentlyBlocked = isMemberContactsBlocked(m);
+      const nextContacts = currentlyBlocked
+        ? prev.filter(
+            (b) =>
+              !(
+                (b.type === 'phone' && pNorm && normalizePhoneForMatch(b.value) === pNorm) ||
+                (b.type === 'email' && eNorm && normalizeEmailForMatch(b.value) === eNorm) ||
+                (b.type === 'social' && sNorm && normalizeSocialForMatch(b.value) === sNorm)
+              )
+          )
+        : [
+            ...prev,
+            ...entries.filter(
+              (e) => !prev.some((b) => b.type === e.type && b.value.toLowerCase() === e.value.toLowerCase())
+            ),
+          ];
+      setLocalBlockedContacts(nextContacts);
+      const nextPortal: PortalPublicData = {
+        ...basePortal,
+        settings: {
+          ...basePortal.settings,
+          blockedContacts: nextContacts,
+        },
+      };
+      onUpdatePortalData?.(nextPortal);
+      const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+      setStatusBanner({
+        type: res.success ? 'success' : 'warning',
+        text: currentlyBlocked
+          ? `تم إلغاء منع بيانات الاتصال الخاصة بـ «${m.name || 'المشترك'}».`
+          : `تم منع التسجيل بهذه البيانات (الهاتف/البريد/التواصل) بصمت وحفظه في الشيت.`,
+      });
+    } finally {
+      setSavingBlockKey(null);
+    }
+  };
+
+  const handleUnblockSingleContact = async (entry: BlockedContactEntry) => {
+    setSavingBlockKey(`unblock:${entry.type}:${entry.value}`);
+    try {
+      const basePortal = portalData || getLocalPortalData();
+      const prev = basePortal.settings.blockedContacts || localBlockedContacts || [];
+      const nextContacts = prev.filter(
+        (b) => !(b.type === entry.type && b.value.toLowerCase() === entry.value.toLowerCase())
+      );
+      setLocalBlockedContacts(nextContacts);
+      const nextPortal: PortalPublicData = {
+        ...basePortal,
+        settings: {
+          ...basePortal.settings,
+          blockedContacts: nextContacts,
+        },
+      };
+      onUpdatePortalData?.(nextPortal);
+      const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+      setStatusBanner({
+        type: res.success ? 'success' : 'warning',
+        text: `تم رفع المنع عن (${entry.displayValue || entry.value}) وحفظ الإعدادات.`,
+      });
+    } finally {
+      setSavingBlockKey(null);
+    }
+  };
 
   const duplicateClusters: DuplicateEntityCluster[] = useMemo(
     () => buildDuplicateClusters(submissions, registrants, effectiveDismissedKeys),
@@ -1354,7 +1515,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                 فحص تشابه البيانات بين المشتركين وطلبات التسجيل
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                يكتشف تلقائياً تشابه رقم الهاتف، البريد الإلكتروني، معرف التواصل (تيليغرام/لاين)، أو الاسم الكامل، مع إمكانية تعليم أي حالة كـ «تم الاطلاع» لإخفاء التنبيه.
+                يكتشف تلقائياً تشابه الجهاز (Device ID)، الموقع الجغرافي، رقم الهاتف، البريد الإلكتروني، معرف التواصل، أو الاسم الكامل، مع إمكانية الحظر الصامت من التسجيل مستقبلاً أو تعليم الحالة كـ «تم الاطلاع».
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1391,7 +1552,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                     لا توجد تنبيهات تشابه نشطة حالياً
                   </div>
                   <p className="text-xs text-emerald-800/80">
-                    عند تسجيل مشتركين بنفس رقم الهاتف أو البريد أو معرف التواصل أو الاسم، ستظهر هنا للمراجعة أو التجاهل.
+                    عند تسجيل مشتركين بنفس الجهاز أو الموقع الجغرافي أو رقم الهاتف أو البريد أو معرف التواصل أو الاسم، ستظهر هنا للمراجعة أو المنع.
                   </p>
                 </div>
               );
@@ -1417,6 +1578,10 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                               ? 'bg-sky-100 text-sky-900 border-sky-200'
                               : cluster.matchType === 'social'
                               ? 'bg-indigo-100 text-indigo-900 border-indigo-200'
+                              : cluster.matchType === 'device'
+                              ? 'bg-slate-900 text-amber-300 border-slate-700'
+                              : cluster.matchType === 'location'
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
                               : 'bg-amber-100 text-amber-900 border-amber-200'
                           }`}
                         >
@@ -1454,48 +1619,176 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {cluster.members.map((m) => (
-                        <div
-                          key={`${m.kind}_${m.id}`}
-                          className="p-3 rounded-xl bg-white border border-slate-200 space-y-1 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[10px] font-bold">
-                              ID: {m.id}
-                            </span>
-                            {m.status && (
-                              <span className="text-[10px] font-bold text-slate-500 truncate">
-                                {m.status}
-                              </span>
+                      {cluster.members.map((m) => {
+                        const devBlocked = Boolean(
+                          m.deviceId && blockedDevicesSet.has(m.deviceId.trim().toLowerCase())
+                        );
+                        const hasContacts = Boolean(m.phone || m.email || m.social);
+                        const contactsBlocked = hasContacts && isMemberContactsBlocked(m);
+                        return (
+                          <div
+                            key={`${m.kind}_${m.id}`}
+                            className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5 text-xs flex flex-col justify-between"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[10px] font-bold">
+                                  ID: {m.id}
+                                </span>
+                                {m.status && (
+                                  <span className="text-[10px] font-bold text-slate-500 truncate">
+                                    {m.status}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-extrabold text-slate-900">{m.name}</div>
+                              {m.phone && (
+                                <div dir="ltr" className="text-[11px] font-mono text-slate-600">
+                                  📱 {m.phone}
+                                </div>
+                              )}
+                              {m.email && (
+                                <div dir="ltr" className="text-[11px] font-mono text-slate-600 truncate">
+                                  ✉️ {m.email}
+                                </div>
+                              )}
+                              {m.social && (
+                                <div dir="ltr" className="text-[11px] font-mono text-sky-800 truncate">
+                                  @{m.social.replace(/^@/, '')}
+                                </div>
+                              )}
+                              {m.deviceId && (
+                                <div dir="ltr" className="text-[11px] font-mono text-indigo-800 truncate">
+                                  💻 {m.deviceId}
+                                </div>
+                              )}
+                              {m.location && (
+                                <div className="text-[11px] text-emerald-800 font-semibold truncate">
+                                  📍 {m.location}
+                                </div>
+                              )}
+                              {m.createdAt && (
+                                <div className="text-[10px] text-slate-400">تاريخ التسجيل: {m.createdAt}</div>
+                              )}
+                            </div>
+
+                            {(m.deviceId || hasContacts) && (
+                              <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                                {m.deviceId && (
+                                  <button
+                                    type="button"
+                                    disabled={savingBlockKey === `dev:${m.deviceId}`}
+                                    onClick={() => void handleToggleBlockDeviceId(m.deviceId!, m.name)}
+                                    className={`px-2 py-1 rounded-lg border text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                                      devBlocked
+                                        ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                                        : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                    }`}
+                                  >
+                                    <Ban className="w-3 h-3" />
+                                    <span>{devBlocked ? 'إلغاء منع الجهاز' : 'منع هذا الجهاز'}</span>
+                                  </button>
+                                )}
+                                {hasContacts && (
+                                  <button
+                                    type="button"
+                                    disabled={savingBlockKey === `contacts:${m.id || m.name || ''}`}
+                                    onClick={() => void handleToggleBlockMemberContacts(m)}
+                                    className={`px-2 py-1 rounded-lg border text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                                      contactsBlocked
+                                        ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
+                                        : 'bg-white text-rose-800 border-rose-200 hover:bg-rose-50'
+                                    }`}
+                                  >
+                                    <ShieldOff className="w-3 h-3" />
+                                    <span>{contactsBlocked ? 'إلغاء منع البيانات' : 'منع هذه البيانات'}</span>
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
-                          <div className="font-extrabold text-slate-900">{m.name}</div>
-                          {m.phone && (
-                            <div dir="ltr" className="text-[11px] font-mono text-slate-600">
-                              📱 {m.phone}
-                            </div>
-                          )}
-                          {m.email && (
-                            <div dir="ltr" className="text-[11px] font-mono text-slate-600 truncate">
-                              ✉️ {m.email}
-                            </div>
-                          )}
-                          {m.social && (
-                            <div dir="ltr" className="text-[11px] font-mono text-sky-800 truncate">
-                              @{m.social.replace(/^@/, '')}
-                            </div>
-                          )}
-                          {m.createdAt && (
-                            <div className="text-[10px] text-slate-400">تاريخ التسجيل: {m.createdAt}</div>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
               </div>
             );
           })()}
+
+          {/* Blocked Devices & Contact Data Management Box */}
+          <div className="pt-4 border-t border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldOff className="w-4 h-4 text-rose-600" />
+                <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                  قائمة الأجهزة والبيانات الممنوعة من التسجيل ({effectiveBlockedDevices.length + effectiveBlockedContacts.length})
+                </h4>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                يُمنع أي تسجيل جديد يطابق هذه القائمة بصمت مع توجيه الزائر للتواصل مع الإدارة.
+              </span>
+            </div>
+
+            {effectiveBlockedDevices.length === 0 && effectiveBlockedContacts.length === 0 ? (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-500 text-center">
+                لا توجد أجهزة أو بيانات محظورة من التسجيل حالياً.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {effectiveBlockedDevices.map((devId) => (
+                  <div
+                    key={`blk_dev_${devId}`}
+                    className="p-3 rounded-xl bg-rose-50/60 border border-rose-200 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-extrabold text-rose-700">جهاز ممنوع</div>
+                      <div dir="ltr" className="font-mono font-bold text-slate-900 truncate" title={devId}>
+                        {devId}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingBlockKey === `dev:${devId}`}
+                      onClick={() => void handleToggleBlockDeviceId(devId)}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-rose-200 text-rose-800 text-[11px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      إلغاء المنع
+                    </button>
+                  </div>
+                ))}
+
+                {effectiveBlockedContacts.map((entry, idx) => (
+                  <div
+                    key={`blk_ct_${entry.type}_${entry.value}_${idx}`}
+                    className="p-3 rounded-xl bg-rose-50/60 border border-rose-200 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-extrabold text-rose-700">
+                        {entry.type === 'phone'
+                          ? 'هاتف ممنوع'
+                          : entry.type === 'email'
+                          ? 'بريد ممنوع'
+                          : 'معرف تواصل ممنوع'}
+                        {entry.studentName ? ` · ${entry.studentName}` : ''}
+                      </div>
+                      <div dir="ltr" className="font-mono font-bold text-slate-900 truncate">
+                        {entry.displayValue || entry.value}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingBlockKey === `unblock:${entry.type}:${entry.value}`}
+                      onClick={() => void handleUnblockSingleContact(entry)}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-rose-200 text-rose-800 text-[11px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      إلغاء المنع
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -2359,32 +2652,63 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                           </div>
                         ) : (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {devices.map((dev, idx) => (
-                              <div
-                                key={dev.deviceId + '_' + idx}
-                                className="p-2 rounded-lg bg-white border border-slate-200 text-[11px] space-y-0.5"
-                              >
-                                <div className="flex items-center justify-between">
-                                  <span className="font-bold text-slate-800 flex items-center gap-1">
-                                    <Smartphone className="w-3.5 h-3.5 text-indigo-600" />
-                                    <span>جهاز #{idx + 1}</span>
-                                  </span>
-                                  <span className="font-mono text-[10px] text-slate-400">
-                                    {dev.deviceId.slice(0, 14)}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1 text-slate-600">
-                                  <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
-                                  <span>{dev.location || 'غير متاح'}</span>
-                                </div>
-                                {dev.lastLogin && (
-                                  <div className="flex items-center gap-1 text-slate-500 font-mono text-[10px]">
-                                    <Clock className="w-3 h-3 shrink-0" />
-                                    <span>{dev.lastLogin}</span>
+                            {devices.map((dev, idx) => {
+                              const devBlocked = Boolean(
+                                dev.deviceId && blockedDevicesSet.has(dev.deviceId.trim().toLowerCase())
+                              );
+                              return (
+                                <div
+                                  key={dev.deviceId + '_' + idx}
+                                  className={`p-2 rounded-lg border text-[11px] space-y-1 ${
+                                    devBlocked
+                                      ? 'bg-rose-50/70 border-rose-200'
+                                      : 'bg-white border-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-slate-800 flex items-center gap-1">
+                                      <Smartphone className="w-3.5 h-3.5 text-indigo-600" />
+                                      <span>جهاز #{idx + 1}</span>
+                                      {devBlocked && (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold">
+                                          محظور
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-slate-500" title={dev.deviceId}>
+                                      {dev.deviceId.slice(0, 14)}
+                                    </span>
                                   </div>
-                                )}
-                              </div>
-                            ))}
+                                  <div className="flex items-center gap-1 text-slate-600">
+                                    <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    <span>{dev.location || 'غير متاح'}</span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    {dev.lastLogin ? (
+                                      <div className="flex items-center gap-1 text-slate-500 font-mono text-[10px]">
+                                        <Clock className="w-3 h-3 shrink-0" />
+                                        <span>{dev.lastLogin}</span>
+                                      </div>
+                                    ) : (
+                                      <span />
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={savingBlockKey === `dev:${dev.deviceId}`}
+                                      onClick={() => void handleToggleBlockDeviceId(dev.deviceId, student.name)}
+                                      className={`px-2 py-0.5 rounded border text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                                        devBlocked
+                                          ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                                          : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                      }`}
+                                    >
+                                      <Ban className="w-2.5 h-2.5" />
+                                      <span>{devBlocked ? 'إلغاء منع الجهاز' : 'منع هذا الجهاز'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>

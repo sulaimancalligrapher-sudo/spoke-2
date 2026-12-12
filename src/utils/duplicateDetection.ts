@@ -1,13 +1,15 @@
 import { RegistrationSubmissionRecord, StudentRegistrant } from '../types';
 import { normalizeDigits } from './googleSheets';
 
-export type SimilarityMatchReason = 'phone' | 'email' | 'social' | 'name';
+export type SimilarityMatchReason = 'phone' | 'email' | 'social' | 'name' | 'device' | 'location';
 
 export const SIMILARITY_REASON_LABELS: Record<SimilarityMatchReason, string> = {
   phone: 'تطابق رقم الهاتف / واتساب',
   email: 'تطابق البريد الإلكتروني',
   social: 'تطابق معرف تيليغرام / لاين / تواصل',
   name: 'تشابه الاسم الكامل',
+  device: 'تطابق نفس الجهاز (Device ID)',
+  location: 'تطابق / قرب الموقع الجغرافي',
 };
 
 export interface SimilarityMatchItem {
@@ -32,6 +34,8 @@ export interface DuplicateClusterMember {
   phone?: string;
   email?: string;
   social?: string;
+  deviceId?: string;
+  location?: string;
 }
 
 export interface DuplicateEntityCluster {
@@ -99,6 +103,68 @@ export function normalizeNameForMatch(raw?: string): string {
   return '';
 }
 
+export function normalizeDeviceIdForMatch(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length < 6) return '';
+  return clean.toUpperCase();
+}
+
+export function parseCoordsFromLocationStr(raw?: string): { lat: number; lng: number } | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const m = s.match(/(-?\d{1,3}\.\d{3,})\s*[,،]\s*(-?\d{1,3}\.\d{3,})/);
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (isNaN(lat) || isNaN(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+export function normalizeLocationTextForMatch(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s || s === 'غير متاح' || s === '-' || s === '—') return '';
+  const stripped = s
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/-?\d{1,3}\.\d{3,}\s*[,،]\s*-?\d{1,3}\.\d{3,}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (stripped.length < 4 || stripped === 'غير متاح') return '';
+  return stripped;
+}
+
+export function computeHaversineMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export function buildLocationMatchToken(raw?: string): { norm: string; display: string; coords: { lat: number; lng: number } | null } | null {
+  const s = String(raw || '').trim();
+  if (!s || s === 'غير متاح') return null;
+  const coords = parseCoordsFromLocationStr(s);
+  if (coords) {
+    // Round to ~110m grid key for clustering; pairwise checks also enforce <= 150m Haversine
+    const norm = `geo:${coords.lat.toFixed(3)},${coords.lng.toFixed(3)}`;
+    return { norm, display: s, coords };
+  }
+  const txt = normalizeLocationTextForMatch(s);
+  if (!txt) return null;
+  // Require specific city/district format rather than country-only noise if possible
+  if (!txt.includes(',') && !txt.includes('،') && txt.length < 8) return null;
+  return { norm: `loc:${txt}`, display: s, coords: null };
+}
+
 export function makeSimilarityPairKey(idA: string, idB: string): string {
   const a = normalizeDigits(String(idA || '')).trim().toLowerCase();
   const b = normalizeDigits(String(idB || '')).trim().toLowerCase();
@@ -118,6 +184,8 @@ export interface ExtractedContactTokens {
   emails: { norm: string; raw: string }[];
   socials: { norm: string; raw: string }[];
   nameNorm: string;
+  devices: { norm: string; raw: string }[];
+  locations: { norm: string; display: string; coords: { lat: number; lng: number } | null }[];
 }
 
 export function extractSubmissionContacts(sub: RegistrationSubmissionRecord): ExtractedContactTokens {
@@ -186,11 +254,22 @@ export function extractSubmissionContacts(sub: RegistrationSubmissionRecord): Ex
     }
   }
 
+  const devices: { norm: string; raw: string }[] = [];
+  const devNorm = normalizeDeviceIdForMatch(sub.deviceId);
+  if (devNorm) {
+    devices.push({ norm: devNorm, raw: String(sub.deviceId || '').trim() });
+  }
+  const locations: { norm: string; display: string; coords: { lat: number; lng: number } | null }[] = [];
+  const locTok = buildLocationMatchToken(sub.location);
+  if (locTok) locations.push(locTok);
+
   return {
     phones: Array.from(phonesMap.entries()).map(([norm, raw]) => ({ norm, raw })),
     emails: Array.from(emailsMap.entries()).map(([norm, raw]) => ({ norm, raw })),
     socials: Array.from(socialsMap.entries()).map(([norm, raw]) => ({ norm, raw })),
     nameNorm: normalizeNameForMatch(sub.studentName),
+    devices,
+    locations,
   };
 }
 
@@ -216,9 +295,24 @@ export function buildDuplicateClusters(
   for (const reg of registrants) {
     const cid = normalizeDigits(reg.id).trim();
     if (!cid) continue;
-    const emails = normalizeEmailForMatch(reg.email)
-      ? [{ norm: normalizeEmailForMatch(reg.email), raw: String(reg.email || '').trim() }]
-      : [];
+    const eNorm = normalizeEmailForMatch(reg.email);
+    const emails = eNorm ? [{ norm: eNorm, raw: String(reg.email || '').trim() }] : [];
+    const regDevices: { norm: string; raw: string }[] = [];
+    const regLocations: { norm: string; display: string; coords: { lat: number; lng: number } | null }[] = [];
+    const seenDevNorms = new Set<string>();
+    const seenLocNorms = new Set<string>();
+    (reg.devices || []).forEach((d) => {
+      const dn = normalizeDeviceIdForMatch(d?.deviceId);
+      if (dn && !seenDevNorms.has(dn)) {
+        seenDevNorms.add(dn);
+        regDevices.push({ norm: dn, raw: String(d.deviceId || '').trim() });
+      }
+      const lt = buildLocationMatchToken(d?.location);
+      if (lt && !seenLocNorms.has(lt.norm)) {
+        seenLocNorms.add(lt.norm);
+        regLocations.push(lt);
+      }
+    });
     entitiesByCanonicalId.set(cid, {
       member: {
         kind: 'registrant',
@@ -227,12 +321,16 @@ export function buildDuplicateClusters(
         status: reg.status,
         programLabel: reg.programId,
         email: reg.email,
+        deviceId: regDevices[0]?.raw,
+        location: regLocations[0]?.display,
       },
       tokens: {
         phones: [],
         emails,
         socials: [],
         nameNorm: normalizeNameForMatch(reg.name),
+        devices: regDevices,
+        locations: regLocations,
       },
     });
   }
@@ -242,7 +340,7 @@ export function buildDuplicateClusters(
     const subTokens = extractSubmissionContacts(sub);
     const existing = entitiesByCanonicalId.get(cid);
     if (existing) {
-      // Enrich the registrant record with submission contact fields (phone/social/email/createdAt)
+      // Enrich the registrant record with submission contact fields (phone/social/email/device/location/createdAt)
       const pMap = new Map(existing.tokens.phones.map((p) => [p.norm, p.raw]));
       subTokens.phones.forEach((p) => {
         if (!pMap.has(p.norm)) pMap.set(p.norm, p.raw);
@@ -255,15 +353,27 @@ export function buildDuplicateClusters(
       subTokens.socials.forEach((s) => {
         if (!sMap.has(s.norm)) sMap.set(s.norm, s.raw);
       });
+      const dMap = new Map(existing.tokens.devices.map((d) => [d.norm, d.raw]));
+      subTokens.devices.forEach((d) => {
+        if (!dMap.has(d.norm)) dMap.set(d.norm, d.raw);
+      });
+      const lMap = new Map(existing.tokens.locations.map((l) => [l.norm, l]));
+      subTokens.locations.forEach((l) => {
+        if (!lMap.has(l.norm)) lMap.set(l.norm, l);
+      });
       existing.tokens = {
         phones: Array.from(pMap.entries()).map(([norm, raw]) => ({ norm, raw })),
         emails: Array.from(eMap.entries()).map(([norm, raw]) => ({ norm, raw })),
         socials: Array.from(sMap.entries()).map(([norm, raw]) => ({ norm, raw })),
         nameNorm: existing.tokens.nameNorm || subTokens.nameNorm,
+        devices: Array.from(dMap.entries()).map(([norm, raw]) => ({ norm, raw })),
+        locations: Array.from(lMap.values()),
       };
       if (!existing.member.phone && sub.phone) existing.member.phone = sub.phone;
       if (!existing.member.email && sub.email) existing.member.email = sub.email;
       if (!existing.member.social && sub.telegramUsername) existing.member.social = sub.telegramUsername;
+      if (!existing.member.deviceId && sub.deviceId) existing.member.deviceId = sub.deviceId;
+      if (!existing.member.location && sub.location) existing.member.location = sub.location;
       if (!existing.member.createdAt && sub.submittedAt) existing.member.createdAt = sub.submittedAt;
     } else {
       entitiesByCanonicalId.set(cid, {
@@ -277,6 +387,8 @@ export function buildDuplicateClusters(
           phone: sub.phone || subTokens.phones[0]?.raw,
           email: sub.email || subTokens.emails[0]?.raw,
           social: sub.telegramUsername || subTokens.socials[0]?.raw,
+          deviceId: sub.deviceId,
+          location: sub.location,
         },
         tokens: subTokens,
       });
@@ -328,6 +440,12 @@ export function buildDuplicateClusters(
     if (entry.tokens.nameNorm) {
       addToBucket('name', entry.tokens.nameNorm, entry.member.name, entityKey, entry.member);
     }
+    entry.tokens.devices.forEach((d) =>
+      addToBucket('device', d.norm, d.raw, entityKey, entry.member)
+    );
+    entry.tokens.locations.forEach((l) =>
+      addToBucket('location', l.norm, l.display, entityKey, entry.member)
+    );
   }
 
   const clusters: DuplicateEntityCluster[] = [];
@@ -354,10 +472,12 @@ export function buildDuplicateClusters(
   }
 
   const priorityOrder: Record<SimilarityMatchReason, number> = {
-    phone: 1,
-    email: 2,
-    social: 3,
-    name: 4,
+    device: 1,
+    phone: 2,
+    email: 3,
+    social: 4,
+    location: 5,
+    name: 6,
   };
   clusters.sort((a, b) => {
     if (a.isDismissed !== b.isDismissed) return a.isDismissed ? 1 : -1;
@@ -389,12 +509,24 @@ export function findSubmissionSimilarityMap(
     tokens: extractSubmissionContacts(s),
   }));
 
-  const regTokensList = registrants.map((r) => ({
-    reg: r,
-    normId: normalizeDigits(r.id).trim(),
-    emailNorm: normalizeEmailForMatch(r.email),
-    nameNorm: normalizeNameForMatch(r.name),
-  }));
+  const regTokensList = registrants.map((r) => {
+    const devTokens: { norm: string; raw: string }[] = [];
+    const locTokens: { norm: string; display: string; coords: { lat: number; lng: number } | null }[] = [];
+    (r.devices || []).forEach((d) => {
+      const dn = normalizeDeviceIdForMatch(d?.deviceId);
+      if (dn) devTokens.push({ norm: dn, raw: String(d.deviceId || '').trim() });
+      const lt = buildLocationMatchToken(d?.location);
+      if (lt) locTokens.push(lt);
+    });
+    return {
+      reg: r,
+      normId: normalizeDigits(r.id).trim(),
+      emailNorm: normalizeEmailForMatch(r.email),
+      nameNorm: normalizeNameForMatch(r.name),
+      devices: devTokens,
+      locations: locTokens,
+    };
+  });
 
   for (const item of subTokensList) {
     const matchesByTargetId = new Map<string, SimilarityMatchItem>();
@@ -494,6 +626,37 @@ export function findSubmissionSimilarityMap(
           item.sub.studentName
         );
       }
+      for (const d of item.tokens.devices) {
+        if (other.tokens.devices.some((od) => od.norm === d.norm)) {
+          recordMatch(
+            'submission',
+            other.sub.registrationId || other.subKey,
+            other.sub.studentName,
+            other.sub.submittedAt,
+            'device',
+            d.norm,
+            d.raw
+          );
+        }
+      }
+      for (const l of item.tokens.locations) {
+        const matchedLoc = other.tokens.locations.find(
+          (ol) =>
+            ol.norm === l.norm ||
+            (l.coords && ol.coords && computeHaversineMeters(l.coords, ol.coords) <= 150)
+        );
+        if (matchedLoc) {
+          recordMatch(
+            'submission',
+            other.sub.registrationId || other.subKey,
+            other.sub.studentName,
+            other.sub.submittedAt,
+            'location',
+            l.norm,
+            l.display
+          );
+        }
+      }
     }
 
     for (const rItem of regTokensList) {
@@ -524,6 +687,37 @@ export function findSubmissionSimilarityMap(
           item.tokens.nameNorm,
           rItem.reg.name
         );
+      }
+      for (const d of item.tokens.devices) {
+        if (rItem.devices.some((rd) => rd.norm === d.norm)) {
+          recordMatch(
+            'registrant',
+            rItem.reg.id,
+            rItem.reg.name,
+            undefined,
+            'device',
+            d.norm,
+            d.raw
+          );
+        }
+      }
+      for (const l of item.tokens.locations) {
+        const matchedLoc = rItem.locations.find(
+          (rl) =>
+            rl.norm === l.norm ||
+            (l.coords && rl.coords && computeHaversineMeters(l.coords, rl.coords) <= 150)
+        );
+        if (matchedLoc) {
+          recordMatch(
+            'registrant',
+            rItem.reg.id,
+            rItem.reg.name,
+            undefined,
+            'location',
+            l.norm,
+            l.display
+          );
+        }
       }
     }
 

@@ -33,8 +33,14 @@ import {
   Send,
   Sparkles,
   Upload,
+  Ban,
+  MapPin,
+  Smartphone,
+  ShieldOff,
+  AlertTriangle,
 } from 'lucide-react';
 import {
+  BlockedContactEntry,
   PortalContentItem,
   PortalItemActionType,
   PortalPublicData,
@@ -61,6 +67,7 @@ import {
   fetchProgramRequestsFromSheets,
   fetchRegistrationQuestionsFromSheets,
   fetchRegistrationSubmissionsFromSheets,
+  isDevPreviewOrigin,
   savePortalDataToSheets,
   saveRegistrationQuestionsToSheets,
   testPortalWelcomeEmail,
@@ -73,6 +80,9 @@ import { fetchIDRegistrantsDetailed, normalizeDigits, sanitizeExternalUrl } from
 import {
   findSubmissionSimilarityMap,
   getSubmissionKeyForSimilarity,
+  normalizeEmailForMatch,
+  normalizePhoneForMatch,
+  normalizeSocialForMatch,
   SimilarityMatchItem,
 } from '../utils/duplicateDetection';
 import { SupportedLang, translateBatchWithAI, translateSingleWithAI } from '../utils/translations';
@@ -456,6 +466,103 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
       text: res.success
         ? 'تم تعليم تنبيه التشابه كـ «تم الاطلاع» وحفظه في الشيت.'
         : 'تم تعليم التنبيه محلياً؛ يرجى حفظ إعدادات البوابة لمزامنته مع الشيت.',
+    });
+  };
+
+  const blockedDevicesSet = useMemo(
+    () => new Set((portalData.settings.blockedDevices || []).map((d) => String(d || '').trim().toLowerCase()).filter(Boolean)),
+    [portalData.settings.blockedDevices]
+  );
+
+  const blockedContactsList = portalData.settings.blockedContacts || [];
+
+  const isSubContactsBlocked = (sub: RegistrationSubmissionRecord): boolean => {
+    const pNorm = normalizePhoneForMatch(sub.phone);
+    const eNorm = normalizeEmailForMatch(sub.email);
+    const sNorm = normalizeSocialForMatch(sub.telegramUsername);
+    return blockedContactsList.some(
+      (b) =>
+        (b.type === 'phone' && pNorm && normalizePhoneForMatch(b.value) === pNorm) ||
+        (b.type === 'email' && eNorm && normalizeEmailForMatch(b.value) === eNorm) ||
+        (b.type === 'social' && sNorm && normalizeSocialForMatch(b.value) === sNorm)
+    );
+  };
+
+  const handleToggleBlockSubDevice = async (deviceId?: string, studentName?: string) => {
+    const clean = String(deviceId || '').trim();
+    if (!clean) return;
+    const prev = portalData.settings.blockedDevices || [];
+    const exists = prev.some((d) => d.trim().toLowerCase() === clean.toLowerCase());
+    const nextDevices = exists
+      ? prev.filter((d) => d.trim().toLowerCase() !== clean.toLowerCase())
+      : Array.from(new Set([...prev, clean]));
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        blockedDevices: nextDevices,
+      },
+    };
+    onUpdatePortalData(nextPortal);
+    const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+    setBanner({
+      success: res.success,
+      text: exists
+        ? `تم رفع المنع عن الجهاز (${clean.slice(0, 12)}) وحفظ الإعدادات.`
+        : `تم حظر تسجيل هذا الجهاز (${studentName || clean.slice(0, 12)}) بصمت وحفظه في الشيت.`,
+    });
+  };
+
+  const handleToggleBlockSubContacts = async (sub: RegistrationSubmissionRecord) => {
+    const pNorm = normalizePhoneForMatch(sub.phone);
+    const eNorm = normalizeEmailForMatch(sub.email);
+    const sNorm = normalizeSocialForMatch(sub.telegramUsername);
+    const entries: BlockedContactEntry[] = [];
+    const nowIso = new Date().toISOString().slice(0, 10);
+    if (pNorm) {
+      entries.push({ type: 'phone', value: pNorm, displayValue: sub.phone, studentName: sub.studentName, blockedAt: nowIso });
+    }
+    if (eNorm) {
+      entries.push({ type: 'email', value: eNorm, displayValue: sub.email, studentName: sub.studentName, blockedAt: nowIso });
+    }
+    if (sNorm) {
+      entries.push({ type: 'social', value: sNorm, displayValue: sub.telegramUsername, studentName: sub.studentName, blockedAt: nowIso });
+    }
+    if (entries.length === 0) {
+      setBanner({ success: false, text: 'لا توجد بيانات اتصال (هاتف/بريد/معرف تواصل) لحظرها في هذا الطلب.' });
+      return;
+    }
+    const prev = portalData.settings.blockedContacts || [];
+    const currentlyBlocked = isSubContactsBlocked(sub);
+    const nextContacts = currentlyBlocked
+      ? prev.filter(
+          (b) =>
+            !(
+              (b.type === 'phone' && pNorm && normalizePhoneForMatch(b.value) === pNorm) ||
+              (b.type === 'email' && eNorm && normalizeEmailForMatch(b.value) === eNorm) ||
+              (b.type === 'social' && sNorm && normalizeSocialForMatch(b.value) === sNorm)
+            )
+        )
+      : [
+          ...prev,
+          ...entries.filter(
+            (e) => !prev.some((b) => b.type === e.type && b.value.toLowerCase() === e.value.toLowerCase())
+          ),
+        ];
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        blockedContacts: nextContacts,
+      },
+    };
+    onUpdatePortalData(nextPortal);
+    const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+    setBanner({
+      success: res.success,
+      text: currentlyBlocked
+        ? `تم إلغاء منع بيانات الاتصال الخاصة بـ «${sub.studentName}».`
+        : `تم منع التسجيل بهذه البيانات (الهاتف / البريد / التواصل) لـ «${sub.studentName}» وحفظ القائمة.`,
     });
   };
 
@@ -1383,10 +1490,18 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
 
             {/* 3. OpenGraph Social Preview Images (Static or Animated GIF) */}
             <div className="pt-3 border-t border-emerald-200/70 space-y-2.5">
+              {isDevPreviewOrigin() && (
+                <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] font-bold text-amber-950 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    تنبيه: أنت تستخدم رابط معاينة التطوير الخاص الآن. لإظهار الصور في محادثات LINE وتيليغرام وواتساب، انسخ الروابط من الدومين العام المنشور للمنصة.
+                  </span>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950">
                   <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span>صور معاينة الروابط في تطبيقات التواصل (LINE / Telegram / WhatsApp — يدعم الصور الثابتة أو GIF متحرك)</span>
+                  <span>صور معاينة الروابط في تطبيقات التواصل (تُحوَّل تلقائياً لرابط .jpg خفيف أقل من 4MB لظهورها في LINE / Telegram / WhatsApp)</span>
                 </div>
                 <button
                   type="button"
@@ -1894,6 +2009,27 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                               </span>
                             </div>
                           )}
+                          {sub.deviceId && (
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              <span className="font-bold text-slate-500">الجهاز:</span>
+                              <span dir="ltr" className="font-mono text-slate-800 truncate max-w-[160px]" title={sub.deviceId}>
+                                {sub.deviceId}
+                              </span>
+                              {blockedDevicesSet.has(sub.deviceId.trim().toLowerCase()) && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-extrabold">
+                                  محظور
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {sub.location && (
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span className="font-bold text-slate-500">الموقع:</span>
+                              <span className="text-slate-800 font-semibold">{sub.location}</span>
+                            </div>
+                          )}
 
                           {sub.attachments && sub.attachments.length > 0 && (
                             <div className="pt-1 flex flex-wrap gap-2">
@@ -2023,7 +2159,45 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {sub.deviceId && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleBlockSubDevice(sub.deviceId, sub.studentName)}
+                              className={`px-2.5 py-2 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                blockedDevicesSet.has(sub.deviceId.trim().toLowerCase())
+                                  ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                                  : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                              }`}
+                              title="منع التسجيل من هذا الجهاز مستقبلاً بصمت"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>
+                                {blockedDevicesSet.has(sub.deviceId.trim().toLowerCase())
+                                  ? 'إلغاء منع الجهاز'
+                                  : 'منع هذا الجهاز'}
+                              </span>
+                            </button>
+                          )}
+
+                          {(sub.phone || sub.email || sub.telegramUsername) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleBlockSubContacts(sub)}
+                              className={`px-2.5 py-2 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                isSubContactsBlocked(sub)
+                                  ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
+                                  : 'bg-white text-rose-800 border-rose-200 hover:bg-rose-50'
+                              }`}
+                              title="منع التسجيل بهذا الهاتف أو البريد أو معرف التواصل بصمت"
+                            >
+                              <ShieldOff className="w-3.5 h-3.5" />
+                              <span>
+                                {isSubContactsBlocked(sub) ? 'إلغاء منع البيانات' : 'منع هذه البيانات'}
+                              </span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleTogglePauseStudent(sub)}
@@ -2915,6 +3089,19 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                       }
                       placeholder="رابط صورة مصغرة أو GIF متحركة (تلقائي ليوتيوب إن تُرك فارغاً)"
                       className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                  )}
+
+                  {editingItem.section === 'programs' && (
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={editingItem.chatThumbnailUrl || ''}
+                      onChange={(e) =>
+                        setEditingItem({ ...editingItem, chatThumbnailUrl: e.target.value })
+                      }
+                      placeholder="صورة مصغّرة مخصصة لتطبيقات المحادثة (.jpg — اختياري)"
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono"
                     />
                   )}
 

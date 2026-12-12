@@ -65,6 +65,7 @@ import {
   getAvailableProgramCardColors,
   getProgramEnrollmentState,
   getTodayLocalYmd,
+  isDevPreviewOrigin,
   isHexColorDark,
   parseProgramStartIsoDate,
   resolveProgramCardVisuals,
@@ -3126,15 +3127,31 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">رابط صورة البرنامج (يدعم Google Drive أو رابط مباشر)</label>
-                <input
-                  dir="ltr"
-                  value={editingProgCard.mediaUrl || ''}
-                  onChange={(e) => setEditingProgCard({ ...editingProgCard, mediaUrl: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">رابط صورة البرنامج (يدعم Google Drive أو رابط مباشر)</label>
+                  <input
+                    dir="ltr"
+                    value={editingProgCard.mediaUrl || ''}
+                    onChange={(e) => setEditingProgCard({ ...editingProgCard, mediaUrl: e.target.value })}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    صورة مصغّرة لتطبيقات المحادثة (.jpg خفيفة — اختياري)
+                  </label>
+                  <input
+                    dir="ltr"
+                    value={editingProgCard.chatThumbnailUrl || ''}
+                    onChange={(e) =>
+                      setEditingProgCard({ ...editingProgCard, chatThumbnailUrl: e.target.value })
+                    }
+                    placeholder="https://... (تُستخدم تلقائياً صورة البرنامج بصيغة .jpg إذا تُرك فارغاً)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono"
+                  />
+                </div>
               </div>
 
               {/* Price (Free Toggle + Flexible Keyboard Input), Compare Price, Format */}
@@ -3578,6 +3595,14 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       );
                     })}
                   </div>
+                  {isDevPreviewOrigin() && (
+                    <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        أنت في بيئة معاينة خاصة (ais-dev / localhost). لإظهار الصورة عند إرسال الرابط في LINE أو واتساب أو تيليغرام، انسخ الرابط من الدومين العام المنشور للمنصة.
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -31,6 +31,7 @@ function getKind(req: any): string {
   if (rawUrl.includes('proxy-audio') || rawUrl.endsWith('/audio')) return 'audio';
   if (rawUrl.includes('proxy-image') || rawUrl.endsWith('/image')) return 'image';
   if (rawUrl.includes('proxy-video') || rawUrl.endsWith('/video')) return 'video';
+  if (rawUrl.includes('/thumb') || rawUrl.includes('media/thumb')) return 'thumb';
   if (rawUrl.includes('tts-stream')) return 'tts-stream';
   if (rawUrl.includes('fetch-media') || rawUrl.endsWith('/archive')) return 'archive';
   return '';
@@ -253,6 +254,58 @@ async function handleProxyImage(req: any, res: any) {
   }
 
   return res.status(lastStatus >= 400 ? lastStatus : 404).send('Could not fetch image');
+}
+
+async function handleProxyThumb(req: any, res: any) {
+  let fileIdParam = String(req.query?.id || '').trim();
+  if (!fileIdParam) {
+    const rawPath = String(req.url || '').split('?')[0];
+    const thumbMatch = rawPath.match(/\/thumb\/([^/?#]+)/i);
+    if (thumbMatch?.[1]) fileIdParam = decodeURIComponent(thumbMatch[1]);
+  }
+  fileIdParam = fileIdParam.replace(/\.(jpe?g|png|webp|gif)$/i, '').trim();
+
+  if (!fileIdParam || !/^[a-zA-Z0-9_-]{10,120}$/.test(fileIdParam)) {
+    return res.status(400).send('Invalid file ID');
+  }
+
+  const enc = encodeURIComponent(fileIdParam);
+  const candidates = [
+    `https://lh3.googleusercontent.com/d/${enc}=w1200`,
+    `https://drive.google.com/thumbnail?id=${enc}&sz=w1200`,
+    `https://lh3.googleusercontent.com/d/${enc}`,
+    `https://drive.usercontent.google.com/download?id=${enc}&export=download&authuser=0`,
+  ];
+
+  const MAX_CHAT_THUMB_BYTES = 4_000_000;
+  let lastStatus = 404;
+
+  for (const targetUrl of candidates) {
+    try {
+      const response = await fetch(targetUrl, {
+        headers: buildUpstreamHeaders('', 'image/jpeg,image/png,image/webp,image/*;q=0.8'),
+        redirect: 'follow',
+      });
+      lastStatus = response.status;
+      if (!response.ok) continue;
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.startsWith('image/')) continue;
+
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length === 0 || buffer.length >= MAX_CHAT_THUMB_BYTES) continue;
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', buffer.length.toString());
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+      if (req.method === 'HEAD') {
+        return res.status(200).end();
+      }
+      return res.status(200).send(buffer);
+    } catch {}
+  }
+
+  return res.status(lastStatus >= 400 ? lastStatus : 404).send('Could not fetch lightweight thumbnail');
 }
 
 async function handleProxyVideo(req: any, res: any) {
@@ -525,6 +578,7 @@ export default async function handler(req: any, res: any) {
     if (kind === 'audio') return await handleProxyAudio(req, res);
     if (kind === 'image') return await handleProxyImage(req, res);
     if (kind === 'video') return await handleProxyVideo(req, res);
+    if (kind === 'thumb') return await handleProxyThumb(req, res);
     if (kind === 'tts-stream') return await handleTtsStream(req, res);
     if (kind === 'archive') return await handleArchiveFetchMedia(req, res);
     return res.status(404).send('Unknown media proxy type');

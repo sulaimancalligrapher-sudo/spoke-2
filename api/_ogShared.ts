@@ -33,6 +33,7 @@ export interface PortalOgCachePayload {
     actionType: string;
     mediaUrl: string;
     thumbnailUrl: string;
+    chatThumbnailUrl: string;
     galleryImages: string[];
   }>;
 }
@@ -102,6 +103,7 @@ export function sanitizePortalOgPayload(raw: any): PortalOgCachePayload {
       actionType: cleanOgStr(it.actionType, 40),
       mediaUrl: cleanOgInputUrl(it.mediaUrl),
       thumbnailUrl: cleanOgInputUrl(it.thumbnailUrl),
+      chatThumbnailUrl: cleanOgInputUrl(it.chatThumbnailUrl),
       galleryImages: Array.isArray(it.galleryImages)
         ? it.galleryImages
             .slice(0, 10)
@@ -209,7 +211,7 @@ export function resolveCrawlerOgImageUrl(rawImg: string, origin: string): string
     (clean.includes('drive.google.com') || clean.includes('googleusercontent.com')) &&
     driveId
   ) {
-    const pathPart = `/api/proxy-image?id=${encodeURIComponent(driveId)}&original=1`;
+    const pathPart = `/api/media/thumb/${encodeURIComponent(driveId)}.jpg`;
     return origin ? `${origin}${pathPart}` : pathPart;
   }
   return clean;
@@ -377,6 +379,7 @@ export function buildOpenGraphMetaFromPortalData(
           ? matched.mediaUrl
           : '';
       rawImage =
+        matched.chatThumbnailUrl ||
         matched.thumbnailUrl ||
         firstGalleryImage ||
         nonVideoMedia ||
@@ -442,6 +445,9 @@ export function injectOpenGraphTagsIntoHtml(
     safeUrl ? `<meta property="og:url" content="${safeUrl}" />` : '',
     safeImg ? `<meta property="og:image" content="${safeImg}" />` : '',
     safeImg ? `<meta property="og:image:secure_url" content="${safeImg}" />` : '',
+    safeImg && (/\/api\/media\/thumb\//i.test(safeImg) || /\.jpe?g(\?|$)/i.test(safeImg))
+      ? `<meta property="og:image:type" content="image/jpeg" />`
+      : '',
     safeImg ? `<meta property="og:image:width" content="1200" />` : '',
     safeImg ? `<meta property="og:image:height" content="630" />` : '',
     safeImg ? `<meta property="og:image:alt" content="${safeTitle}" />` : '',

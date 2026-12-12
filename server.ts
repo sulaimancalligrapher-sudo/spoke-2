@@ -797,6 +797,61 @@ app.get('/api/proxy-image', async (req, res) => {
 });
 
 /**
+ * Lightweight chat-optimized thumbnail endpoint (<4MB JPEG/PNG, matches /api/media/thumb/:fileId.jpg)
+ */
+app.get('/api/media/thumb/:fileId', async (req, res) => {
+  try {
+    const rawId = String(req.params.fileId || '').replace(/\.(jpe?g|png|webp|gif)$/i, '').trim();
+    if (!rawId || !/^[a-zA-Z0-9_-]{10,120}$/.test(rawId)) {
+      return res.status(400).send('Invalid file ID');
+    }
+
+    const enc = encodeURIComponent(rawId);
+    const candidates = [
+      `https://lh3.googleusercontent.com/d/${enc}=w1200`,
+      `https://drive.google.com/thumbnail?id=${enc}&sz=w1200`,
+      `https://lh3.googleusercontent.com/d/${enc}`,
+      `https://drive.usercontent.google.com/download?id=${enc}&export=download&authuser=0`,
+    ];
+
+    const MAX_CHAT_THUMB_BYTES = 4_000_000;
+    let lastStatus = 404;
+
+    for (const targetUrl of candidates) {
+      try {
+        const response = await fetch(targetUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8',
+          },
+          redirect: 'follow',
+        });
+        lastStatus = response.status;
+        if (!response.ok) continue;
+
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.startsWith('image/')) continue;
+
+        const buffer = Buffer.from(await response.arrayBuffer());
+        if (buffer.length === 0 || buffer.length >= MAX_CHAT_THUMB_BYTES) continue;
+
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Length', buffer.length.toString());
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.status(200).send(buffer);
+      } catch {}
+    }
+
+    return res.status(lastStatus >= 400 ? lastStatus : 404).send('Could not fetch lightweight thumbnail');
+  } catch (err: any) {
+    console.warn('Error in /api/media/thumb:', err);
+    return res.status(500).send('Thumb proxy error: ' + err.message);
+  }
+});
+
+/**
  * Proxy & stream Google Drive video with HTTP Range support for smooth inline HTML5 playback
  */
 app.get('/api/proxy-video', async (req, res) => {

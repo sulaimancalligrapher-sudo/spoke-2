@@ -20,6 +20,10 @@
       "destination": "/api/media/tts-stream"
     },
     {
+      "source": "/api/media/thumb/:fileId",
+      "destination": "/api/media/thumb?id=:fileId"
+    },
+    {
       "source": "/api/archive/fetch-media",
       "destination": "/api/media/archive"
     },

@@ -23,6 +23,9 @@ import {
   Download,
   Mail,
   ShieldCheck,
+  ShieldOff,
+  Phone,
+  MessageCircle,
 } from 'lucide-react';
 import {
   PortalSettingsConfig,
@@ -36,7 +39,11 @@ import {
   uploadPortalFileToDrive,
 } from '../utils/portalSheets';
 import { getDirectImageUrl } from '../utils/mediaUrl';
-import { sanitizeExternalUrl } from '../utils/googleSheets';
+import {
+  getFastOptionalGeolocation,
+  getOrCreateDeviceId,
+  sanitizeExternalUrl,
+} from '../utils/googleSheets';
 import { SupportedLang } from '../utils/translations';
 
 interface PortalRegistrationModalProps {
@@ -100,6 +107,17 @@ const REG_UI = {
     humanPlaceholder: 'الناتج',
     humanError: 'يرجى تأكيد أنك لست روبوتاً والإجابة عن سؤال التحقق بشكل صحيح.',
     humanFastError: 'يرجى مراجعة بيانات الاستمارة لثوانٍ قبل الإرسال.',
+    blockedBadge: 'تنبيه إداري',
+    blockedTitle: 'تعذّر إتمام التسجيل المباشر',
+    blockedBody:
+      'توجد مشكلة تمنع إتمام التسجيل تلقائياً في الوقت الحالي. يُرجى التواصل المباشر مع الإدارة عبر أي من قنوات التواصل التالية لاستكمال التحقق والتسجيل:',
+    blockedChannelsTitle: 'قنوات التواصل المتاحة مع الإدارة:',
+    blockedPhoneLabel: 'الاتصال / الهاتف',
+    blockedEmailLabel: 'البريد الإلكتروني',
+    blockedWhatsappLabel: 'واتساب المباشر',
+    blockedTelegramLabel: 'بوت تيليغرام',
+    blockedNoChannels: 'يرجى التواصل مباشرة مع إدارة المنصة.',
+    blockedCloseBtn: 'إغلاق النافذة',
   },
   en: {
     title: 'Academy Registration Application',
@@ -145,6 +163,17 @@ const REG_UI = {
     humanPlaceholder: 'Answer',
     humanError: 'Please confirm "I am not a robot" and enter the correct sum.',
     humanFastError: 'Please take a moment to review the form before submitting.',
+    blockedBadge: 'Administration Notice',
+    blockedTitle: 'Unable to Complete Automatic Registration',
+    blockedBody:
+      'There is an issue preventing automatic registration right now. Please contact the administration directly using any of the channels below to complete your verification:',
+    blockedChannelsTitle: 'Available Administration Contact Channels:',
+    blockedPhoneLabel: 'Phone',
+    blockedEmailLabel: 'Email',
+    blockedWhatsappLabel: 'WhatsApp',
+    blockedTelegramLabel: 'Telegram Bot',
+    blockedNoChannels: 'Please contact platform administration directly.',
+    blockedCloseBtn: 'Close',
   },
   th: {
     title: 'แบบฟอร์มสมัครเรียนและลงทะเบียน',
@@ -189,6 +218,17 @@ const REG_UI = {
     humanPlaceholder: 'คำตอบ',
     humanError: 'กรุณาติ๊กยืนยันว่าไม่ใช่บอท และตอบคำถามบวกเลขให้ถูกต้อง',
     humanFastError: 'กรุณาตรวจสอบข้อมูลสักครู่ก่อนกดส่ง',
+    blockedBadge: 'แจ้งเตือนจากฝ่ายบริหาร',
+    blockedTitle: 'ไม่สามารถดำเนินการลงทะเบียนอัตโนมัติได้',
+    blockedBody:
+      'พบปัญหาในการดำเนินการลงทะเบียนของคุณในขณะนี้ กรุณาติดต่อฝ่ายบริหารโดยตรงผ่านช่องทางติดต่อทั้งหมดด้านล่างเพื่อดำเนินการตรวจสอบและลงทะเบียน:',
+    blockedChannelsTitle: 'ช่องทางติดต่อฝ่ายบริหารทั้งหมด:',
+    blockedPhoneLabel: 'โทรศัพท์',
+    blockedEmailLabel: 'อีเมล',
+    blockedWhatsappLabel: 'WhatsApp',
+    blockedTelegramLabel: 'บอท Telegram',
+    blockedNoChannels: 'กรุณาติดต่อฝ่ายบริหารโดยตรง',
+    blockedCloseBtn: 'ปิดหน้าต่าง',
   },
 } as const;
 
@@ -225,6 +265,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   const [copiedId, setCopiedId] = useState(false);
   const [copiedTgLink, setCopiedTgLink] = useState(false);
   const [tgQrDataUrl, setTgQrDataUrl] = useState<string>('');
+  const [blockedMode, setBlockedMode] = useState(false);
 
   // Human verification ("أنا لست روبوتاً") + honeypot + elapsed guard
   const createHumanChallenge = () => ({
@@ -271,11 +312,13 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     if (!isOpen) {
       stopCamera();
       setErrorMsg(null);
+      setBlockedMode(false);
       setHumanChecked(false);
       setHumanAnswer('');
       setHoneypotValue('');
     } else {
       openedAtRef.current = Date.now();
+      setBlockedMode(false);
       setHumanChallenge(createHumanChallenge());
       setPreferredLang(currentLang);
       if (initialPrefilledName) {
@@ -497,6 +540,8 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
 
     setSubmitting(true);
     try {
+      const deviceId = getOrCreateDeviceId();
+      const geo = await getFastOptionalGeolocation(250);
       const res = await submitPortalRegistrationToSheets(webhookUrl, {
         studentName: resolvedName.trim(),
         phone: phoneQ ? answers[phoneQ.id]?.trim() : undefined,
@@ -507,7 +552,15 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
         attachments,
         settings: portalSettings,
         stage1ProgramName,
+        deviceId,
+        lat: geo.lat,
+        lng: geo.lng,
       });
+
+      if (res.blocked) {
+        setBlockedMode(true);
+        return;
+      }
 
       if (res.success && res.registrationId && res.student) {
         const botU = res.botUsername || portalSettings.telegramBotUsername || '';
@@ -534,6 +587,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   const resetAndClose = () => {
     stopCamera();
     setCompletedResult(null);
+    setBlockedMode(false);
     setAnswers({});
     setErrorMsg(null);
     setHumanChecked(false);
@@ -552,10 +606,16 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     >
       <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92dvh] shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
         {/* Top Modal Header */}
-        <div className="bg-emerald-950 text-white px-5 py-4 sm:px-7 sm:py-5 flex items-center justify-between shrink-0">
+        <div
+          className={`${
+            blockedMode ? 'bg-slate-900' : 'bg-emerald-950'
+          } text-white px-5 py-4 sm:px-7 sm:py-5 flex items-center justify-between shrink-0`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
-              {completedResult ? (
+              {blockedMode ? (
+                <ShieldOff className="w-5 h-5 text-amber-300" />
+              ) : completedResult ? (
                 <CheckCircle2 className="w-5 h-5 text-emerald-300" />
               ) : (
                 <UserPlus className="w-5 h-5 text-amber-300" />
@@ -563,10 +623,16 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
             </div>
             <div className="min-w-0">
               <h3 className="text-base sm:text-lg font-extrabold text-white truncate">
-                {completedResult ? ui.successTitle : ui.title}
+                {blockedMode
+                  ? ui.blockedTitle
+                  : completedResult
+                  ? ui.successTitle
+                  : ui.title}
               </h3>
               <p className="text-xs text-emerald-100/80 truncate">
-                {completedResult
+                {blockedMode
+                  ? ui.blockedBadge
+                  : completedResult
                   ? ui.successBadge
                   : preselectedProgramLabel
                   ? `${preselectedProgramLabel} · ${ui.subtitle}`
@@ -617,7 +683,161 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
 
         {/* Body */}
         <div className="p-5 sm:p-7 overflow-y-auto flex-1 space-y-5">
-          {completedResult ? (
+          {blockedMode ? (
+            <div className="space-y-5">
+              <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3">
+                <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <div className="text-sm font-extrabold text-amber-950">{ui.blockedTitle}</div>
+                  <p className="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                    {ui.blockedBody}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="text-xs font-extrabold text-slate-700">
+                  {ui.blockedChannelsTitle}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {portalSettings.contactPhone && (
+                    <a
+                      href={`tel:${portalSettings.contactPhone.replace(/[^\d+]/g, '')}`}
+                      className="p-3.5 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 flex items-center gap-3 transition-colors min-h-[54px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+                        <Phone className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-slate-500">
+                          {ui.blockedPhoneLabel}
+                        </div>
+                        <div dir="ltr" className="text-xs font-extrabold text-slate-900 truncate">
+                          {portalSettings.contactPhone}
+                        </div>
+                      </div>
+                    </a>
+                  )}
+
+                  {portalSettings.contactEmail && (
+                    <a
+                      href={`mailto:${portalSettings.contactEmail}`}
+                      className="p-3.5 rounded-2xl bg-slate-50 hover:bg-blue-50 border border-slate-200 flex items-center gap-3 transition-colors min-h-[54px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-800 flex items-center justify-center shrink-0">
+                        <Mail className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-slate-500">
+                          {ui.blockedEmailLabel}
+                        </div>
+                        <div dir="ltr" className="text-xs font-extrabold text-slate-900 truncate">
+                          {portalSettings.contactEmail}
+                        </div>
+                      </div>
+                    </a>
+                  )}
+
+                  {sanitizeExternalUrl(portalSettings.whatsappUrl) && (
+                    <a
+                      href={sanitizeExternalUrl(portalSettings.whatsappUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-3.5 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 flex items-center justify-between gap-2 transition-colors min-h-[54px]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                          <MessageCircle className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-emerald-950 truncate">
+                            {ui.blockedWhatsappLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <ExternalLink className="w-4 h-4 text-emerald-700 shrink-0" />
+                    </a>
+                  )}
+
+                  {portalSettings.telegramBotUsername && (
+                    <a
+                      href={`https://t.me/${portalSettings.telegramBotUsername.replace(/^@/, '').trim()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-3.5 rounded-2xl bg-sky-50/70 hover:bg-sky-100 border border-sky-200 flex items-center justify-between gap-2 transition-colors min-h-[54px]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+                          <Bot className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-sky-950 truncate">
+                            {ui.blockedTelegramLabel}
+                          </div>
+                          <div dir="ltr" className="text-[11px] font-bold text-sky-700 truncate">
+                            @{portalSettings.telegramBotUsername.replace(/^@/, '').trim()}
+                          </div>
+                        </div>
+                      </div>
+                      <ExternalLink className="w-4 h-4 text-sky-700 shrink-0" />
+                    </a>
+                  )}
+
+                  {(portalSettings.socialChannels || [])
+                    .filter((ch) => ch && ch.enabled !== false && sanitizeExternalUrl(ch.url))
+                    .map((ch) => (
+                      <a
+                        key={ch.id}
+                        href={sanitizeExternalUrl(ch.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 flex items-center justify-between gap-2 transition-colors min-h-[54px]"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {ch.iconUrl ? (
+                            <img
+                              src={getDirectImageUrl(ch.iconUrl)}
+                              alt={ch.appName}
+                              className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-800 flex items-center justify-center shrink-0">
+                              <MessageCircle className="w-4 h-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-slate-900 truncate">
+                              {ch.appName}
+                            </div>
+                          </div>
+                        </div>
+                        <ExternalLink className="w-4 h-4 text-slate-500 shrink-0" />
+                      </a>
+                    ))}
+                </div>
+
+                {!portalSettings.contactPhone &&
+                  !portalSettings.contactEmail &&
+                  !sanitizeExternalUrl(portalSettings.whatsappUrl) &&
+                  !portalSettings.telegramBotUsername &&
+                  (portalSettings.socialChannels || []).filter(
+                    (ch) => ch && ch.enabled !== false && sanitizeExternalUrl(ch.url)
+                  ).length === 0 && (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 text-center">
+                      {ui.blockedNoChannels}
+                    </div>
+                  )}
+              </div>
+
+              <button
+                type="button"
+                onClick={resetAndClose}
+                className="w-full py-3.5 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold cursor-pointer min-h-[46px]"
+              >
+                {ui.blockedCloseBtn}
+              </button>
+            </div>
+          ) : completedResult ? (
             /* =========================================================
                POST-REGISTRATION VIEW:
                1) Registration ID Card
