@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycby22EeYCkdQW-hmw3Tq6wj4JdfiYNeg_8CSgff26WJLXc7elh9ZySsd7hsAe2URmUV_GA/exec';
+  'https://script.google.com/macros/s/AKfycbzj33lIptkuTG2hqUNIUZazQ1PYDlCv3yKviCb4I3a1uWGiTm4O-DLEdG5U3DRXc6allw/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -8869,6 +8869,7 @@ function runAttendanceSchedulerGS(ss, overrideNow) {
   var allClassrooms = Array.isArray(sched.classrooms) ? sched.classrooms : [];
   var allCustomSchedules = Array.isArray(sched.customSchedules) ? sched.customSchedules : [];
   var customStudentByProgAndId = {};
+  var customStudentAnyProg = {};
   for (var csi = 0; csi < allCustomSchedules.length; csi++) {
     var cp = allCustomSchedules[csi];
     if (!cp || cp.enabled === false) continue;
@@ -8876,7 +8877,10 @@ function runAttendanceSchedulerGS(ss, overrideNow) {
     var cpSids = Array.isArray(cp.studentIds) ? cp.studentIds : [];
     for (var csj = 0; csj < cpSids.length; csj++) {
       var nSid = normRegDigitsGS(cpSids[csj]);
-      if (nSid) customStudentByProgAndId[cpProgId + "_" + nSid] = true;
+      if (nSid) {
+        customStudentByProgAndId[cpProgId + "_" + nSid] = true;
+        customStudentAnyProg[nSid] = true;
+      }
     }
   }
   var allRegs = readAllRegistrantsGS(getIDRegistrantsSheet(ss));
@@ -8963,14 +8967,18 @@ function runAttendanceSchedulerGS(ss, overrideNow) {
         sessionTitle = gNames.length > 0 ? gNames.join(" + ") : "حصة اليوم";
       }
 
-      // المشتركون التابعون لهذا البرنامج وهذا الفصل والمفعلون (باستثناء أصحاب الجداول الخاصة المفعلة)
+      // المشتركون التابعون لهذا البرنامج وهذا الفصل والمفعلون (باستثناء أصحاب الجداول الخاصة المفعلة أو المفصولين عن الفصول)
       var progStudents = [];
       for (var ri = 0; ri < allRegs.length; ri++) {
         var st = allRegs[ri];
         if (isRegistrantDisabledGS(st.status)) continue;
+        var stNormId = normRegDigitsGS(st.id);
+        var stRawCid = String(st.classroomId || "").trim();
+        if (stRawCid === "جدول خاص فقط" || stRawCid === "__CUSTOM_ONLY__" || stRawCid === "بدون فصل") continue;
+        if (customStudentAnyProg[stNormId]) continue;
         var stPid = String(st.programId || defaultProgId).trim() || defaultProgId;
-        var stCid = String(st.classroomId || defaultClsId).trim() || defaultClsId;
-        if (customStudentByProgAndId[stPid + "_" + normRegDigitsGS(st.id)]) continue;
+        var stCid = stRawCid || defaultClsId;
+        if (customStudentByProgAndId[stPid + "_" + stNormId]) continue;
         if (stPid === prog.id && (stCid === cls.id || (progClassrooms.length === 1 && !st.classroomId))) {
           progStudents.push(st);
         }
@@ -12602,6 +12610,20 @@ function doPost(e) {
               }
             }
             if (matchedCustomPlan) break;
+          }
+          if (!matchedCustomPlan) {
+            for (var cpiAttAny = 0; cpiAttAny < customsAtt.length; cpiAttAny++) {
+              var cpAttAny = customsAtt[cpiAttAny];
+              if (!cpAttAny || cpAttAny.enabled === false) continue;
+              var cpSidsAttAny = Array.isArray(cpAttAny.studentIds) ? cpAttAny.studentIds : [];
+              for (var csiAttAny = 0; csiAttAny < cpSidsAttAny.length; csiAttAny++) {
+                if (normRegDigitsGS(cpSidsAttAny[csiAttAny]) === attSid) {
+                  matchedCustomPlan = cpAttAny;
+                  break;
+                }
+              }
+              if (matchedCustomPlan) break;
+            }
           }
           if (matchedCustomPlan) {
             if (matchedCustomPlan.settings) {

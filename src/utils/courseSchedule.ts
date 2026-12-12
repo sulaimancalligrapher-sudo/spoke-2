@@ -64,6 +64,19 @@ export interface ScheduleLessonRef {
 
 export const DEFAULT_PROGRAM_ID = 'prog_default';
 export const DEFAULT_CLASSROOM_ID = 'cls_default';
+export const CUSTOM_ONLY_CLASSROOM_KEY = '__CUSTOM_ONLY__';
+export const CUSTOM_ONLY_CLASSROOM_SHEET_LABEL = 'جدول خاص فقط';
+
+export function isCustomOnlyClassroomValue(val?: string): boolean {
+  const norm = String(val || '').trim().toLowerCase();
+  return (
+    norm === CUSTOM_ONLY_CLASSROOM_KEY.toLowerCase() ||
+    norm === CUSTOM_ONLY_CLASSROOM_SHEET_LABEL ||
+    norm === 'بدون فصل' ||
+    norm === 'بدون فصل (جدول خاص)' ||
+    norm === 'custom_only'
+  );
+}
 
 export function getDefaultClassroomIdForProgram(programId?: string): string {
   const clean = String(programId || '').trim() || DEFAULT_PROGRAM_ID;
@@ -1348,6 +1361,7 @@ export function resolveCustomSchedulePlan(
     programId?: string;
     customPlanId?: string;
     includeDisabled?: boolean;
+    fallbackAnyProgram?: boolean;
   }
 ): CourseCustomSchedulePlan | null {
   const plans = Array.isArray(schedule?.customSchedules) ? schedule.customSchedules : [];
@@ -1375,7 +1389,7 @@ export function resolveCustomSchedulePlan(
   if (reqProgId) {
     const exactProg = candidates.find((p) => p.programId === reqProgId);
     if (exactProg) return exactProg;
-    return null;
+    if (options?.fallbackAnyProgram === false) return null;
   }
   return candidates[0];
 }
@@ -1411,25 +1425,32 @@ export function getScheduleForProgram(
       })
     : null;
 
-  const { programs, activeProgram, defaultProgramId } = resolveCourseProgram(
+  const initialProgResolution = resolveCourseProgram(
     normalized,
     explicitCustomPlan?.programId || requestedProgramId
+  );
+
+  const studentMatchedCustomPlan =
+    !explicitCustomPlan && options?.studentId
+      ? resolveCustomSchedulePlan(normalized, {
+          studentId: options.studentId,
+          programId: requestedProgramId ? initialProgResolution.activeProgram.id : undefined,
+          includeDisabled: false,
+          fallbackAnyProgram: true,
+        })
+      : null;
+
+  const activeCustomPlan = explicitCustomPlan || studentMatchedCustomPlan || null;
+
+  const { programs, activeProgram, defaultProgramId } = resolveCourseProgram(
+    normalized,
+    activeCustomPlan?.programId || requestedProgramId
   );
   const { classrooms, activeClassroom, defaultClassroomId } = resolveCourseClassroom(
     normalized,
     activeProgram.id,
     requestedClassroomId
   );
-
-  const activeCustomPlan =
-    explicitCustomPlan ||
-    (options?.studentId
-      ? resolveCustomSchedulePlan(normalized, {
-          studentId: options.studentId,
-          programId: activeProgram.id,
-          includeDisabled: false,
-        })
-      : null);
 
   const groups = (normalized.groups || []).filter(
     (g) => (String(g.programId || '').trim() || defaultProgramId) === activeProgram.id

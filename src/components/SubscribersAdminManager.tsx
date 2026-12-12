@@ -33,14 +33,20 @@ import {
   Image as ImageIcon,
   PenTool,
   FolderOpen,
+  Unlink,
+  CalendarDays,
 } from 'lucide-react';
 import { StudentRegistrant } from '../types';
 import {
   CourseClassroom,
+  CourseCustomSchedulePlan,
   CourseProgram,
+  CUSTOM_ONLY_CLASSROOM_KEY,
+  CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
   PROGRAM_COLOR_META,
   createDefaultCourseProgram,
   getDefaultClassroomIdForProgram,
+  isCustomOnlyClassroomValue,
 } from '../utils/courseSchedule';
 import {
   fetchIDRegistrantsDetailed,
@@ -160,6 +166,7 @@ interface SubscribersAdminManagerProps {
   webhookUrl: string;
   coursePrograms?: CourseProgram[];
   courseClassrooms?: CourseClassroom[];
+  customSchedules?: CourseCustomSchedulePlan[];
   botUsername?: string;
 }
 
@@ -167,6 +174,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   webhookUrl,
   coursePrograms,
   courseClassrooms,
+  customSchedules,
   botUsername,
 }) => {
   const programsList = useMemo(() => {
@@ -217,9 +225,12 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   };
 
   const resolveExplicitClassroomId = (rawPid?: string, rawCid?: string) => {
+    const trimmedCid = String(rawCid || '').trim();
+    if (isCustomOnlyClassroomValue(trimmedCid)) {
+      return CUSTOM_ONLY_CLASSROOM_KEY;
+    }
     const pid = resolveExplicitProgramId(rawPid);
     const clsList = getClassroomsForProgram(pid);
-    const trimmedCid = String(rawCid || '').trim();
     if (trimmedCid) {
       const exact = clsList.find((c) => c.id === trimmedCid);
       if (exact) return exact.id;
@@ -238,8 +249,14 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   };
 
   const getSheetClassroomLabel = (rawPid?: string, rawCid?: string) => {
+    if (isCustomOnlyClassroomValue(rawCid)) {
+      return CUSTOM_ONLY_CLASSROOM_SHEET_LABEL;
+    }
     const pid = resolveExplicitProgramId(rawPid);
     const cid = resolveExplicitClassroomId(pid, rawCid);
+    if (isCustomOnlyClassroomValue(cid)) {
+      return CUSTOM_ONLY_CLASSROOM_SHEET_LABEL;
+    }
     const clsList = getClassroomsForProgram(pid);
     const cls = clsList.find((c) => c.id === cid) || clsList.find((c) => c.isDefault) || clsList[0];
     return String(cls?.name || rawCid || 'الفصل الأساسي الافتراضي').trim();
@@ -824,7 +841,10 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setBusyRowId(student.id);
     setStatusBanner(null);
     const nextProgramId = resolveExplicitProgramId(nextProgramIdRaw);
-    const nextClsId = resolveExplicitClassroomId(nextProgramId, '');
+    const wasCustomOnly = isCustomOnlyClassroomValue(student.classroomId);
+    const nextClsId = wasCustomOnly
+      ? CUSTOM_ONLY_CLASSROOM_KEY
+      : resolveExplicitClassroomId(nextProgramId, '');
     const sheetProgLabel = getSheetProgramLabel(nextProgramId);
     const sheetClsLabel = getSheetClassroomLabel(nextProgramId, nextClsId);
     const res = await updateIDRegistrantInSheet(webhookUrl, {
@@ -1414,6 +1434,9 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                     {cls.isDefault ? ' (أساسي)' : ''}
                   </option>
                 ))}
+                <option value={CUSTOM_ONLY_CLASSROOM_KEY}>
+                  جدول خاص فقط (مفصول عن الفصول)
+                </option>
               </select>
               <p className="text-[10px] text-slate-400 mt-1">
                 يُحفظ اسم البرنامج المقروء في العمود I واسم الفصل في العمود L تلقائياً بدلاً من الرموز البرمجية.
@@ -1614,15 +1637,25 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                 const isExpanded = expandedDevicesId === student.id;
                 const resolvedStuPid = resolveExplicitProgramId(student.programId);
                 const resolvedStuCid = resolveExplicitClassroomId(student.programId, student.classroomId);
+                const isCustomOnlyStu = isCustomOnlyClassroomValue(student.classroomId);
                 const stuProg =
                   programsList.find((p) => p.id === resolvedStuPid) || defaultProgram;
                 const pCol = PROGRAM_COLOR_META[stuProg?.color || 'emerald'];
 
                 const stuProgClassrooms = getClassroomsForProgram(stuProg?.id);
-                const stuCls =
-                  stuProgClassrooms.find((c) => c.id === resolvedStuCid) ||
-                  stuProgClassrooms.find((c) => c.isDefault) ||
-                  stuProgClassrooms[0];
+                const stuCls = isCustomOnlyStu
+                  ? null
+                  : stuProgClassrooms.find((c) => c.id === resolvedStuCid) ||
+                    stuProgClassrooms.find((c) => c.isDefault) ||
+                    stuProgClassrooms[0];
+
+                const stuNormId = normalizeDigits(student.id);
+                const stuCustomPlan = (customSchedules || []).find(
+                  (p) =>
+                    p.enabled !== false &&
+                    Array.isArray(p.studentIds) &&
+                    p.studentIds.some((id) => normalizeDigits(id) === stuNormId)
+                );
 
                 return (
                   <div
@@ -1710,9 +1743,23 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                             <span>{stuProg?.name || 'البرنامج الافتراضي'}</span>
                           </span>
 
-                          {stuCls && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                              <span>فصل: {stuCls.name}</span>
+                          {isCustomOnlyStu ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-fuchsia-50 text-fuchsia-800 border border-fuchsia-200">
+                              <Unlink className="w-3 h-3" />
+                              <span>جدول خاص فقط (مفصول عن الفصول)</span>
+                            </span>
+                          ) : (
+                            stuCls && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                <span>فصل: {stuCls.name}</span>
+                              </span>
+                            )
+                          )}
+
+                          {stuCustomPlan && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
+                              <CalendarDays className="w-3 h-3" />
+                              <span>جدول خاص نشط: {stuCustomPlan.name}</span>
                             </span>
                           )}
 
@@ -1792,8 +1839,26 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                                   {cls.name}
                                 </option>
                               ))}
+                              <option value={CUSTOM_ONLY_CLASSROOM_KEY}>
+                                جدول خاص فقط (مفصول عن الفصول)
+                              </option>
                             </select>
                           </div>
+
+                          {stuCustomPlan && !isCustomOnlyStu && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleChangeClassroom(student, CUSTOM_ONLY_CLASSROOM_KEY)
+                              }
+                              title="فصل المشترك عن الفصل السابق ليعتمد على جدوله الخاص فقط"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[10px] font-extrabold text-amber-900 cursor-pointer disabled:opacity-50"
+                            >
+                              <Unlink className="w-3 h-3" />
+                              <span>فصل عن الفصل القديم</span>
+                            </button>
+                          )}
 
                           <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200">
                             <span className="text-[10px] font-bold text-slate-500">الأجهزة:</span>

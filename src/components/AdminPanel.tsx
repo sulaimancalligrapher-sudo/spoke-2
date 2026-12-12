@@ -3139,6 +3139,11 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
                 courseSchedule || createEmptyCourseSchedule()
               ).classrooms
             }
+            customSchedules={
+              normalizeCourseScheduleData(
+                courseSchedule || createEmptyCourseSchedule()
+              ).customSchedules || []
+            }
           />
         )}
 

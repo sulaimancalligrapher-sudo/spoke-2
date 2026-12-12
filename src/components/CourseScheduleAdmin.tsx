@@ -35,6 +35,11 @@ import {
   Users,
   UserPlus,
   Copy,
+  CalendarDays,
+  Unlink,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   WordItem,
@@ -45,11 +50,17 @@ import {
 } from '../types';
 import { DrawingTemplate } from '../arWriting/types/drawing';
 import { VideoLesson } from '../video/videoSheets';
-import { fetchIDRegistrants, normalizeDigits } from '../utils/googleSheets';
+import {
+  fetchIDRegistrants,
+  normalizeDigits,
+  normalizeStudentLang,
+  updateIDRegistrantInSheet,
+} from '../utils/googleSheets';
 import {
   AttendanceRecord,
   AttendanceSessionMode,
   AttendanceStatus,
+  CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
   CourseClassroom,
   CourseCustomSchedulePlan,
   CourseProgram,
@@ -74,12 +85,16 @@ import {
   generateCalendarDays,
   getAttendanceStatusMeta,
   getDefaultClassroomIdForProgram,
+  getEffectiveDayTiming,
   getLocalAttendanceRecords,
   getLocalDeviceTimezone,
   getTodayLocalISO,
+  isCustomOnlyClassroomValue,
   normalizeCourseScheduleData,
   normalizeDateISO,
   normalizeHHmm,
+  resolveCourseClassroom,
+  resolveCourseProgram,
   runAttendanceSchedulerNow,
   saveCourseScheduleToSheets,
 } from '../utils/courseSchedule';
@@ -125,6 +140,69 @@ const PROGRAM_COLORS_LIST: ProgramColorKey[] = [
   'sky',
   'purple',
 ];
+
+const ADMIN_CAL_ARABIC_MONTHS = [
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
+];
+
+const ADMIN_CAL_WEEK_HEADERS = [
+  'السبت',
+  'الأحد',
+  'الإثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+];
+
+function parseHHmmMinutesAdmin(hhmm?: string): number | null {
+  const clean = normalizeHHmm(hhmm || '');
+  const m = clean.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (Number.isNaN(h) || Number.isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function formatMinToHHmmAdmin(totalMin: number): string {
+  const wrapped = ((Math.floor(totalMin) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(wrapped / 60)).padStart(2, '0')}:${String(wrapped % 60).padStart(2, '0')}`;
+}
+
+interface MasterCalendarEvent {
+  uid: string;
+  sourceType: 'cohort' | 'custom';
+  date: string;
+  programId: string;
+  programName: string;
+  programColor: ProgramColorKey;
+  classroomId?: string;
+  classroomName?: string;
+  customPlanId?: string;
+  customPlanName?: string;
+  customPlanEnabled?: boolean;
+  studentLabels?: string[];
+  dayType: ScheduleDayType;
+  sessionTitle: string;
+  startTime: string;
+  durationMinutes: number;
+  startMin: number | null;
+  endMin: number | null;
+}
 
 export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   schedule,
@@ -214,7 +292,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   const [editingClassroomMeta, setEditingClassroomMeta] = useState(false);
   const [confirmDeleteClassroomId, setConfirmDeleteClassroomId] = useState<string | null>(null);
 
-  const [subTab, setSubTab] = useState<'groups' | 'days' | 'attendance' | 'custom'>('groups');
+  const [subTab, setSubTab] = useState<'groups' | 'days' | 'attendance' | 'custom' | 'calendar'>('groups');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
@@ -237,11 +315,23 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   const [customDaysUndoSnapshot, setCustomDaysUndoSnapshot] = useState<CourseScheduleDay[] | null>(null);
   const [confirmDeleteCustomPlanId, setConfirmDeleteCustomPlanId] = useState<string | null>(null);
   const [confirmDeleteAllCustomDays, setConfirmDeleteAllCustomDays] = useState(false);
+  const [detachingStudentId, setDetachingStudentId] = useState<string | null>(null);
+  const [isDetachingAllInPlan, setIsDetachingAllInPlan] = useState(false);
 
   // Registrants list for multi-subscriber selection
   const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
   const [isLoadingRegistrants, setIsLoadingRegistrants] = useState(false);
   const [registrantsLoadedOnce, setRegistrantsLoadedOnce] = useState(false);
+
+  // Master Administrative Calendar state (التقويم الإداري الشامل)
+  const [adminCalMonth, setAdminCalMonth] = useState<{ year: number; month: number }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [adminCalSelectedDate, setAdminCalSelectedDate] = useState<string>(() => getTodayLocalISO());
+  const [adminCalSourceFilter, setAdminCalSourceFilter] = useState<'all' | 'cohort' | 'custom'>('all');
+  const [adminCalProgramFilter, setAdminCalProgramFilter] = useState<string>('ALL');
+  const [adminCalIncludeDisabledCustom, setAdminCalIncludeDisabledCustom] = useState(false);
 
   // Calendar generator defaults & undo state (actual generator inputs persist per classroom in activeClassroom.settings)
   const todayISO = getTodayLocalISO();
@@ -347,7 +437,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
     if (subTab === 'attendance') {
       loadAttendanceLog();
     }
-    if (subTab === 'custom' && !registrantsLoadedOnce) {
+    if ((subTab === 'custom' || subTab === 'calendar') && !registrantsLoadedOnce) {
       loadRegistrantsForCustom();
     }
   }, [subTab, webhookUrl]);
@@ -409,6 +499,162 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
     }
     return counts;
   }, [activeCustomPlanDays]);
+
+  const getRegistrantCohortConnection = (reg?: StudentRegistrant | null) => {
+    if (!reg) {
+      return {
+        known: false,
+        isDetached: false,
+        programId: '',
+        programName: '',
+        classroomName: '',
+      };
+    }
+    const { activeProgram: regProg } = resolveCourseProgram(normalizedSchedule, reg.programId);
+    if (isCustomOnlyClassroomValue(reg.classroomId)) {
+      return {
+        known: true,
+        isDetached: true,
+        programId: regProg.id,
+        programName: regProg.name,
+        classroomName: CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
+      };
+    }
+    const { activeClassroom: regCls } = resolveCourseClassroom(
+      normalizedSchedule,
+      regProg.id,
+      reg.classroomId
+    );
+    return {
+      known: true,
+      isDetached: false,
+      programId: regProg.id,
+      programName: regProg.name,
+      classroomName: regCls.name,
+    };
+  };
+
+  // Master Administrative Calendar: aggregate all cohort & custom schedule events across all programs
+  const masterCalendarEventsByDate = useMemo(() => {
+    const map = new Map<string, MasterCalendarEvent[]>();
+    const groupNameById = new Map<string, string>();
+    for (const g of normalizedSchedule.groups) {
+      groupNameById.set(g.id, g.name);
+    }
+    const progById = new Map<string, CourseProgram>();
+    for (const p of programs) {
+      progById.set(p.id, p);
+    }
+    const clsById = new Map<string, CourseClassroom>();
+    const defClsByProg = new Map<string, CourseClassroom>();
+    for (const c of allClassrooms) {
+      clsById.set(c.id, c);
+      if (c.isDefault || !defClsByProg.has(c.programId)) {
+        defClsByProg.set(c.programId, c);
+      }
+    }
+
+    const pushEvent = (ev: MasterCalendarEvent) => {
+      if (adminCalProgramFilter !== 'ALL' && ev.programId !== adminCalProgramFilter) return;
+      if (adminCalSourceFilter !== 'all' && ev.sourceType !== adminCalSourceFilter) return;
+      const arr = map.get(ev.date) || [];
+      arr.push(ev);
+      map.set(ev.date, arr);
+    };
+
+    for (const d of normalizedSchedule.days) {
+      const dateIso = normalizeDateISO(d.date);
+      if (!dateIso) continue;
+      const pid = String(d.programId || defaultProgramId).trim() || defaultProgramId;
+      const prog = progById.get(pid) || defaultProgram;
+      const cid = String(d.classroomId || '').trim();
+      const cls = (cid ? clsById.get(cid) : undefined) || defClsByProg.get(prog.id);
+      const effTiming = getEffectiveDayTiming(d, cls?.settings || prog.settings);
+      const gIds = d.groupIds?.length ? d.groupIds : d.groupId ? [d.groupId] : [];
+      const gTitle = gIds.map((gid) => groupNameById.get(gid)).filter(Boolean).join(' + ');
+      const startMin = parseHHmmMinutesAdmin(effTiming.startTime);
+      const dur = Math.max(5, effTiming.durationMinutes || 60);
+      pushEvent({
+        uid: `cohort_${prog.id}_${cls?.id || 'def'}_${d.id}_${dateIso}`,
+        sourceType: 'cohort',
+        date: dateIso,
+        programId: prog.id,
+        programName: prog.name,
+        programColor: prog.color || 'emerald',
+        classroomId: cls?.id,
+        classroomName: cls?.name || 'الفصل الأساسي',
+        dayType: d.dayType || 'lesson',
+        sessionTitle: (d.customTitle || '').trim() || gTitle || 'حصة فصل',
+        startTime: effTiming.startTime || '',
+        durationMinutes: dur,
+        startMin,
+        endMin: startMin !== null ? startMin + dur : null,
+      });
+    }
+
+    for (const plan of customSchedules) {
+      if (plan.enabled === false && !adminCalIncludeDisabledCustom) continue;
+      const prog = progById.get(plan.programId) || defaultProgram;
+      const sLabels = (plan.studentIds || []).map((sid) => {
+        const r = registrantsByIdMap.get(sid);
+        return r?.name || plan.studentNames?.[sid] || sid;
+      });
+      for (const d of plan.days || []) {
+        const dateIso = normalizeDateISO(d.date);
+        if (!dateIso) continue;
+        const effTiming = getEffectiveDayTiming(d, plan.settings || prog.settings);
+        const gIds = d.groupIds?.length ? d.groupIds : d.groupId ? [d.groupId] : [];
+        const gTitle = gIds.map((gid) => groupNameById.get(gid)).filter(Boolean).join(' + ');
+        const startMin = parseHHmmMinutesAdmin(effTiming.startTime);
+        const dur = Math.max(5, effTiming.durationMinutes || 60);
+        pushEvent({
+          uid: `custom_${plan.id}_${d.id}_${dateIso}`,
+          sourceType: 'custom',
+          date: dateIso,
+          programId: prog.id,
+          programName: prog.name,
+          programColor: prog.color || 'emerald',
+          customPlanId: plan.id,
+          customPlanName: plan.name,
+          customPlanEnabled: plan.enabled !== false,
+          studentLabels: sLabels,
+          dayType: d.dayType || 'lesson',
+          sessionTitle: (d.customTitle || '').trim() || gTitle || 'حصة خاصة',
+          startTime: effTiming.startTime || '',
+          durationMinutes: dur,
+          startMin,
+          endMin: startMin !== null ? startMin + dur : null,
+        });
+      }
+    }
+
+    for (const [dt, list] of map.entries()) {
+      list.sort((a, b) => {
+        if (a.startMin !== null && b.startMin !== null) {
+          if (a.startMin !== b.startMin) return a.startMin - b.startMin;
+        } else if (a.startMin !== null) {
+          return -1;
+        } else if (b.startMin !== null) {
+          return 1;
+        }
+        return a.programName.localeCompare(b.programName, 'ar');
+      });
+      map.set(dt, list);
+    }
+    return map;
+  }, [
+    normalizedSchedule.days,
+    normalizedSchedule.groups,
+    programs,
+    allClassrooms,
+    defaultProgramId,
+    defaultProgram,
+    customSchedules,
+    registrantsByIdMap,
+    adminCalProgramFilter,
+    adminCalSourceFilter,
+    adminCalIncludeDisabledCustom,
+  ]);
 
   const handleRunSchedulerNow = async () => {
     setIsRunningScheduler(true);
@@ -1531,6 +1777,141 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
     setManualCustomStudentId('');
   };
 
+  const handleDetachStudentFromCohort = async (
+    studentId: string,
+    targetProgramId: string
+  ) => {
+    const sid = normalizeDigits(studentId);
+    const reg = registrantsByIdMap.get(sid);
+    if (!reg) {
+      setStatusBanner({
+        type: 'warn',
+        message: `تعذر العثور على ملف المشترك (${sid}) في ورقة ID registrants. اضغط «تحديث قائمة المشتركين» أو افصله من تبويب «المشتركون والأجهزة».`,
+      });
+      return;
+    }
+    if (!webhookUrl) {
+      setStatusBanner({
+        type: 'error',
+        message: 'يرجى ضبط رابط Google Sheets Webhook أولاً.',
+      });
+      return;
+    }
+    const { activeProgram: targetProg } = resolveCourseProgram(
+      normalizedSchedule,
+      targetProgramId
+    );
+    setDetachingStudentId(sid);
+    setStatusBanner(null);
+    try {
+      const res = await updateIDRegistrantInSheet(webhookUrl, {
+        originalId: reg.id,
+        id: reg.id,
+        name: reg.name,
+        status: reg.status || 'مفعّل',
+        maxDevices: reg.maxDevices || 1,
+        requireLocation: Boolean(reg.requireLocation),
+        programId: targetProg.name,
+        classroomId: CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
+        photoUrl: reg.photoUrl || '',
+        handwrittenNameUrl: reg.handwrittenNameUrl || '',
+        email: reg.email || '',
+        preferredLang: normalizeStudentLang(reg.preferredLang),
+      });
+      if (res.success) {
+        setRegistrants((prev) =>
+          prev.map((r) =>
+            normalizeDigits(r.id) === sid
+              ? {
+                  ...r,
+                  programId: targetProg.name,
+                  classroomId: CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
+                }
+              : r
+          )
+        );
+        setStatusBanner({
+          type: 'success',
+          message: `تم إلغاء ارتباط «${reg.name}» بالفصل السابق وتحويل ملفه إلى «${CUSTOM_ONLY_CLASSROOM_SHEET_LABEL}» ضمن برنامج «${targetProg.name}».`,
+        });
+      } else {
+        setStatusBanner({
+          type: res.needsScriptUpdate ? 'warn' : 'error',
+          message: res.message,
+        });
+      }
+    } finally {
+      setDetachingStudentId(null);
+    }
+  };
+
+  const handleDetachAllStudentsInPlan = async (plan: CourseCustomSchedulePlan) => {
+    if (!webhookUrl) {
+      setStatusBanner({
+        type: 'error',
+        message: 'يرجى ضبط رابط Google Sheets Webhook أولاً.',
+      });
+      return;
+    }
+    const toDetach = plan.studentIds
+      .map((sid) => registrantsByIdMap.get(normalizeDigits(sid)))
+      .filter((reg): reg is StudentRegistrant => {
+        if (!reg) return false;
+        return !isCustomOnlyClassroomValue(reg.classroomId);
+      });
+    if (toDetach.length === 0) return;
+
+    const { activeProgram: targetProg } = resolveCourseProgram(
+      normalizedSchedule,
+      plan.programId
+    );
+    setIsDetachingAllInPlan(true);
+    setStatusBanner(null);
+    let okCount = 0;
+    const updatedIds = new Set<string>();
+    try {
+      for (const reg of toDetach) {
+        const res = await updateIDRegistrantInSheet(webhookUrl, {
+          originalId: reg.id,
+          id: reg.id,
+          name: reg.name,
+          status: reg.status || 'مفعّل',
+          maxDevices: reg.maxDevices || 1,
+          requireLocation: Boolean(reg.requireLocation),
+          programId: targetProg.name,
+          classroomId: CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
+          photoUrl: reg.photoUrl || '',
+          handwrittenNameUrl: reg.handwrittenNameUrl || '',
+          email: reg.email || '',
+          preferredLang: normalizeStudentLang(reg.preferredLang),
+        });
+        if (res.success) {
+          okCount++;
+          updatedIds.add(normalizeDigits(reg.id));
+        }
+      }
+      if (updatedIds.size > 0) {
+        setRegistrants((prev) =>
+          prev.map((r) =>
+            updatedIds.has(normalizeDigits(r.id))
+              ? {
+                  ...r,
+                  programId: targetProg.name,
+                  classroomId: CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
+                }
+              : r
+          )
+        );
+      }
+      setStatusBanner({
+        type: okCount === toDetach.length ? 'success' : 'warn',
+        message: `تم فصل ${okCount} من ${toDetach.length} مشتركين عن فصولهم السابقة وتحويلهم إلى «${CUSTOM_ONLY_CLASSROOM_SHEET_LABEL}».`,
+      });
+    } finally {
+      setIsDetachingAllInPlan(false);
+    }
+  };
+
   const handleCloneClassroomIntoCustomPlan = (
     plan: CourseCustomSchedulePlan,
     classroomId: string
@@ -2167,8 +2548,8 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           )}
         </div>
 
-        {/* Classrooms / Cohorts Switcher & Management Bar (hidden in Custom Schedules sub-tab) */}
-        {subTab !== 'custom' && (
+        {/* Classrooms / Cohorts Switcher & Management Bar (hidden in Custom Schedules & Master Calendar sub-tabs) */}
+        {subTab !== 'custom' && subTab !== 'calendar' && (
         <>
         <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2669,7 +3050,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
         )}
 
         {/* Sub-Tabs */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 bg-slate-100 rounded-2xl">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 p-1.5 bg-slate-100 rounded-2xl">
           <button
             type="button"
             onClick={() => setSubTab('groups')}
@@ -2717,6 +3098,18 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           >
             <UserPlus className="w-4 h-4" />
             <span>4. تخصيص جدول خاص ({customSchedules.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('calendar')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              subTab === 'calendar'
+                ? 'bg-white text-sky-700 shadow-xs ring-1 ring-sky-200'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <CalendarDays className="w-4 h-4" />
+            <span>5. التقويم الإداري الشامل</span>
           </button>
         </div>
       </div>
@@ -4288,10 +4681,14 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                         .map((reg) => {
                           const cid = normalizeDigits(reg.id);
                           const checked = newCustomStudentIds.includes(cid);
+                          const conn = getRegistrantCohortConnection(reg);
+                          const otherCustomPlan = customSchedules.find(
+                            (op) => op.enabled !== false && op.studentIds.includes(cid)
+                          );
                           return (
                             <label
                               key={cid}
-                              className={`flex items-center gap-2 p-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              className={`flex items-start gap-2 p-2 rounded-xl border text-xs cursor-pointer transition-colors ${
                                 checked
                                   ? 'bg-purple-50 border-purple-400 text-purple-950 font-extrabold'
                                   : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -4307,13 +4704,27 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                                       : [...prev, cid]
                                   );
                                 }}
-                                className="w-4 h-4 accent-purple-700 rounded shrink-0"
+                                className="w-4 h-4 accent-purple-700 rounded shrink-0 mt-0.5"
                               />
-                              <div className="min-w-0 flex-1">
+                              <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="truncate font-bold">{reg.name}</div>
                                 <div className="text-[10px] font-mono text-slate-500 truncate">
-                                  ID: {cid} {reg.programId ? `· ${reg.programId}` : ''}
+                                  ID: {cid}
                                 </div>
+                                <div
+                                  className={`text-[10px] font-bold truncate ${
+                                    conn.isDetached ? 'text-purple-700' : 'text-amber-700'
+                                  }`}
+                                >
+                                  {conn.isDetached
+                                    ? `${conn.programName} · جدول خاص فقط`
+                                    : `متصل سابقاً: ${conn.programName} · ${conn.classroomName}`}
+                                </div>
+                                {otherCustomPlan && (
+                                  <div className="text-[10px] text-indigo-700 font-bold truncate">
+                                    في خطة خاصة: {otherCustomPlan.name}
+                                  </div>
+                                )}
                               </div>
                             </label>
                           );
@@ -4597,27 +5008,77 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                             </span>
                           </div>
                           <div className="text-[11px] text-purple-900/80">
-                            يمكنك اختيار مشترك واحد أو عدة مشتركين (مثل الإخوة). أي مشترك محدد هنا سيظهر له هذا الجدول بدلاً من جدول الفصل العام في برنامج «{activeCustomPlanProgram.name}».
+                            أي مشترك محدد هنا ينتقل تلقائياً لهذا الجدول الخاص (حتى لو كان في برنامج/فصل سابق). يمكنك أيضاً فصله نهائياً عن فصله السابق بالزر المرفق، ولا تنسَ «حفظ ومزامنة إلى الشيت».
                           </div>
                         </div>
+
+                        {activeCustomPlan.studentIds.some((sid) => {
+                          const r = registrantsByIdMap.get(normalizeDigits(sid));
+                          return r && !isCustomOnlyClassroomValue(r.classroomId);
+                        }) && (
+                          <button
+                            type="button"
+                            disabled={isDetachingAllInPlan}
+                            onClick={() => handleDetachAllStudentsInPlan(activeCustomPlan)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            {isDetachingAllInPlan ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Unlink className="w-3.5 h-3.5" />
+                            )}
+                            <span>إلغاء ربط المحددين بالفصول السابقة</span>
+                          </button>
+                        )}
                       </div>
 
                       {/* Selected Subscriber Chips */}
                       {activeCustomPlan.studentIds.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-2">
                           {activeCustomPlan.studentIds.map((sid) => {
                             const reg = registrantsByIdMap.get(sid);
                             const displayName =
                               reg?.name || activeCustomPlan.studentNames?.[sid] || `مشترك`;
+                            const conn = getRegistrantCohortConnection(reg);
+                            const isBusyDetach = detachingStudentId === sid;
                             return (
-                              <span
+                              <div
                                 key={sid}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-purple-300 text-xs font-extrabold text-purple-950 shadow-2xs"
+                                className="inline-flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-purple-300 text-xs font-extrabold text-purple-950 shadow-2xs"
                               >
                                 <span>{displayName}</span>
                                 <span className="text-[10px] font-mono text-purple-600">
                                   ({sid})
                                 </span>
+                                {conn.known && (
+                                  <span
+                                    className={`text-[10px] font-bold ${
+                                      conn.isDetached ? 'text-emerald-700' : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {conn.isDetached
+                                      ? `· مفصول (جدول خاص فقط)`
+                                      : `· مرتبط بـ: ${conn.programName} / ${conn.classroomName}`}
+                                  </span>
+                                )}
+                                {conn.known && !conn.isDetached && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusyDetach}
+                                    onClick={() =>
+                                      handleDetachStudentFromCohort(sid, activeCustomPlan.programId)
+                                    }
+                                    className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    title="فصل المشترك عن فصله السابق وتحويل ملفه إلى جدول خاص فقط في Google Sheets"
+                                  >
+                                    {isBusyDetach ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Unlink className="w-3 h-3" />
+                                    )}
+                                    <span>فصل عن الفصل السابق</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -4636,7 +5097,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                                 >
                                   <X className="w-3.5 h-3.5" />
                                 </button>
-                              </span>
+                              </div>
                             );
                           })}
                         </div>
@@ -4674,7 +5135,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                       </div>
 
                       {registrants.length > 0 && (
-                        <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 p-1 bg-white/80 rounded-xl border border-purple-100">
+                        <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 p-1 bg-white/80 rounded-xl border border-purple-100">
                           {registrants
                             .filter((r) => {
                               const q = customRegSearch.trim().toLowerCase();
@@ -4688,17 +5149,17 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                             .map((reg) => {
                               const cid = normalizeDigits(reg.id);
                               const isInPlan = activeCustomPlan.studentIds.includes(cid);
+                              const conn = getRegistrantCohortConnection(reg);
                               const otherPlan = customSchedules.find(
                                 (op) =>
                                   op.id !== activeCustomPlan.id &&
-                                  op.programId === activeCustomPlan.programId &&
                                   op.enabled !== false &&
                                   op.studentIds.includes(cid)
                               );
                               return (
                                 <label
                                   key={cid}
-                                  className={`flex items-center gap-2 p-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                                  className={`flex items-start gap-2 p-2 rounded-xl border text-xs cursor-pointer transition-colors ${
                                     isInPlan
                                       ? 'bg-purple-100/80 border-purple-400 text-purple-950 font-extrabold'
                                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -4710,16 +5171,24 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
                                     onChange={() =>
                                       handleToggleStudentInCustomPlan(activeCustomPlan, reg)
                                     }
-                                    className="w-4 h-4 accent-purple-700 rounded shrink-0"
+                                    className="w-4 h-4 accent-purple-700 rounded shrink-0 mt-0.5"
                                   />
-                                  <div className="min-w-0 flex-1">
+                                  <div className="min-w-0 flex-1 space-y-0.5">
                                     <div className="truncate font-bold">{reg.name}</div>
                                     <div className="text-[10px] font-mono text-slate-500 truncate">
                                       ID: {cid}
-                                      {reg.classroomId ? ` · ${reg.classroomId}` : ''}
+                                    </div>
+                                    <div
+                                      className={`text-[10px] font-bold truncate ${
+                                        conn.isDetached ? 'text-emerald-700' : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {conn.isDetached
+                                        ? `${conn.programName} · جدول خاص فقط`
+                                        : `متصل سابقاً: ${conn.programName} · ${conn.classroomName}`}
                                     </div>
                                     {otherPlan && (
-                                      <div className="text-[10px] text-amber-700 font-bold truncate">
+                                      <div className="text-[10px] text-indigo-700 font-bold truncate">
                                         في خطة أخرى: {otherPlan.name}
                                       </div>
                                     )}
@@ -5546,6 +6015,526 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           </div>
         </div>
       )}
+
+      {/* ============================================================
+          SUB-TAB 5: MASTER ADMINISTRATIVE CALENDAR (التقويم الإداري الشامل)
+         ============================================================ */}
+      {subTab === 'calendar' && (() => {
+        const calMonthTitle = `${ADMIN_CAL_ARABIC_MONTHS[adminCalMonth.month]} ${adminCalMonth.year}`;
+        const firstDayDate = new Date(adminCalMonth.year, adminCalMonth.month, 1, 12, 0, 0);
+        const daysInMonth = new Date(adminCalMonth.year, adminCalMonth.month + 1, 0, 12, 0, 0).getDate();
+        // Saturday-first grid offset: Sat(6)->0, Sun(0)->1, Mon(1)->2 ... Fri(5)->6
+        const leadingEmptyCells = (firstDayDate.getDay() + 1) % 7;
+        const monthPrefix = `${adminCalMonth.year}-${String(adminCalMonth.month + 1).padStart(2, '0')}-`;
+
+        const analyzeDayEvents = (events: MasterCalendarEvent[]) => {
+          const timed = events.filter((e) => e.startMin !== null && e.endMin !== null);
+          let hasOverlap = false;
+          const overlappingIds = new Set<string>();
+          for (let a = 0; a < timed.length; a++) {
+            for (let b = a + 1; b < timed.length; b++) {
+              const evA = timed[a];
+              const evB = timed[b];
+              if (
+                evA.startMin! < evB.endMin! &&
+                evB.startMin! < evA.endMin!
+              ) {
+                hasOverlap = true;
+                overlappingIds.add(evA.uid);
+                overlappingIds.add(evB.uid);
+              }
+            }
+          }
+          const isBusy = events.length >= 3 || hasOverlap;
+          return { hasOverlap, overlappingIds, isBusy };
+        };
+
+        let monthTotalSessions = 0;
+        let monthCustomSessions = 0;
+        let monthEmptyDays = 0;
+        let monthBusyDays = 0;
+
+        const dayCells: {
+          dayNum: number;
+          dateISO: string;
+          events: MasterCalendarEvent[];
+          hasOverlap: boolean;
+          isBusy: boolean;
+        }[] = [];
+
+        for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+          const dateISO = `${monthPrefix}${String(dayNum).padStart(2, '0')}`;
+          const events = masterCalendarEventsByDate.get(dateISO) || [];
+          const { hasOverlap, isBusy } = analyzeDayEvents(events);
+          monthTotalSessions += events.length;
+          monthCustomSessions += events.filter((e) => e.sourceType === 'custom').length;
+          if (events.length === 0) monthEmptyDays++;
+          if (isBusy) monthBusyDays++;
+          dayCells.push({ dayNum, dateISO, events, hasOverlap, isBusy });
+        }
+
+        const selectedDayEvents = masterCalendarEventsByDate.get(adminCalSelectedDate) || [];
+        const selectedDayAnalysis = analyzeDayEvents(selectedDayEvents);
+        const selectedDateMeta = formatScheduleDateLabel(adminCalSelectedDate, 'ar');
+
+        const shiftAdminCalMonth = (delta: number) => {
+          const dt = new Date(adminCalMonth.year, adminCalMonth.month + delta, 1, 12, 0, 0);
+          setAdminCalMonth({ year: dt.getFullYear(), month: dt.getMonth() });
+        };
+
+        return (
+          <div className="space-y-4">
+            {/* Top Toolbar & Filters */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                    <CalendarDays className="w-5 h-5 text-sky-600" />
+                    <span>التقويم الإداري الشامل لجميع البرامج والفصول والجداول الخاصة</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    اعرف فوراً الأيام الخالية والمزدحمة وتداخل الأوقات عبر المنصة بالكامل قبل تحديد مواعيد جديدة.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => shiftAdminCalMonth(-1)}
+                    className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                    title="الشهر السابق"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <div className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-extrabold min-w-[140px] text-center">
+                    {calMonthTitle}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => shiftAdminCalMonth(1)}
+                    className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                    title="الشهر التالي"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const [y, m] = todayISO.split('-').map(Number);
+                      if (y && m) setAdminCalMonth({ year: y, month: m - 1 });
+                      setAdminCalSelectedDate(todayISO);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                  >
+                    اليوم
+                  </button>
+                </div>
+              </div>
+
+              {/* Filters + Color Legend */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+                    {(
+                      [
+                        { key: 'all', label: 'الكل' },
+                        { key: 'cohort', label: 'الفصول العامة' },
+                        { key: 'custom', label: 'الجداول الخاصة' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setAdminCalSourceFilter(opt.key)}
+                        className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                          adminCalSourceFilter === opt.key
+                            ? 'bg-white text-slate-900 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    value={adminCalProgramFilter}
+                    onChange={(e) => setAdminCalProgramFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-extrabold text-slate-800"
+                  >
+                    <option value="ALL">جميع البرامج ({programs.length})</option>
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 cursor-pointer px-2">
+                    <input
+                      type="checkbox"
+                      checked={adminCalIncludeDisabledCustom}
+                      onChange={(e) => setAdminCalIncludeDisabledCustom(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-purple-600"
+                    />
+                    <span>إظهار الجداول الخاصة المتوقفة</span>
+                  </label>
+                </div>
+
+                {/* Program Color Legend */}
+                <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-600">
+                  {programs.map((p) => {
+                    const col = PROGRAM_COLOR_META[p.color || 'emerald'];
+                    return (
+                      <span key={p.id} className="inline-flex items-center gap-1.5">
+                        <span className={`w-2.5 h-2.5 rounded-xs ${col.dotBg}`} />
+                        <span>{p.name}</span>
+                      </span>
+                    );
+                  })}
+                  <span className="inline-flex items-center gap-1.5 text-purple-800">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-purple-600" />
+                    <span>جدول خاص</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Monthly KPI Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-bold text-slate-500">إجمالي حصص الشهر</div>
+                  <div className="text-lg font-extrabold text-slate-900 font-mono tabular-nums mt-0.5">
+                    {monthTotalSessions}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200">
+                  <div className="text-[11px] font-bold text-emerald-800">أيام خالية ومتاحة</div>
+                  <div className="text-lg font-extrabold text-emerald-900 font-mono tabular-nums mt-0.5">
+                    {monthEmptyDays}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200">
+                  <div className="text-[11px] font-bold text-amber-900">أيام مزدحمة / تعارض وقت</div>
+                  <div className="text-lg font-extrabold text-amber-950 font-mono tabular-nums mt-0.5">
+                    {monthBusyDays}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-purple-50/60 border border-purple-200">
+                  <div className="text-[11px] font-bold text-purple-800">حصص الجداول الخاصة</div>
+                  <div className="text-lg font-extrabold text-purple-950 font-mono tabular-nums mt-0.5">
+                    {monthCustomSessions}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Calendar Grid + Selected Day Inspector */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* 7-Column Calendar Grid */}
+              <div className="lg:col-span-8 bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 overflow-x-auto">
+                <div className="min-w-[640px]">
+                  <div className="grid grid-cols-7 gap-1.5 mb-2">
+                    {ADMIN_CAL_WEEK_HEADERS.map((wd) => (
+                      <div
+                        key={wd}
+                        className="text-center text-xs font-extrabold text-slate-500 py-1.5 bg-slate-50 rounded-xl"
+                      >
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {Array.from({ length: leadingEmptyCells }).map((_, idx) => (
+                      <div
+                        key={`empty_${idx}`}
+                        className="min-h-[108px] rounded-2xl bg-slate-50/40 border border-slate-100/70"
+                      />
+                    ))}
+
+                    {dayCells.map(({ dayNum, dateISO, events, hasOverlap, isBusy }) => {
+                      const isSelected = dateISO === adminCalSelectedDate;
+                      const isTodayCell = dateISO === todayISO;
+                      const isEmptyDay = events.length === 0;
+                      const surfaceCls = hasOverlap
+                        ? 'bg-rose-50/70 border-rose-300'
+                        : isBusy
+                        ? 'bg-amber-50/70 border-amber-300'
+                        : isEmptyDay
+                        ? 'bg-slate-50/60 border-slate-200/70 hover:bg-slate-100/70'
+                        : 'bg-white border-slate-200 hover:border-sky-300';
+
+                      return (
+                        <button
+                          key={dateISO}
+                          type="button"
+                          onClick={() => setAdminCalSelectedDate(dateISO)}
+                          className={`min-h-[108px] p-2 rounded-2xl border text-right flex flex-col justify-between gap-1.5 transition-all cursor-pointer ${surfaceCls} ${
+                            isSelected ? 'ring-2 ring-sky-600 border-sky-600 shadow-xs' : ''
+                          }`}
+                        >
+                          <div className="w-full flex items-center justify-between gap-1">
+                            <span
+                              className={`text-xs font-mono font-extrabold tabular-nums w-6 h-6 rounded-lg flex items-center justify-center ${
+                                isTodayCell
+                                  ? 'bg-sky-600 text-white'
+                                  : isSelected
+                                  ? 'bg-slate-900 text-white'
+                                  : 'text-slate-800'
+                              }`}
+                            >
+                              {dayNum}
+                            </span>
+
+                            {hasOverlap ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-rose-700"
+                                title="تداخل في الأوقات في هذا اليوم"
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                <span>تعارض</span>
+                              </span>
+                            ) : isBusy ? (
+                              <span className="text-[10px] font-extrabold text-amber-800 font-mono tabular-nums">
+                                مزدحم ({events.length})
+                              </span>
+                            ) : isEmptyDay ? (
+                              <span className="text-[10px] font-semibold text-slate-400">
+                                خالٍ
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-mono font-bold text-slate-400 tabular-nums">
+                                {events.length}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="w-full space-y-1 flex-1">
+                            {events.slice(0, 3).map((ev) => {
+                              const pCol = PROGRAM_COLOR_META[ev.programColor || 'emerald'];
+                              const rowCls =
+                                ev.sourceType === 'custom'
+                                  ? 'bg-purple-50 text-purple-900 border-purple-300'
+                                  : `${pCol.pillBg} ${pCol.pillText} ${pCol.pillBorder}`;
+                              return (
+                                <div
+                                  key={ev.uid}
+                                  className={`px-1.5 py-0.5 rounded-md border text-[10px] leading-tight truncate flex items-center gap-1 ${rowCls}`}
+                                  title={`${ev.startTime || '—'} · ${ev.programName} · ${
+                                    ev.sourceType === 'custom'
+                                      ? `خاص: ${ev.customPlanName}`
+                                      : ev.classroomName
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      ev.sourceType === 'custom' ? 'bg-purple-600' : pCol.dotBg
+                                    }`}
+                                  />
+                                  {ev.startTime && (
+                                    <span className="font-mono tabular-nums font-extrabold shrink-0">
+                                      {ev.startTime}
+                                    </span>
+                                  )}
+                                  <span className="truncate font-bold">
+                                    {ev.sourceType === 'custom'
+                                      ? `خاص: ${ev.customPlanName}`
+                                      : ev.programName}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                            {events.length > 3 && (
+                              <div className="text-[10px] font-extrabold text-slate-600 px-1">
+                                +{events.length - 3} حصص أخرى
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Selected Day Inspector */}
+              <div className="lg:col-span-4 bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+                <div className="pb-3 border-b border-slate-100 flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-sky-700">تفاصيل اليوم المحدد</div>
+                    <h4 className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
+                      {selectedDateMeta.weekday} ·{' '}
+                      <span className="font-mono tabular-nums">{adminCalSelectedDate}</span>
+                    </h4>
+                  </div>
+                  <span className="text-xs font-mono font-extrabold tabular-nums text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg">
+                    {selectedDayEvents.length} حصة
+                  </span>
+                </div>
+
+                {selectedDayAnalysis.hasOverlap && (
+                  <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-900 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      يوجد تداخل في أوقات الحصص في هذا اليوم. راجع الساعات أدناه لتفادي تعارض مواعيد المعلم أو القاعات.
+                    </span>
+                  </div>
+                )}
+
+                {selectedDayEvents.length === 0 ? (
+                  <div className="py-6 px-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-3">
+                    <div className="text-xs font-bold text-slate-600">
+                      هذا اليوم خالٍ تماماً من الحصص في جميع البرامج والجداول الخاصة.
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomSingleDayDate(adminCalSelectedDate);
+                          setSubTab('custom');
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>تخصيص في جدول خاص بهذا التاريخ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSingleDayDate(adminCalSelectedDate);
+                          setSubTab('days');
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة يوم لفصل «{activeClassroom.name}»</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-0.5">
+                    {selectedDayEvents.map((ev) => {
+                      const pCol = PROGRAM_COLOR_META[ev.programColor || 'emerald'];
+                      const dTypeMeta = SCHEDULE_DAY_TYPE_META[ev.dayType || 'lesson'];
+                      const isConflict = selectedDayAnalysis.overlappingIds.has(ev.uid);
+                      const timeRangeLabel =
+                        ev.startMin !== null && ev.endMin !== null
+                          ? `${formatMinToHHmmAdmin(ev.startMin)} – ${formatMinToHHmmAdmin(ev.endMin)}`
+                          : ev.startTime || 'بدون وقت محدد';
+
+                      return (
+                        <div
+                          key={ev.uid}
+                          className={`p-3.5 rounded-2xl border space-y-2 ${
+                            isConflict
+                              ? 'bg-rose-50/50 border-rose-300'
+                              : 'bg-slate-50/70 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                  ev.sourceType === 'custom' ? 'bg-purple-600' : pCol.dotBg
+                                }`}
+                              />
+                              <span className="text-xs font-extrabold text-slate-900 truncate">
+                                {ev.programName}
+                              </span>
+                            </div>
+
+                            <span className="text-[11px] font-mono font-extrabold tabular-nums text-indigo-800 shrink-0">
+                              {timeRangeLabel}
+                            </span>
+                          </div>
+
+                          <div className="text-xs text-slate-700 font-bold">
+                            {ev.sourceType === 'custom' ? (
+                              <span className="text-purple-900">
+                                جدول خاص: {ev.customPlanName}
+                                {ev.customPlanEnabled === false ? ' (متوقف)' : ''}
+                              </span>
+                            ) : (
+                              <span>الفصل: {ev.classroomName}</span>
+                            )}
+                            <span className="mx-1.5 text-slate-400">·</span>
+                            <span className="text-slate-600">{dTypeMeta.labelAr}</span>
+                          </div>
+
+                          {ev.sessionTitle && (
+                            <div className="text-[11px] text-slate-600">
+                              المحتوى: {ev.sessionTitle}
+                            </div>
+                          )}
+
+                          {ev.studentLabels && ev.studentLabels.length > 0 && (
+                            <div className="text-[11px] text-purple-800 font-semibold">
+                              المشتركون: {ev.studentLabels.join('، ')}
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
+                            {isConflict ? (
+                              <span className="text-[10px] font-extrabold text-rose-700 flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>متداخل زمنياً مع حصة أخرى</span>
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-mono tabular-nums">
+                                المدة: {ev.durationMinutes} د
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (ev.sourceType === 'custom' && ev.customPlanId) {
+                                  setSelectedCustomPlanId(ev.customPlanId);
+                                  setSubTab('custom');
+                                } else {
+                                  setActiveProgramId(ev.programId);
+                                  if (ev.classroomId) setActiveClassroomId(ev.classroomId);
+                                  setSubTab('days');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-extrabold text-slate-800 cursor-pointer"
+                            >
+                              تعديل الحصة
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomSingleDayDate(adminCalSelectedDate);
+                          setSubTab('custom');
+                        }}
+                        className="flex-1 py-2 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 text-[11px] font-extrabold cursor-pointer"
+                      >
+                        + يوم لجدول خاص
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSingleDayDate(adminCalSelectedDate);
+                          setSubTab('days');
+                        }}
+                        className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold cursor-pointer"
+                      >
+                        + يوم للفصل الحالي
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
