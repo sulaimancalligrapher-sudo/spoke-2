@@ -16,6 +16,13 @@ import {
   transcribeAudioWithGroqWhisper,
   updateAiUsageSettings,
 } from './api/_aiUsage.js';
+import {
+  buildOpenGraphMetaFromPortalData,
+  injectOpenGraphTagsIntoHtml,
+  PortalOgCachePayload,
+  ResolvedOpenGraphMeta,
+  sanitizePortalOgPayload,
+} from './api/_ogShared.js';
 
 dotenv.config();
 
@@ -1837,119 +1844,11 @@ app.get('/api/archive/fetch-media', async (req, res) => {
 
 // =====================================================================
 // OpenGraph Metadata Cache & Server-Side Social Preview Injection
-// (Supports LINE, Telegram, WhatsApp crawlers + Static & Animated GIFs)
+// (Supports LINE, Telegram, WhatsApp crawlers + Static/GIF Images + Video)
 // =====================================================================
-interface PortalOgCachePayload {
-  updatedAt: number;
-  settings: {
-    academyName: string;
-    academyNameEn: string;
-    academyNameTh: string;
-    heroTitle: string;
-    heroTitleEn: string;
-    heroTitleTh: string;
-    heroSubtitle: string;
-    heroSubtitleEn: string;
-    heroSubtitleTh: string;
-    heroMediaUrl: string;
-    logoUrl: string;
-    accessShareImageUrl: string;
-    registerShareImageUrl: string;
-    uiTexts: Record<string, { ar?: string; en?: string; th?: string }>;
-  };
-  items: Array<{
-    id: string;
-    slug: string;
-    title: string;
-    titleEn: string;
-    titleTh: string;
-    subtitle: string;
-    subtitleEn: string;
-    subtitleTh: string;
-    description: string;
-    descriptionEn: string;
-    descriptionTh: string;
-    mediaUrl: string;
-    thumbnailUrl: string;
-  }>;
-}
-
 const PORTAL_OG_CACHE_FILE = '/tmp/portal_og_cache.json';
 let portalOgCache: PortalOgCachePayload | null = null;
 let portalOgFetchPromise: Promise<PortalOgCachePayload | null> | null = null;
-
-function cleanOgStr(v: any, maxLen = 350): string {
-  if (typeof v !== 'string') return '';
-  return v.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
-}
-
-function cleanOgInputUrl(v: any): string {
-  const s = cleanOgStr(v, 1024);
-  if (!s) return '';
-  if (s.startsWith('/') && !s.startsWith('//')) return s;
-  try {
-    const u = new URL(s);
-    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
-  } catch {}
-  return '';
-}
-
-function sanitizePortalOgPayload(raw: any): PortalOgCachePayload {
-  const s = raw?.settings || {};
-  const rawUi = s?.uiTexts && typeof s.uiTexts === 'object' ? s.uiTexts : {};
-  const safeUiTexts: Record<string, { ar?: string; en?: string; th?: string }> = {};
-  for (const key of ['unified_auth_title', 'unified_auth_subtitle']) {
-    const entry = rawUi[key];
-    if (entry && typeof entry === 'object') {
-      safeUiTexts[key] = {
-        ar: cleanOgStr(entry.ar, 250),
-        en: cleanOgStr(entry.en, 250),
-        th: cleanOgStr(entry.th, 250),
-      };
-    }
-  }
-  const rawItems = Array.isArray(raw?.items) ? raw.items : [];
-  const safeItems = rawItems
-    .filter((it: any) => it && typeof it === 'object' && (!it.section || it.section === 'programs') && it.enabled !== false)
-    .slice(0, 80)
-    .map((it: any) => ({
-      id: cleanOgStr(it.id, 120),
-      slug: cleanOgStr(it.slug, 120),
-      title: cleanOgStr(it.title, 200),
-      titleEn: cleanOgStr(it.titleEn, 200),
-      titleTh: cleanOgStr(it.titleTh, 200),
-      subtitle: cleanOgStr(it.subtitle, 260),
-      subtitleEn: cleanOgStr(it.subtitleEn, 260),
-      subtitleTh: cleanOgStr(it.subtitleTh, 260),
-      description: cleanOgStr(it.description, 320),
-      descriptionEn: cleanOgStr(it.descriptionEn, 320),
-      descriptionTh: cleanOgStr(it.descriptionTh, 320),
-      mediaUrl: cleanOgInputUrl(it.mediaUrl),
-      thumbnailUrl: cleanOgInputUrl(it.thumbnailUrl),
-    }))
-    .filter((it: any) => it.id || it.slug);
-
-  return {
-    updatedAt: Date.now(),
-    settings: {
-      academyName: cleanOgStr(s.academyName, 160),
-      academyNameEn: cleanOgStr(s.academyNameEn, 160),
-      academyNameTh: cleanOgStr(s.academyNameTh, 160),
-      heroTitle: cleanOgStr(s.heroTitle, 200),
-      heroTitleEn: cleanOgStr(s.heroTitleEn, 200),
-      heroTitleTh: cleanOgStr(s.heroTitleTh, 200),
-      heroSubtitle: cleanOgStr(s.heroSubtitle, 320),
-      heroSubtitleEn: cleanOgStr(s.heroSubtitleEn, 320),
-      heroSubtitleTh: cleanOgStr(s.heroSubtitleTh, 320),
-      heroMediaUrl: cleanOgInputUrl(s.heroMediaUrl),
-      logoUrl: cleanOgInputUrl(s.logoUrl),
-      accessShareImageUrl: cleanOgInputUrl(s.accessShareImageUrl),
-      registerShareImageUrl: cleanOgInputUrl(s.registerShareImageUrl),
-      uiTexts: safeUiTexts,
-    },
-    items: safeItems,
-  };
-}
 
 app.post('/api/portal-og-cache', async (req, res) => {
   try {
@@ -2012,204 +1911,9 @@ async function getPortalOgDataCached(): Promise<PortalOgCachePayload | null> {
   return portalOgFetchPromise;
 }
 
-function escapeHtmlAttr(input: string): string {
-  return String(input || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function getSafeRequestOrigin(req: express.Request): string {
-  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
-  const proto = protoHeader === 'http' ? 'http' : 'https';
-  const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
-  if (rawHost && /^[a-zA-Z0-9.\-:]+$/.test(rawHost)) {
-    return `${proto}://${rawHost}`;
-  }
-  const appUrl = String(process.env.APP_URL || '').trim();
-  try {
-    if (appUrl) return new URL(appUrl).origin;
-  } catch {}
-  return '';
-}
-
-function resolveCrawlerOgImageUrl(rawImg: string, origin: string): string {
-  const clean = cleanOgInputUrl(rawImg);
-  if (!clean) return '';
-  if (clean.startsWith('/') && !clean.startsWith('//')) {
-    return origin ? `${origin}${clean}` : clean;
-  }
-  const driveMatch =
-    clean.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
-    clean.match(/\/d\/([a-zA-Z0-9_-]{10,})/) ||
-    clean.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
-  if ((clean.includes('drive.google.com') || clean.includes('googleusercontent.com')) && driveMatch?.[1]) {
-    const pathPart = `/api/proxy-image?id=${encodeURIComponent(driveMatch[1])}&original=1`;
-    return origin ? `${origin}${pathPart}` : pathPart;
-  }
-  return clean;
-}
-
-function pickLocalizedOgVal(
-  obj: Record<string, any> | undefined,
-  field: string,
-  lang: 'ar' | 'en' | 'th',
-  fallback = ''
-): string {
-  if (!obj) return fallback;
-  if (lang === 'en') {
-    const en = cleanOgStr(obj[`${field}En`], 320);
-    if (en) return en;
-  }
-  if (lang === 'th') {
-    const th = cleanOgStr(obj[`${field}Th`], 320);
-    if (th) return th;
-    const en = cleanOgStr(obj[`${field}En`], 320);
-    if (en) return en;
-  }
-  return cleanOgStr(obj[field], 320) || fallback;
-}
-
-function detectOgRequestLang(req: express.Request): 'ar' | 'en' | 'th' {
-  const qLang = String(req.query.lang || '').trim().toLowerCase();
-  if (qLang === 'ar' || qLang === 'en' || qLang === 'th') return qLang;
-  const acceptLang = String(req.headers['accept-language'] || '').toLowerCase();
-  if (acceptLang.startsWith('th') || /\bth[-,]/.test(acceptLang)) return 'th';
-  if (acceptLang.startsWith('en') || /\ben[-,]/.test(acceptLang)) return 'en';
-  return 'ar';
-}
-
-function injectOpenGraphTagsIntoHtml(
-  baseHtml: string,
-  meta: {
-    lang: 'ar' | 'en' | 'th';
-    title: string;
-    description: string;
-    imageUrl: string;
-    pageUrl: string;
-  }
-): string {
-  const dir = meta.lang === 'ar' ? 'rtl' : 'ltr';
-  const locale = meta.lang === 'th' ? 'th_TH' : meta.lang === 'en' ? 'en_US' : 'ar_AR';
-  const safeTitle = escapeHtmlAttr(meta.title);
-  const safeDesc = escapeHtmlAttr(meta.description);
-  const safeImg = escapeHtmlAttr(meta.imageUrl);
-  const safeUrl = escapeHtmlAttr(meta.pageUrl);
-
-  let html = baseHtml
-    .replace(/<html\b[^>]*>/i, `<html lang="${meta.lang}" dir="${dir}">`)
-    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
-    .replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${safeDesc}" />`)
-    .replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${safeTitle}" />`)
-    .replace(/<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${safeDesc}" />`);
-
-  const extraTags: string = [
-    `<meta property="og:locale" content="${locale}" />`,
-    safeUrl ? `<meta property="og:url" content="${safeUrl}" />` : '',
-    safeImg ? `<meta property="og:image" content="${safeImg}" />` : '',
-    safeImg ? `<meta name="twitter:image" content="${safeImg}" />` : '',
-    `<meta name="twitter:title" content="${safeTitle}" />`,
-    `<meta name="twitter:description" content="${safeDesc}" />`,
-  ]
-    .filter(Boolean)
-    .join('\n    ');
-
-  return html.replace('</head>', `    ${extraTags}\n  </head>`);
-}
-
-async function resolveShareOpenGraphMeta(req: express.Request): Promise<{
-  lang: 'ar' | 'en' | 'th';
-  title: string;
-  description: string;
-  imageUrl: string;
-  pageUrl: string;
-} | null> {
-  const shareParam = String(req.query.share || '').trim().toLowerCase();
-  const programParam = String(req.query.program || '').trim();
-  const portalParam = String(req.query.portal || '').trim().toLowerCase();
-
-  const isAccess = shareParam === 'access' || portalParam === 'access';
-  const isRegister = shareParam === 'register';
-  const isProgram = Boolean(programParam);
-
-  if (!isAccess && !isRegister && !isProgram) return null;
-
-  const lang = detectOgRequestLang(req);
-  const origin = getSafeRequestOrigin(req);
+async function resolveShareOpenGraphMeta(req: express.Request): Promise<ResolvedOpenGraphMeta | null> {
   const ogData = await getPortalOgDataCached();
-  const settings = ogData?.settings;
-
-  const defaultAcademy =
-    lang === 'th'
-      ? 'สถาบันสอนภาษาอาหรับ'
-      : lang === 'en'
-      ? 'Arabic Language Academy'
-      : 'المنصة التعليمية';
-  const academyName = pickLocalizedOgVal(settings, 'academyName', lang, defaultAcademy);
-
-  let title = academyName;
-  let description = pickLocalizedOgVal(settings, 'heroSubtitle', lang, academyName);
-  let rawImage = settings?.heroMediaUrl || settings?.logoUrl || '';
-
-  if (isAccess) {
-    const uiTitleObj = settings?.uiTexts?.unified_auth_title;
-    const uiSubObj = settings?.uiTexts?.unified_auth_subtitle;
-    const defaultAccessTitle =
-      lang === 'th'
-        ? 'เข้าสู่ระบบ / สมัครสมาชิกใหม่'
-        : lang === 'en'
-        ? 'Sign In or New Registration'
-        : 'بوابة الدخول والتسجيل الموحد';
-    const defaultAccessDesc =
-      lang === 'th'
-        ? 'เลือกสมัครสมาชิกใหม่หรือเข้าสู่ระบบด้วยรหัสสมาชิกของคุณ'
-        : lang === 'en'
-        ? 'Register as a new student or sign in with your subscriber ID'
-        : 'اختر التسجيل كمشترك جديد أو تسجيل الدخول المباشر بحسابك';
-    const mainTitle =
-      cleanOgStr(uiTitleObj?.[lang] || uiTitleObj?.en || uiTitleObj?.ar, 200) || defaultAccessTitle;
-    title = academyName ? `${mainTitle} — ${academyName}` : mainTitle;
-    description =
-      cleanOgStr(uiSubObj?.[lang] || uiSubObj?.en || uiSubObj?.ar, 300) || defaultAccessDesc;
-    rawImage = settings?.accessShareImageUrl || settings?.heroMediaUrl || settings?.logoUrl || '';
-  } else if (isRegister) {
-    const defaultRegTitle =
-      lang === 'th'
-        ? 'แบบฟอร์มสมัครเรียนและลงทะเบียน'
-        : lang === 'en'
-        ? 'Academy Registration Application'
-        : 'استمارة التسجيل والالتحاق المباشر';
-    const defaultRegDesc =
-      lang === 'th'
-        ? 'กรอกข้อมูลเพื่อรับรหัสสมาชิกและเข้าสู่หน้าทดลองเบื้องต้นได้ทันที'
-        : lang === 'en'
-        ? 'Complete your details for instant access and subscriber ID'
-        : 'أكمل بياناتك للحصول على رقم التسجيل والدخول المباشر فوراً';
-    title = academyName ? `${defaultRegTitle} — ${academyName}` : defaultRegTitle;
-    description = defaultRegDesc;
-    rawImage = settings?.registerShareImageUrl || settings?.heroMediaUrl || settings?.logoUrl || '';
-  } else if (isProgram) {
-    const targetLow = programParam.toLowerCase();
-    const matched = (ogData?.items || []).find(
-      (it) => it.slug.toLowerCase() === targetLow || it.id.toLowerCase() === targetLow
-    );
-    if (matched) {
-      const progTitle = pickLocalizedOgVal(matched, 'title', lang, matched.title);
-      const progDesc =
-        pickLocalizedOgVal(matched, 'subtitle', lang) ||
-        pickLocalizedOgVal(matched, 'description', lang) ||
-        description;
-      title = academyName ? `${progTitle} — ${academyName}` : progTitle;
-      description = progDesc;
-      rawImage = matched.thumbnailUrl || matched.mediaUrl || settings?.heroMediaUrl || settings?.logoUrl || '';
-    }
-  }
-
-  const imageUrl = resolveCrawlerOgImageUrl(rawImage, origin);
-  const pageUrl = origin ? `${origin}${req.originalUrl}` : req.originalUrl;
-  return { lang, title, description, imageUrl, pageUrl };
+  return buildOpenGraphMetaFromPortalData(req, ogData);
 }
 
 // Setup Vite development server or static serving in production

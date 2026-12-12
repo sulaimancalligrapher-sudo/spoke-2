@@ -1288,19 +1288,19 @@ export function buildProgramShareUrl(item: PortalContentItem, lang?: SupportedLa
   const slugOrId = (item.slug || item.id || '').trim();
   if (typeof window === 'undefined' || !slugOrId) return '';
   const langQ = lang ? `&lang=${encodeURIComponent(lang)}` : '';
-  return `${window.location.origin}${window.location.pathname}?program=${encodeURIComponent(slugOrId)}${langQ}`;
+  return `${window.location.origin}${window.location.pathname}?program=${encodeURIComponent(slugOrId)}${langQ}&openExternalBrowser=1`;
 }
 
 export function buildRegistrationShareUrl(lang?: SupportedLang): string {
   if (typeof window === 'undefined') return '';
   const langQ = lang ? `&lang=${encodeURIComponent(lang)}` : '';
-  return `${window.location.origin}${window.location.pathname}?share=register${langQ}`;
+  return `${window.location.origin}${window.location.pathname}?share=register${langQ}&openExternalBrowser=1`;
 }
 
 export function buildAccessShareUrl(lang?: SupportedLang): string {
   if (typeof window === 'undefined') return '';
   const langQ = lang ? `&lang=${encodeURIComponent(lang)}` : '';
-  return `${window.location.origin}${window.location.pathname}?share=access${langQ}`;
+  return `${window.location.origin}${window.location.pathname}?share=access${langQ}&openExternalBrowser=1`;
 }
 
 async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<void> {
@@ -1338,8 +1338,10 @@ async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<voi
           description: it.description || '',
           descriptionEn: it.descriptionEn || '',
           descriptionTh: it.descriptionTh || '',
+          actionType: it.actionType || '',
           mediaUrl: it.mediaUrl || '',
           thumbnailUrl: it.thumbnailUrl || '',
+          galleryImages: Array.isArray(it.galleryImages) ? it.galleryImages.slice(0, 10) : [],
         })),
     };
     await fetch('/api/portal-og-cache', {

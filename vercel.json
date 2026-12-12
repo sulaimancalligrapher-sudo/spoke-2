@@ -24,6 +24,21 @@
       "destination": "/api/media/archive"
     },
     {
+      "source": "/",
+      "has": [{ "type": "query", "key": "program" }],
+      "destination": "/api/og"
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "share" }],
+      "destination": "/api/og"
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "portal", "value": "access" }],
+      "destination": "/api/og"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

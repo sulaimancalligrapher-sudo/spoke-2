@@ -3435,6 +3435,7 @@ export default function App() {
             const hasShare = sp.has('share') || sp.get('portal')?.toLowerCase() === 'access';
             if (window.location.hash.toLowerCase() === '#access' || hasShare) {
               sp.delete('share');
+              sp.delete('openExternalBrowser');
               if (sp.get('portal')?.toLowerCase() === 'access') sp.delete('portal');
               const qs = sp.toString();
               window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
@@ -3462,6 +3463,7 @@ export default function App() {
             const sp = new URLSearchParams(window.location.search);
             if (window.location.hash.toLowerCase() === '#register' || sp.has('share')) {
               sp.delete('share');
+              sp.delete('openExternalBrowser');
               const qs = sp.toString();
               window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
             }
@@ -3532,6 +3534,7 @@ export default function App() {
               const sp = new URLSearchParams(window.location.search);
               if (window.location.hash.toLowerCase().startsWith('#program=') || sp.has('program')) {
                 sp.delete('program');
+                sp.delete('openExternalBrowser');
                 const qs = sp.toString();
                 window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
                 setHighlightedProgramSlug(undefined);
@@ -5459,6 +5462,7 @@ export default function App() {
           const sp = new URLSearchParams(window.location.search);
           if (window.location.hash.toLowerCase() === '#register' || sp.has('share')) {
             sp.delete('share');
+            sp.delete('openExternalBrowser');
             const qs = sp.toString();
             window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
           }
