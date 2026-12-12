@@ -10,6 +10,7 @@ interface UnifiedAccessModalProps {
   onClose: () => void;
   portalSettings: PortalSettingsConfig;
   currentLang: SupportedLang;
+  onSelectLang?: (lang: SupportedLang) => void;
   onSelectRegister: () => void;
   onSelectLogin: () => void;
 }
@@ -19,6 +20,7 @@ export const UnifiedAccessModal: React.FC<UnifiedAccessModalProps> = ({
   onClose,
   portalSettings,
   currentLang,
+  onSelectLang,
   onSelectRegister,
   onSelectLogin,
 }) => {
@@ -92,14 +94,40 @@ export const UnifiedAccessModal: React.FC<UnifiedAccessModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-10 h-10 rounded-xl text-white/75 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            aria-label="إغلاق"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onSelectLang && (
+              <div className="inline-flex items-center rounded-xl bg-white/10 border border-white/15 p-0.5">
+                {(
+                  [
+                    { code: 'ar', label: 'عربي' },
+                    { code: 'th', label: 'ไทย' },
+                    { code: 'en', label: 'EN' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => onSelectLang(item.code)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                      currentLang === item.code
+                        ? 'bg-amber-400 text-emerald-950'
+                        : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-10 h-10 rounded-xl text-white/75 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              aria-label="إغلاق"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

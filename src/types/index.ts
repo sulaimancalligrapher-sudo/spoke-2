@@ -797,6 +797,9 @@ export interface PortalSettingsConfig {
   programFilterTabs?: PortalProgramFilterTab[];
   customCardColors?: PortalCustomCardColor[];
   hiddenPresetCardColors?: string[];
+  dismissedSimilarityKeys?: string[];
+  accessShareImageUrl?: string;
+  registerShareImageUrl?: string;
 }
 
 export interface PortalPublicData {

@@ -223,6 +223,9 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettingsConfig = {
     { id: 'free', label: 'مجاني', labelEn: 'Free', labelTh: 'ฟรี', rule: 'free', enabled: true, sortOrder: 5 },
     { id: 'offers', label: 'عروض', labelEn: 'Offers', labelTh: 'โปรโมชัน', rule: 'offers', enabled: true, sortOrder: 6 },
   ],
+  dismissedSimilarityKeys: [],
+  accessShareImageUrl: '',
+  registerShareImageUrl: '',
 };
 
 export const DEFAULT_PROGRAM_FILTER_TABS: PortalProgramFilterTab[] = [
@@ -993,6 +996,11 @@ export function normalizePortalPublicData(raw?: Partial<PortalPublicData> | null
     programFilterTabs: normalizedFilterTabs,
     customCardColors: normalizedCustomColors,
     hiddenPresetCardColors: normalizedHiddenPresets,
+    dismissedSimilarityKeys: Array.isArray(s.dismissedSimilarityKeys)
+      ? Array.from(new Set(s.dismissedSimilarityKeys.map((k) => String(k || '').trim()).filter(Boolean)))
+      : [],
+    accessShareImageUrl: s.accessShareImageUrl ? String(s.accessShareImageUrl).trim() : '',
+    registerShareImageUrl: s.registerShareImageUrl ? String(s.registerShareImageUrl).trim() : '',
   };
 
   const rawItems = Array.isArray(raw?.items) ? raw.items : DEFAULT_PORTAL_ITEMS;
@@ -1276,20 +1284,70 @@ export function getAutoVideoThumbnail(item: PortalContentItem): string {
   return '';
 }
 
-export function buildProgramShareUrl(item: PortalContentItem): string {
+export function buildProgramShareUrl(item: PortalContentItem, lang?: SupportedLang): string {
   const slugOrId = (item.slug || item.id || '').trim();
   if (typeof window === 'undefined' || !slugOrId) return '';
-  return `${window.location.origin}${window.location.pathname}#program=${encodeURIComponent(slugOrId)}`;
+  const langQ = lang ? `&lang=${encodeURIComponent(lang)}` : '';
+  return `${window.location.origin}${window.location.pathname}?program=${encodeURIComponent(slugOrId)}${langQ}`;
 }
 
-export function buildRegistrationShareUrl(): string {
+export function buildRegistrationShareUrl(lang?: SupportedLang): string {
   if (typeof window === 'undefined') return '';
-  return `${window.location.origin}${window.location.pathname}#register`;
+  const langQ = lang ? `&lang=${encodeURIComponent(lang)}` : '';
+  return `${window.location.origin}${window.location.pathname}?share=register${langQ}`;
 }
 
-export function buildAccessShareUrl(): string {
+export function buildAccessShareUrl(lang?: SupportedLang): string {
   if (typeof window === 'undefined') return '';
-  return `${window.location.origin}${window.location.pathname}#access`;
+  const langQ = lang ? `&lang=${encodeURIComponent(lang)}` : '';
+  return `${window.location.origin}${window.location.pathname}?share=access${langQ}`;
+}
+
+async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const safePayload = {
+      settings: {
+        academyName: clean.settings.academyName || '',
+        academyNameEn: clean.settings.academyNameEn || '',
+        academyNameTh: clean.settings.academyNameTh || '',
+        heroTitle: clean.settings.heroTitle || '',
+        heroTitleEn: clean.settings.heroTitleEn || '',
+        heroTitleTh: clean.settings.heroTitleTh || '',
+        heroSubtitle: clean.settings.heroSubtitle || '',
+        heroSubtitleEn: clean.settings.heroSubtitleEn || '',
+        heroSubtitleTh: clean.settings.heroSubtitleTh || '',
+        heroMediaUrl: clean.settings.heroMediaUrl || '',
+        logoUrl: clean.settings.logoUrl || '',
+        accessShareImageUrl: clean.settings.accessShareImageUrl || '',
+        registerShareImageUrl: clean.settings.registerShareImageUrl || '',
+        uiTexts: clean.settings.uiTexts || {},
+      },
+      items: (clean.items || [])
+        .filter((it) => it.section === 'programs' && it.enabled !== false)
+        .slice(0, 80)
+        .map((it) => ({
+          id: it.id,
+          slug: it.slug || '',
+          title: it.title || '',
+          titleEn: it.titleEn || '',
+          titleTh: it.titleTh || '',
+          subtitle: it.subtitle || '',
+          subtitleEn: it.subtitleEn || '',
+          subtitleTh: it.subtitleTh || '',
+          description: it.description || '',
+          descriptionEn: it.descriptionEn || '',
+          descriptionTh: it.descriptionTh || '',
+          mediaUrl: it.mediaUrl || '',
+          thumbnailUrl: it.thumbnailUrl || '',
+        })),
+    };
+    await fetch('/api/portal-og-cache', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(safePayload),
+    }).catch(() => {});
+  } catch {}
 }
 
 export function normalizeRegistrationQuestions(
@@ -1470,6 +1528,7 @@ export async function fetchPortalDataFromSheets(webhookUrl: string): Promise<{
             normalized.settings.telegramBotUsername = rawBot;
           }
           saveLocalPortalData(normalized);
+          void syncPortalOgCacheBestEffort(normalized);
           return { success: true, data: normalized, botUsername: rawBot };
         }
       }
@@ -1490,6 +1549,7 @@ export async function savePortalDataToSheets(
 ): Promise<{ success: boolean; message: string; needsScriptUpdate?: boolean }> {
   const clean = normalizePortalPublicData(portalData);
   saveLocalPortalData(clean);
+  void syncPortalOgCacheBestEffort(clean);
   if (clean.settings.telegramBotUsername) {
     savePortalBotUsername(clean.settings.telegramBotUsername);
   }

@@ -6774,14 +6774,39 @@ export function translateMatchingFormulaString(
 const STORAGE_KEY_LANG = 'faseeh_active_lang';
 const STORAGE_KEY_TRANSLATIONS = 'faseeh_custom_translations_v1';
 
+export function detectBrowserLanguage(): SupportedLang {
+  try {
+    if (typeof navigator !== 'undefined') {
+      const candidates: string[] = Array.isArray(navigator.languages) && navigator.languages.length > 0
+        ? navigator.languages
+        : [navigator.language || ''];
+      for (const raw of candidates) {
+        const lower = String(raw || '').trim().toLowerCase();
+        if (lower.startsWith('th')) return 'th';
+        if (lower.startsWith('en')) return 'en';
+        if (lower.startsWith('ar')) return 'ar';
+      }
+    }
+  } catch {}
+  return 'ar';
+}
+
 export function getStoredLanguage(): SupportedLang {
   try {
+    if (typeof window !== 'undefined') {
+      const qLang = (new URLSearchParams(window.location.search).get('lang') || '')
+        .trim()
+        .toLowerCase();
+      if (qLang === 'ar' || qLang === 'th' || qLang === 'en') {
+        return qLang;
+      }
+    }
     const saved = localStorage.getItem(STORAGE_KEY_LANG) as SupportedLang;
     if (saved === 'ar' || saved === 'th' || saved === 'en') {
       return saved;
     }
   } catch {}
-  return 'ar';
+  return detectBrowserLanguage();
 }
 
 export function setStoredLanguage(lang: SupportedLang): void {

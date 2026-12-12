@@ -24,6 +24,8 @@ import {
   normalizeDigits,
 } from '../utils/googleSheets';
 
+import { SupportedLang } from '../utils/translations';
+
 interface StudentLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -34,6 +36,8 @@ interface StudentLoginModalProps {
   initialId?: string;
   initialError?: string | null;
   t?: (id: string, fallback?: string) => string;
+  currentLang?: SupportedLang;
+  onSelectLang?: (lang: SupportedLang) => void;
   onOpenRegistration?: () => void;
 }
 
@@ -134,6 +138,8 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
   initialId = '',
   initialError = null,
   t,
+  currentLang = 'ar',
+  onSelectLang,
   onOpenRegistration,
 }) => {
   const tr = (id: string, fallback: string) => (t ? t(id, fallback) : fallback);
@@ -341,19 +347,46 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
             </div>
           </div>
 
-          {!isMandatory && (
-            <button
-              type="button"
-              onClick={() => {
-                stopScanner();
-                onClose();
-              }}
-              className="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
-              title="إغلاق"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {onSelectLang && (
+              <div className="inline-flex items-center rounded-xl bg-white/10 border border-white/15 p-0.5">
+                {(
+                  [
+                    { code: 'ar', label: 'عربي' },
+                    { code: 'th', label: 'ไทย' },
+                    { code: 'en', label: 'EN' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => onSelectLang(item.code)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                      currentLang === item.code
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!isMandatory && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopScanner();
+                  onClose();
+                }}
+                className="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+                title="إغلاق"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Body */}

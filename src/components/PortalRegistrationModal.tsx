@@ -22,6 +22,7 @@ import {
   LogIn,
   Download,
   Mail,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   PortalSettingsConfig,
@@ -48,6 +49,7 @@ interface PortalRegistrationModalProps {
   initialPrefilledName?: string;
   webhookUrl: string;
   currentLang?: SupportedLang;
+  onSelectLang?: (lang: SupportedLang) => void;
   onInstantEnterStudentPage: (student: StudentRegistrant) => void;
   onOpenExistingLogin: () => void;
 }
@@ -91,6 +93,13 @@ const REG_UI = {
     camSnap: 'التقاط الآن',
     camSwitch: 'تبديل الكاميرا',
     langLabel: 'لغة واجهة المشترك والتقارير المفضلة (PDF / البريد / تيليغرام)',
+    humanCheckTitle: 'التحقق الأمني لحماية التسجيل',
+    humanCheckLabel: 'أنا لست روبوتاً',
+    humanVerified: 'تم التحقق بنجاح',
+    humanQuestionPrefix: 'أجب عن السؤال السريع:',
+    humanPlaceholder: 'الناتج',
+    humanError: 'يرجى تأكيد أنك لست روبوتاً والإجابة عن سؤال التحقق بشكل صحيح.',
+    humanFastError: 'يرجى مراجعة بيانات الاستمارة لثوانٍ قبل الإرسال.',
   },
   en: {
     title: 'Academy Registration Application',
@@ -129,6 +138,13 @@ const REG_UI = {
     camSnap: 'Capture',
     camSwitch: 'Switch Camera',
     langLabel: 'Preferred Subscriber Language (Reports, Certificates, Email & Telegram)',
+    humanCheckTitle: 'Security Verification',
+    humanCheckLabel: 'I am not a robot',
+    humanVerified: 'Verified',
+    humanQuestionPrefix: 'Quick check:',
+    humanPlaceholder: 'Answer',
+    humanError: 'Please confirm "I am not a robot" and enter the correct sum.',
+    humanFastError: 'Please take a moment to review the form before submitting.',
   },
   th: {
     title: 'แบบฟอร์มสมัครเรียนและลงทะเบียน',
@@ -166,6 +182,13 @@ const REG_UI = {
     camSnap: 'ถ่ายภาพ',
     camSwitch: 'สลับกล้อง',
     langLabel: 'ภาษาที่ต้องการสำหรับรายงาน เกียรติบัตร และข้อความแจ้งเตือน',
+    humanCheckTitle: 'การยืนยันความปลอดภัย',
+    humanCheckLabel: 'ฉันไม่ใช่โปรแกรมอัตโนมัติ (ไม่ใช่บอท)',
+    humanVerified: 'ยืนยันแล้ว',
+    humanQuestionPrefix: 'คำถามยืนยัน:',
+    humanPlaceholder: 'คำตอบ',
+    humanError: 'กรุณาติ๊กยืนยันว่าไม่ใช่บอท และตอบคำถามบวกเลขให้ถูกต้อง',
+    humanFastError: 'กรุณาตรวจสอบข้อมูลสักครู่ก่อนกดส่ง',
   },
 } as const;
 
@@ -179,6 +202,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   initialPrefilledName,
   webhookUrl,
   currentLang = 'ar',
+  onSelectLang,
   onInstantEnterStudentPage,
   onOpenExistingLogin,
 }) => {
@@ -201,6 +225,19 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   const [copiedId, setCopiedId] = useState(false);
   const [copiedTgLink, setCopiedTgLink] = useState(false);
   const [tgQrDataUrl, setTgQrDataUrl] = useState<string>('');
+
+  // Human verification ("أنا لست روبوتاً") + honeypot + elapsed guard
+  const createHumanChallenge = () => ({
+    a: Math.floor(Math.random() * 8) + 1,
+    b: Math.floor(Math.random() * 8) + 1,
+  });
+  const [humanChecked, setHumanChecked] = useState(false);
+  const [humanChallenge, setHumanChallenge] = useState<{ a: number; b: number }>(() =>
+    createHumanChallenge()
+  );
+  const [humanAnswer, setHumanAnswer] = useState('');
+  const [honeypotValue, setHoneypotValue] = useState('');
+  const openedAtRef = useRef<number>(Date.now());
 
   const [completedResult, setCompletedResult] = useState<{
     registrationId: string;
@@ -234,7 +271,12 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     if (!isOpen) {
       stopCamera();
       setErrorMsg(null);
+      setHumanChecked(false);
+      setHumanAnswer('');
+      setHoneypotValue('');
     } else {
+      openedAtRef.current = Date.now();
+      setHumanChallenge(createHumanChallenge());
       setPreferredLang(currentLang);
       if (initialPrefilledName) {
         const nameQ =
@@ -415,6 +457,23 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
       activeQuestions.find((q) => q.id === 'q_telegram') ||
       activeQuestions.find((q) => q.label.toLowerCase().includes('تيليغرام') || q.label.toLowerCase().includes('telegram'));
 
+    if (honeypotValue.trim()) {
+      setErrorMsg(ui.humanError);
+      return;
+    }
+    if (Date.now() - openedAtRef.current < 1200) {
+      setErrorMsg(ui.humanFastError);
+      return;
+    }
+    const normalizedAns = humanAnswer
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+    if (!humanChecked || !normalizedAns || Number(normalizedAns) !== humanChallenge.a + humanChallenge.b) {
+      setErrorMsg(ui.humanError);
+      return;
+    }
+
     const resolvedName = (nameQ ? answers[nameQ.id] : '') || Object.values(answers)[0] || '';
     if (!resolvedName.trim()) {
       setErrorMsg('يرجى إدخال اسم المشترك الكامل.');
@@ -477,6 +536,9 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     setCompletedResult(null);
     setAnswers({});
     setErrorMsg(null);
+    setHumanChecked(false);
+    setHumanAnswer('');
+    setHoneypotValue('');
     onClose();
   };
 
@@ -513,15 +575,44 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={resetAndClose}
-            disabled={submitting}
-            className="p-2 rounded-xl text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-            aria-label="إغلاق"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onSelectLang && (
+              <div className="inline-flex items-center rounded-xl bg-white/10 border border-white/15 p-0.5">
+                {(
+                  [
+                    { code: 'ar', label: 'عربي' },
+                    { code: 'th', label: 'ไทย' },
+                    { code: 'en', label: 'EN' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => {
+                      onSelectLang(item.code);
+                      setPreferredLang(item.code);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                      currentLang === item.code
+                        ? 'bg-amber-400 text-emerald-950'
+                        : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={resetAndClose}
+              disabled={submitting}
+              className="p-2 rounded-xl text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              aria-label="إغلاق"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -871,6 +962,90 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Anti-bot human verification & honeypot */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <input
+                  type="text"
+                  name="website_hp"
+                  value={honeypotValue}
+                  onChange={(e) => setHoneypotValue(e.target.value)}
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  className="hidden"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={humanChecked}
+                      onChange={(e) => {
+                        setHumanChecked(e.target.checked);
+                        setErrorMsg(null);
+                      }}
+                      className="w-5 h-5 rounded-md border-slate-300 accent-emerald-700 cursor-pointer"
+                    />
+                    <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                      {ui.humanCheckLabel}
+                    </span>
+                  </label>
+                  {(() => {
+                    const cleanDigits = humanAnswer
+                      .trim()
+                      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+                      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+                    const isVerified =
+                      humanChecked &&
+                      Boolean(cleanDigits) &&
+                      Number(cleanDigits) === humanChallenge.a + humanChallenge.b;
+                    return isVerified ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>{ui.humanVerified}</span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold text-slate-500">
+                        {ui.humanCheckTitle}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                {humanChecked && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
+                    <span className="text-xs font-bold text-slate-700">
+                      {ui.humanQuestionPrefix}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-mono text-xs font-extrabold text-slate-900"
+                    >
+                      {humanChallenge.a} + {humanChallenge.b} = ?
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      value={humanAnswer}
+                      onChange={(e) => setHumanAnswer(e.target.value)}
+                      placeholder={ui.humanPlaceholder}
+                      className="w-24 px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHumanChallenge(createHumanChallenge());
+                        setHumanAnswer('');
+                      }}
+                      className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-500 cursor-pointer"
+                      title="سؤال جديد"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 space-y-3">

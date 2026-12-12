@@ -1136,6 +1136,12 @@ export default function App() {
         return;
       }
 
+      const langQueryParam = (searchParams.get('lang') || '').trim().toLowerCase();
+      if (langQueryParam === 'ar' || langQueryParam === 'th' || langQueryParam === 'en') {
+        setCurrentLang(langQueryParam);
+        setStoredLanguage(langQueryParam);
+      }
+
       if (isControlRoute) {
         setStoreRouteMode('none');
         const authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
@@ -1149,6 +1155,7 @@ export default function App() {
       } else {
         setIsAdminView(false);
         const lowerHash = hash.toLowerCase();
+        const shareParam = (searchParams.get('share') || '').trim().toLowerCase();
         if (lowerHash === '#store-orders' || path === '/store-orders') {
           setStoreRouteMode('orders');
         } else if (lowerHash === '#store' || path === '/store') {
@@ -1156,11 +1163,12 @@ export default function App() {
         } else {
           setStoreRouteMode('none');
         }
-        if (lowerHash === '#register') {
+        if (lowerHash === '#register' || shareParam === 'register') {
           setIsRegistrationModalOpen(true);
         } else if (
           lowerHash === '#access' ||
-          searchParams.get('portal')?.toLowerCase() === 'access'
+          searchParams.get('portal')?.toLowerCase() === 'access' ||
+          shareParam === 'access'
         ) {
           setStoreRouteMode('none');
           setIsUnifiedAccessOpen(true);
@@ -3423,12 +3431,18 @@ export default function App() {
           isOpen={isUnifiedAccessOpen}
           onClose={() => {
             setIsUnifiedAccessOpen(false);
-            if (window.location.hash.toLowerCase() === '#access') {
-              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            const sp = new URLSearchParams(window.location.search);
+            const hasShare = sp.has('share') || sp.get('portal')?.toLowerCase() === 'access';
+            if (window.location.hash.toLowerCase() === '#access' || hasShare) {
+              sp.delete('share');
+              if (sp.get('portal')?.toLowerCase() === 'access') sp.delete('portal');
+              const qs = sp.toString();
+              window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
             }
           }}
           portalSettings={portalData.settings}
           currentLang={currentLang}
+          onSelectLang={handleSelectLang}
           onSelectRegister={() => {
             setIsUnifiedAccessOpen(false);
             setIsRegistrationModalOpen(true);
@@ -3445,8 +3459,11 @@ export default function App() {
             setIsRegistrationModalOpen(false);
             setRegistrationPreselectedProgram(undefined);
             setRegistrationPrefilledName(undefined);
-            if (window.location.hash.toLowerCase() === '#register') {
-              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            const sp = new URLSearchParams(window.location.search);
+            if (window.location.hash.toLowerCase() === '#register' || sp.has('share')) {
+              sp.delete('share');
+              const qs = sp.toString();
+              window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
             }
           }}
           questions={registrationQuestions}
@@ -3456,6 +3473,7 @@ export default function App() {
           initialPrefilledName={registrationPrefilledName}
           webhookUrl={sheetsConfig.webhookUrl}
           currentLang={currentLang}
+          onSelectLang={handleSelectLang}
           onInstantEnterStudentPage={(student) => {
             setIsRegistrationModalOpen(false);
             setRegistrationPrefilledName(undefined);
@@ -3511,8 +3529,11 @@ export default function App() {
             }}
             onClose={() => {
               setActiveProgramRequestItem(null);
-              if (window.location.hash.toLowerCase().startsWith('#program=')) {
-                window.history.replaceState(null, '', window.location.pathname + window.location.search);
+              const sp = new URLSearchParams(window.location.search);
+              if (window.location.hash.toLowerCase().startsWith('#program=') || sp.has('program')) {
+                sp.delete('program');
+                const qs = sp.toString();
+                window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
                 setHighlightedProgramSlug(undefined);
                 handledProgramSlugRef.current = null;
               }
@@ -3540,6 +3561,8 @@ export default function App() {
           }}
           webhookUrl={sheetsConfig.webhookUrl}
           t={t}
+          currentLang={currentLang}
+          onSelectLang={handleSelectLang}
         />
 
         <AdminLoginModal
@@ -5423,6 +5446,8 @@ export default function App() {
         }}
         webhookUrl={sheetsConfig.webhookUrl}
         t={t}
+        currentLang={currentLang}
+        onSelectLang={handleSelectLang}
       />
 
       <PortalRegistrationModal
@@ -5431,6 +5456,12 @@ export default function App() {
           setIsRegistrationModalOpen(false);
           setRegistrationPreselectedProgram(undefined);
           setRegistrationPrefilledName(undefined);
+          const sp = new URLSearchParams(window.location.search);
+          if (window.location.hash.toLowerCase() === '#register' || sp.has('share')) {
+            sp.delete('share');
+            const qs = sp.toString();
+            window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
+          }
         }}
         questions={registrationQuestions}
         portalSettings={portalData.settings}
@@ -5443,6 +5474,7 @@ export default function App() {
         initialPrefilledName={registrationPrefilledName}
         webhookUrl={sheetsConfig.webhookUrl}
         currentLang={currentLang}
+        onSelectLang={handleSelectLang}
         onInstantEnterStudentPage={(student) => {
           setIsRegistrationModalOpen(false);
           setRegistrationPrefilledName(undefined);

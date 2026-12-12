@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbzj33lIptkuTG2hqUNIUZazQ1PYDlCv3yKviCb4I3a1uWGiTm4O-DLEdG5U3DRXc6allw/exec';
+  'https://script.google.com/macros/s/AKfycbydVvz3BxdYs4KcFKhjaFx6o0D-LNWG-BQWXZ_wxehgCq4JpDxyMvZkzk5mwM1FrjtkYw/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -13493,10 +13493,79 @@ function doPost(e) {
         ""
       ]);
 
-      // 3. إشعار الإدارة عبر تيليغرام (باستخدام القالب المخصص)
+      // 3. فحص تشابه البيانات مع مشتركين أو طلبات سابقة + إشعار الإدارة عبر تيليغرام
+      var normPhoneSimGS = function(rawVal) {
+        var digits = normRegDigitsGS(rawVal).replace(/[^0-9]/g, "");
+        if (digits.length < 7) return "";
+        if (digits.indexOf("66") === 0 && digits.length >= 10 && digits.length <= 12) {
+          return "0" + digits.slice(2);
+        }
+        if (digits.indexOf("0066") === 0 && digits.length >= 12) {
+          return "0" + digits.slice(4);
+        }
+        return digits;
+      };
+      var normSocialSimGS = function(rawVal) {
+        var s = String(rawVal || "").trim().toLowerCase()
+          .replace(new RegExp("^https?://(www\\\\.)?(t\\\\.me|telegram\\\\.me|line\\\\.me/ti/p/~?|line\\\\.me|wa\\\\.me)/?", "i"), "")
+          .replace(/^@+/, "");
+        return s.length >= 3 ? s : "";
+      };
+      var normNameSimGS = function(rawVal) {
+        return String(rawVal || "")
+          .replace(/[\\u064B-\\u065F\\u0670\\u0640]/g, "")
+          .replace(/[أإآٱ]/g, "ا")
+          .replace(/ى/g, "ي")
+          .replace(/ة/g, "ه")
+          .replace(/\\s+/g, " ")
+          .trim()
+          .toLowerCase();
+      };
+      var simWarningLines = [];
+      try {
+        var curPhoneNorm = normPhoneSimGS(regPhone);
+        var curEmailNorm = String(regEmail || "").trim().toLowerCase();
+        var curTgNorm = normSocialSimGS(regTgUser);
+        var curNameNorm = normNameSimGS(regStudentName);
+        var seenMatchIds = {};
+        var prevSubs = readRegistrationSubmissionsGS(ss);
+        for (var psIdx = 0; psIdx < prevSubs.length; psIdx++) {
+          var ps = prevSubs[psIdx];
+          if (!ps || String(ps.registrationId) === String(newRegId)) continue;
+          var reasons = [];
+          if (curPhoneNorm && normPhoneSimGS(ps.phone) === curPhoneNorm) reasons.push("نفس الهاتف");
+          if (curEmailNorm && String(ps.email || "").trim().toLowerCase() === curEmailNorm) reasons.push("نفس البريد");
+          if (curTgNorm && normSocialSimGS(ps.telegramUsername) === curTgNorm) reasons.push("نفس تيليغرام");
+          if (curNameNorm && curNameNorm.length >= 6 && normNameSimGS(ps.studentName) === curNameNorm) reasons.push("تشابه الاسم");
+          if (reasons.length > 0 && !seenMatchIds[ps.registrationId]) {
+            seenMatchIds[ps.registrationId] = true;
+            simWarningLines.push("⚠️ تشابه بيانات مع: " + ps.studentName + " (ID: " + ps.registrationId + ") — " + reasons.join("، "));
+            if (simWarningLines.length >= 3) break;
+          }
+        }
+        if (simWarningLines.length < 3) {
+          var prevRegs = readAllRegistrantsGS(regSheetSub);
+          for (var prIdx = 0; prIdx < prevRegs.length; prIdx++) {
+            var pr = prevRegs[prIdx];
+            if (!pr || String(pr.id) === String(newRegId) || seenMatchIds[pr.id]) continue;
+            var rReasons = [];
+            if (curEmailNorm && String(pr.email || "").trim().toLowerCase() === curEmailNorm) rReasons.push("نفس البريد");
+            if (curNameNorm && curNameNorm.length >= 6 && normNameSimGS(pr.name) === curNameNorm) rReasons.push("تشابه الاسم");
+            if (rReasons.length > 0) {
+              seenMatchIds[pr.id] = true;
+              simWarningLines.push("⚠️ تشابه بيانات مع مسجّل: " + pr.name + " (ID: " + pr.id + ") — " + rReasons.join("، "));
+              if (simWarningLines.length >= 3) break;
+            }
+          }
+        }
+      } catch (simErr) {}
+
       var tgAdminNotified = false;
       if (data.notifyAdminTelegram !== false && tgCfgSub.botToken && tgCfgSub.adminChatId) {
         var ansSummaryLines = [];
+        for (var swIdx = 0; swIdx < simWarningLines.length; swIdx++) {
+          ansSummaryLines.push(simWarningLines[swIdx]);
+        }
         var ansKeys = Object.keys(ansMap);
         for (var ak = 0; ak < Math.min(ansKeys.length, 6); ak++) {
           var kLabel = ansKeys[ak];
@@ -13535,6 +13604,7 @@ function doPost(e) {
       if (notifyEmailAddr && notifyEmailAddr.indexOf("@") !== -1) {
         try {
           var mailBody = "طلب تسجيل جديد في المنصة:\\n"
+            + (simWarningLines.length > 0 ? simWarningLines.join("\\n") + "\\n\\n" : "")
             + "الاسم: " + regStudentName + "\\n"
             + "رقم التسجيل (ID): " + newRegId + "\\n"
             + "القسم الحالي: " + stage1ProgramName + "\\n"

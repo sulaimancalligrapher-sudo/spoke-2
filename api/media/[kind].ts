@@ -191,13 +191,26 @@ async function handleProxyAudio(req: any, res: any) {
 async function handleProxyImage(req: any, res: any) {
   const rawUrl = String(req.query?.url || '').trim();
   const fileIdParam = String(req.query?.id || '').trim();
+  const preferOriginal = req.query?.original === '1' || req.query?.original === 'true';
 
-  let targetUrl = '';
+  const candidates: string[] = [];
   if (fileIdParam) {
     if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileIdParam)) {
       return res.status(400).send('Invalid file ID');
     }
-    targetUrl = `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileIdParam)}`;
+    const enc = encodeURIComponent(fileIdParam);
+    if (preferOriginal) {
+      candidates.push(
+        `https://drive.usercontent.google.com/download?id=${enc}&export=download&authuser=0`,
+        `https://drive.google.com/uc?export=view&id=${enc}`,
+        `https://lh3.googleusercontent.com/d/${enc}`
+      );
+    } else {
+      candidates.push(
+        `https://lh3.googleusercontent.com/d/${enc}`,
+        `https://drive.usercontent.google.com/download?id=${enc}&export=download&authuser=0`
+      );
+    }
   } else if (rawUrl) {
     let parsed: URL;
     try {
@@ -211,29 +224,35 @@ async function handleProxyImage(req: any, res: any) {
     if (isDisallowedHost(parsed.hostname)) {
       return res.status(403).send('Disallowed host');
     }
-    targetUrl = parsed.toString();
+    candidates.push(parsed.toString());
   } else {
     return res.status(400).send('Missing url or id parameter');
   }
 
-  const response = await fetch(targetUrl, {
-    headers: buildUpstreamHeaders('', 'image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8'),
-    redirect: 'follow',
-  });
+  let lastStatus = 404;
+  for (const targetUrl of candidates) {
+    try {
+      const response = await fetch(targetUrl, {
+        headers: buildUpstreamHeaders('', 'image/gif,image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8'),
+        redirect: 'follow',
+      });
+      lastStatus = response.status;
+      if (!response.ok) continue;
 
-  if (!response.ok) {
-    return res.status(response.status).send('Could not fetch image');
+      const contentType = response.headers.get('content-type') || 'image/png';
+      if (contentType.toLowerCase().includes('text/html') || contentType.toLowerCase().includes('application/json')) {
+        continue;
+      }
+
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length === 0) continue;
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.status(200).send(buffer);
+    } catch {}
   }
 
-  const contentType = response.headers.get('content-type') || 'image/png';
-  if (contentType.toLowerCase().includes('text/html')) {
-    return res.status(404).send('Target returned HTML instead of an image');
-  }
-
-  const buffer = Buffer.from(await response.arrayBuffer());
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  return res.status(200).send(buffer);
+  return res.status(lastStatus >= 400 ? lastStatus : 404).send('Could not fetch image');
 }
 
 async function handleProxyVideo(req: any, res: any) {

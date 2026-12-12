@@ -88,7 +88,10 @@ interface StoreAdminManagerProps {
   courseClassrooms?: CourseClassroom[];
   registrants?: StudentRegistrant[];
   programRequests: ProgramRequestRecord[];
-  onRefreshProgramRequests: () => void;
+  loadingProgramRequests?: boolean;
+  onRefreshProgramRequests: () =>
+    | Promise<{ success: boolean; count: number; needsScriptUpdate?: boolean } | void>
+    | void;
   onRefreshRegistrants?: () => void;
   webhookUrl: string;
   geminiApiKey?: string;
@@ -128,6 +131,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   courseClassrooms = [],
   registrants = [],
   programRequests,
+  loadingProgramRequests = false,
   onRefreshProgramRequests,
   onRefreshRegistrants,
   webhookUrl,
@@ -136,6 +140,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 }) => {
   const [tab, setTab] = useState<StoreAdminTab>('overview');
   const [busy, setBusy] = useState(false);
+  const [refreshingProgramReqs, setRefreshingProgramReqs] = useState(false);
   const [banner, setBanner] = useState<{ success: boolean; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTextWithFeedback = (key: string, text: string) => {
@@ -1807,11 +1812,50 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onRefreshProgramRequests}
-                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                disabled={refreshingProgramReqs || loadingProgramRequests}
+                onClick={async () => {
+                  setRefreshingProgramReqs(true);
+                  setBanner(null);
+                  try {
+                    const res = await onRefreshProgramRequests();
+                    onRefreshRegistrants?.();
+                    if (res && typeof res === 'object' && 'success' in res) {
+                      if (res.needsScriptUpdate) {
+                        setBanner({
+                          success: false,
+                          text: 'كود Google Apps Script يحتاج نشر نسخة جديدة (New Version) لقراءة ورقة طلبات_البرامج.',
+                        });
+                      } else if (res.success) {
+                        setBanner({
+                          success: true,
+                          text: `تم تحديث طلبات البرامج من الشيت بنجاح (${res.count} طلب).`,
+                        });
+                      } else {
+                        setBanner({
+                          success: false,
+                          text: 'تعذر تحديث طلبات البرامج من Google Sheets حالياً.',
+                        });
+                      }
+                    } else {
+                      setBanner({
+                        success: true,
+                        text: 'تم إرسال طلب تحديث قائمة البرامج والمشتركين من الشيت.',
+                      });
+                    }
+                  } finally {
+                    setRefreshingProgramReqs(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>تحديث الطلبات</span>
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    refreshingProgramReqs || loadingProgramRequests ? 'animate-spin text-emerald-700' : ''
+                  }`}
+                />
+                <span>
+                  {refreshingProgramReqs || loadingProgramRequests ? 'جاري التحديث...' : 'تحديث الطلبات'}
+                </span>
               </button>
             </div>
 
@@ -1884,6 +1928,46 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               <span className="text-slate-700">ملاحظة المشترك: {req.studentNote}</span>
                             )}
                           </div>
+                          {(() => {
+                            const regNorm = normalizeDigits(req.registrationId);
+                            if (!regNorm || regNorm === 'NEW') {
+                              return (
+                                <div className="text-[11px] font-bold text-amber-700">
+                                  لم يُنشأ رقم ID لهذا المتقدم بعد في ID registrants
+                                </div>
+                              );
+                            }
+                            const liveReg = registrants.find((r) => normalizeDigits(r.id) === regNorm);
+                            if (!liveReg) {
+                              return registrants.length > 0 ? (
+                                <div className="text-[11px] font-bold text-rose-700">
+                                  غير موجود حالياً في ورقة ID registrants
+                                </div>
+                              ) : null;
+                            }
+                            const liveProg = programs.find(
+                              (p) =>
+                                p.id === liveReg.programId ||
+                                p.name.trim().toLowerCase() ===
+                                  String(liveReg.programId || '').trim().toLowerCase()
+                            );
+                            const liveCls = courseClassrooms.find(
+                              (c) =>
+                                c.id === liveReg.classroomId ||
+                                c.name.trim().toLowerCase() ===
+                                  String(liveReg.classroomId || '').trim().toLowerCase()
+                            );
+                            return (
+                              <div className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900">
+                                <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                                <span>
+                                  مسجّل حالياً في ID registrants:{' '}
+                                  {liveProg?.name || liveReg.programId || 'البرنامج الافتراضي'} ·{' '}
+                                  {liveCls?.name || liveReg.classroomId || 'الفصل الأساسي'}
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -3468,6 +3552,31 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     >
                       {buildProgramShareUrl(editingProgCard)}
                     </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-bold text-slate-500">نسخ مباشر بلغة محددة:</span>
+                    {(
+                      [
+                        { lang: 'ar', label: '🇸🇦 عربي' },
+                        { lang: 'th', label: '🇹🇭 تايلاندي' },
+                        { lang: 'en', label: '🇬🇧 إنجليزي' },
+                      ] as const
+                    ).map((lOpt) => {
+                      const k = `modal_prog_link_${lOpt.lang}`;
+                      return (
+                        <button
+                          key={lOpt.lang}
+                          type="button"
+                          onClick={() =>
+                            copyTextWithFeedback(k, buildProgramShareUrl(editingProgCard, lOpt.lang))
+                          }
+                          className="px-2 py-0.5 rounded-md bg-white hover:bg-sky-50 border border-slate-200 text-[10px] font-bold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedKey === k ? <Check className="w-2.5 h-2.5 text-emerald-700" /> : <Copy className="w-2.5 h-2.5 text-sky-700" />}
+                          <span>{copiedKey === k ? 'تم النسخ' : lOpt.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

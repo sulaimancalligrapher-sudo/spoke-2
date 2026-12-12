@@ -3129,6 +3129,8 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
           <SubscribersAdminManager
             webhookUrl={sheetsConfig.webhookUrl}
             botUsername={portalData?.settings?.telegramBotUsername || getSavedPortalBotUsername()}
+            portalData={portalData}
+            onUpdatePortalData={onUpdatePortalData}
             coursePrograms={
               normalizeCourseScheduleData(
                 courseSchedule || createEmptyCourseSchedule()

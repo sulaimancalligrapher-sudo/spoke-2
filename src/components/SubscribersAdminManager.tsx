@@ -36,7 +36,7 @@ import {
   Unlink,
   CalendarDays,
 } from 'lucide-react';
-import { StudentRegistrant } from '../types';
+import { PortalPublicData, RegistrationSubmissionRecord, StudentRegistrant } from '../types';
 import {
   CourseClassroom,
   CourseCustomSchedulePlan,
@@ -63,9 +63,16 @@ import {
 import { SupportedLang } from '../utils/translations';
 import {
   buildTelegramBotStartLink,
+  fetchRegistrationSubmissionsFromSheets,
+  getLocalPortalData,
   getSavedPortalBotUsername,
+  savePortalDataToSheets,
   uploadPortalFileToDrive,
 } from '../utils/portalSheets';
+import {
+  buildDuplicateClusters,
+  DuplicateEntityCluster,
+} from '../utils/duplicateDetection';
 import { getDirectImageUrl } from '../utils/mediaUrl';
 
 async function prepareImageFileForDriveUpload(file: File): Promise<{
@@ -168,6 +175,8 @@ interface SubscribersAdminManagerProps {
   courseClassrooms?: CourseClassroom[];
   customSchedules?: CourseCustomSchedulePlan[];
   botUsername?: string;
+  portalData?: PortalPublicData;
+  onUpdatePortalData?: (next: PortalPublicData) => void;
 }
 
 export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = ({
@@ -176,6 +185,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   courseClassrooms,
   customSchedules,
   botUsername,
+  portalData,
+  onUpdatePortalData,
 }) => {
   const programsList = useMemo(() => {
     if (Array.isArray(coursePrograms) && coursePrograms.length > 0) {
@@ -263,6 +274,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   };
 
   const [registrants, setRegistrants] = useState<StudentRegistrant[]>([]);
+  const [submissions, setSubmissions] = useState<RegistrationSubmissionRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [supportsDeviceSecurity, setSupportsDeviceSecurity] = useState<boolean>(true);
   const [statusBanner, setStatusBanner] = useState<{
@@ -270,9 +282,19 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     text: string;
   } | null>(null);
 
+  // Inner tab & similarity alerts
+  const [innerTab, setInnerTab] = useState<'list' | 'similarity'>('list');
+  const [showDismissedClusters, setShowDismissedClusters] = useState(false);
+  const [savingDismissKey, setSavingDismissKey] = useState<string | null>(null);
+  const [localDismissedKeys, setLocalDismissedKeys] = useState<string[]>(() =>
+    (portalData || getLocalPortalData()).settings.dismissedSimilarityKeys || []
+  );
+
   // Filters & search
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'disabled' | 'has_devices'>('all');
+  const [programFilter, setProgramFilter] = useState<string>('ALL');
+  const [classroomFilter, setClassroomFilter] = useState<string>('ALL');
 
   // Add subscriber form
   const [newId, setNewId] = useState('');
@@ -343,9 +365,15 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   const loadRegistrants = async () => {
     setLoading(true);
     try {
-      const res = await fetchIDRegistrantsDetailed(webhookUrl);
+      const [res, subRes] = await Promise.all([
+        fetchIDRegistrantsDetailed(webhookUrl),
+        fetchRegistrationSubmissionsFromSheets(webhookUrl),
+      ]);
       setRegistrants(res.registrants);
       setSupportsDeviceSecurity(res.supportsDeviceSecurity);
+      if (Array.isArray(subRes.submissions)) {
+        setSubmissions(subRes.submissions);
+      }
     } catch {
       setStatusBanner({
         type: 'error',
@@ -359,6 +387,54 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
   useEffect(() => {
     loadRegistrants();
   }, [webhookUrl]);
+
+  useEffect(() => {
+    if (portalData?.settings?.dismissedSimilarityKeys) {
+      setLocalDismissedKeys(portalData.settings.dismissedSimilarityKeys);
+    }
+  }, [portalData?.settings?.dismissedSimilarityKeys]);
+
+  const effectiveDismissedKeys = portalData?.settings?.dismissedSimilarityKeys ?? localDismissedKeys;
+
+  const duplicateClusters: DuplicateEntityCluster[] = useMemo(
+    () => buildDuplicateClusters(submissions, registrants, effectiveDismissedKeys),
+    [submissions, registrants, effectiveDismissedKeys]
+  );
+
+  const activeSimilarityClustersCount = useMemo(
+    () => duplicateClusters.filter((c) => !c.isDismissed).length,
+    [duplicateClusters]
+  );
+
+  const handleToggleDismissSimilarity = async (dismissKey: string, dismiss: boolean) => {
+    if (!dismissKey) return;
+    setSavingDismissKey(dismissKey);
+    try {
+      const basePortal = portalData || getLocalPortalData();
+      const prevKeys = basePortal.settings.dismissedSimilarityKeys || localDismissedKeys || [];
+      const nextKeys = dismiss
+        ? Array.from(new Set([...prevKeys, dismissKey]))
+        : prevKeys.filter((k) => k !== dismissKey);
+      setLocalDismissedKeys(nextKeys);
+      const nextPortal: PortalPublicData = {
+        ...basePortal,
+        settings: {
+          ...basePortal.settings,
+          dismissedSimilarityKeys: nextKeys,
+        },
+      };
+      onUpdatePortalData?.(nextPortal);
+      const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+      setStatusBanner({
+        type: res.success ? 'success' : 'warning',
+        text: dismiss
+          ? 'تم تعليم التشابه كـ «تم الاطلاع» ولن يتكرر تنبيهه.'
+          : 'تمت استعادة تنبيه التشابه إلى القائمة النشطة.',
+      });
+    } finally {
+      setSavingDismissKey(null);
+    }
+  };
 
   const stats = useMemo(() => {
     const total = registrants.length;
@@ -374,6 +450,20 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
       if (statusFilter === 'active' && isDisabledStatus(r.status)) return false;
       if (statusFilter === 'disabled' && !isDisabledStatus(r.status)) return false;
       if (statusFilter === 'has_devices' && (!r.devices || r.devices.length === 0)) return false;
+      if (programFilter !== 'ALL') {
+        const stuPid = resolveExplicitProgramId(r.programId);
+        if (stuPid !== programFilter) return false;
+      }
+      if (classroomFilter !== 'ALL') {
+        const isCustomOnly = isCustomOnlyClassroomValue(r.classroomId);
+        if (classroomFilter === CUSTOM_ONLY_CLASSROOM_KEY) {
+          if (!isCustomOnly) return false;
+        } else {
+          if (isCustomOnly) return false;
+          const stuCid = resolveExplicitClassroomId(r.programId, r.classroomId);
+          if (stuCid !== classroomFilter) return false;
+        }
+      }
       if (!q) return true;
       return (
         r.id.toLowerCase().includes(q) ||
@@ -382,7 +472,7 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         (r.devices || []).some((d) => (d.location || '').toLowerCase().includes(q))
       );
     });
-  }, [registrants, searchQuery, statusFilter]);
+  }, [registrants, searchQuery, statusFilter, programFilter, classroomFilter, programsList, classroomsList]);
 
   const handleUploadSubscriberImage = async (
     field: 'add_photo' | 'add_hw' | 'edit_photo' | 'edit_hw',
@@ -1225,8 +1315,194 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         </div>
       )}
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* Inner Sub-Tabs: Subscribers List vs Similarity Detection */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setInnerTab('list')}
+          className={`px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center gap-2 border cursor-pointer transition-all ${
+            innerTab === 'list'
+              ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>قائمة المشتركين والأجهزة ({stats.total})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setInnerTab('similarity')}
+          className={`px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center gap-2 border cursor-pointer transition-all ${
+            innerTab === 'similarity'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+              : activeSimilarityClustersCount > 0
+              ? 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4" />
+          <span>تشابه البيانات ({activeSimilarityClustersCount})</span>
+        </button>
+      </div>
+
+      {innerTab === 'similarity' && (
+        <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                فحص تشابه البيانات بين المشتركين وطلبات التسجيل
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                يكتشف تلقائياً تشابه رقم الهاتف، البريد الإلكتروني، معرف التواصل (تيليغرام/لاين)، أو الاسم الكامل، مع إمكانية تعليم أي حالة كـ «تم الاطلاع» لإخفاء التنبيه.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+                <input
+                  type="checkbox"
+                  checked={showDismissedClusters}
+                  onChange={(e) => setShowDismissedClusters(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-amber-600"
+                />
+                <span>إظهار الحالات المتجاهلة ({duplicateClusters.filter((c) => c.isDismissed).length})</span>
+              </label>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={loadRegistrants}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>إعادة الفحص</span>
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const visibleClusters = showDismissedClusters
+              ? duplicateClusters
+              : duplicateClusters.filter((c) => !c.isDismissed);
+            if (visibleClusters.length === 0) {
+              return (
+                <div className="p-8 rounded-2xl bg-emerald-50/50 border border-emerald-200 text-center space-y-1.5">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                  <div className="text-sm font-extrabold text-emerald-950">
+                    لا توجد تنبيهات تشابه نشطة حالياً
+                  </div>
+                  <p className="text-xs text-emerald-800/80">
+                    عند تسجيل مشتركين بنفس رقم الهاتف أو البريد أو معرف التواصل أو الاسم، ستظهر هنا للمراجعة أو التجاهل.
+                  </p>
+                </div>
+              );
+            }
+            return (
+              <div className="space-y-3">
+                {visibleClusters.map((cluster) => (
+                  <div
+                    key={cluster.key}
+                    className={`p-4 rounded-2xl border space-y-3 ${
+                      cluster.isDismissed
+                        ? 'bg-slate-50/70 border-slate-200 opacity-80'
+                        : 'bg-amber-50/40 border-amber-300'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                            cluster.matchType === 'phone'
+                              ? 'bg-rose-100 text-rose-900 border-rose-200'
+                              : cluster.matchType === 'email'
+                              ? 'bg-sky-100 text-sky-900 border-sky-200'
+                              : cluster.matchType === 'social'
+                              ? 'bg-indigo-100 text-indigo-900 border-indigo-200'
+                              : 'bg-amber-100 text-amber-900 border-amber-200'
+                          }`}
+                        >
+                          {cluster.matchTypeLabel}
+                        </span>
+                        <span dir="ltr" className="font-mono text-xs font-extrabold text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+                          {cluster.displayValue}
+                        </span>
+                        <span className="text-xs font-bold text-slate-600">
+                          ({cluster.members.length} سجلات متطابقة)
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={savingDismissKey === cluster.dismissKey}
+                        onClick={() =>
+                          handleToggleDismissSimilarity(cluster.dismissKey, !cluster.isDismissed)
+                        }
+                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                          cluster.isDismissed
+                            ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                            : 'bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {savingDismissKey === cluster.dismissKey
+                            ? 'جاري الحفظ...'
+                            : cluster.isDismissed
+                            ? 'استعادة التنبيه'
+                            : 'تم الاطلاع (تجاهل التنبيه)'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {cluster.members.map((m) => (
+                        <div
+                          key={`${m.kind}_${m.id}`}
+                          className="p-3 rounded-xl bg-white border border-slate-200 space-y-1 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[10px] font-bold">
+                              ID: {m.id}
+                            </span>
+                            {m.status && (
+                              <span className="text-[10px] font-bold text-slate-500 truncate">
+                                {m.status}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-extrabold text-slate-900">{m.name}</div>
+                          {m.phone && (
+                            <div dir="ltr" className="text-[11px] font-mono text-slate-600">
+                              📱 {m.phone}
+                            </div>
+                          )}
+                          {m.email && (
+                            <div dir="ltr" className="text-[11px] font-mono text-slate-600 truncate">
+                              ✉️ {m.email}
+                            </div>
+                          )}
+                          {m.social && (
+                            <div dir="ltr" className="text-[11px] font-mono text-sky-800 truncate">
+                              @{m.social.replace(/^@/, '')}
+                            </div>
+                          )}
+                          {m.createdAt && (
+                            <div className="text-[10px] text-slate-400">تاريخ التسجيل: {m.createdAt}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {innerTab === 'list' && (
+        <>
+          {/* Stats Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
           <div className="text-[11px] font-bold text-slate-500">إجمالي المشتركين</div>
           <div className="text-2xl font-black text-slate-900 mt-1">{stats.total}</div>
@@ -1580,40 +1856,107 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
         {/* Right: Subscribers List */}
         <div className="lg:col-span-2 bg-white rounded-2xl p-3 sm:p-4 shadow-sm border border-slate-200/80 space-y-3">
           {/* Search + Filter */}
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between pb-2.5 border-b border-slate-100">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث برقم ID أو اسم المشترك أو المدينة..."
-                className="w-full pr-9 pl-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
+          <div className="space-y-2 pb-2.5 border-b border-slate-100">
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="بحث برقم ID أو اسم المشترك أو المدينة..."
+                  className="w-full pr-9 pl-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { key: 'all', label: 'الكل' },
+                    { key: 'active', label: 'مفعّل' },
+                    { key: 'disabled', label: 'معطّل' },
+                    { key: 'has_devices', label: 'بأجهزة مسجلة' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      statusFilter === tab.key
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  { key: 'all', label: 'الكل' },
-                  { key: 'active', label: 'مفعّل' },
-                  { key: 'disabled', label: 'معطّل' },
-                  { key: 'has_devices', label: 'بأجهزة مسجلة' },
-                ] as const
-              ).map((tab) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={programFilter}
+                onChange={(e) => {
+                  setProgramFilter(e.target.value);
+                  setClassroomFilter('ALL');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="ALL">كل البرامج ({programsList.length})</option>
+                {programsList.map((prog) => (
+                  <option key={prog.id} value={prog.id}>
+                    برنامج: {prog.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={classroomFilter}
+                onChange={(e) => setClassroomFilter(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-[11px] font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="ALL">كل الفصول</option>
+                {(programFilter === 'ALL'
+                  ? programsList.flatMap((prog) =>
+                      getClassroomsForProgram(prog.id).map((cls) => ({
+                        id: cls.id,
+                        label: `${prog.name} — ${cls.name}`,
+                      }))
+                    )
+                  : getClassroomsForProgram(programFilter).map((cls) => ({
+                      id: cls.id,
+                      label: `فصل: ${cls.name}`,
+                    }))
+                ).map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value={CUSTOM_ONLY_CLASSROOM_KEY}>
+                  جدول خاص فقط (مفصول عن الفصول)
+                </option>
+              </select>
+
+              <span className="text-[11px] font-bold text-slate-500 mr-auto tabular-nums">
+                المعروض: <strong className="text-slate-900">{filteredRegistrants.length}</strong> من{' '}
+                {registrants.length}
+              </span>
+
+              {(programFilter !== 'ALL' || classroomFilter !== 'ALL' || statusFilter !== 'all' || searchQuery) && (
                 <button
-                  key={tab.key}
                   type="button"
-                  onClick={() => setStatusFilter(tab.key)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                    statusFilter === tab.key
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
+                  onClick={() => {
+                    setProgramFilter('ALL');
+                    setClassroomFilter('ALL');
+                    setStatusFilter('all');
+                    setSearchQuery('');
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 cursor-pointer"
                 >
-                  {tab.label}
+                  تصفير الفلاتر
                 </button>
-              ))}
+              )}
             </div>
           </div>
 
@@ -2053,6 +2396,8 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Edit Subscriber Modal */}
       {editingRow && (

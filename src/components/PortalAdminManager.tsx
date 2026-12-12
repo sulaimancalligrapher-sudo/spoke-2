@@ -32,6 +32,7 @@ import {
   Loader2,
   Send,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import {
   PortalContentItem,
@@ -65,10 +66,16 @@ import {
   testPortalWelcomeEmail,
   transferRegistrationStageInSheets,
   updateProgramRequestStatusInSheets,
+  uploadPortalFileToDrive,
 } from '../utils/portalSheets';
 import { getDirectImageUrl } from '../utils/mediaUrl';
-import { fetchIDRegistrantsDetailed, sanitizeExternalUrl } from '../utils/googleSheets';
-import { translateBatchWithAI, translateSingleWithAI } from '../utils/translations';
+import { fetchIDRegistrantsDetailed, normalizeDigits, sanitizeExternalUrl } from '../utils/googleSheets';
+import {
+  findSubmissionSimilarityMap,
+  getSubmissionKeyForSimilarity,
+  SimilarityMatchItem,
+} from '../utils/duplicateDetection';
+import { SupportedLang, translateBatchWithAI, translateSingleWithAI } from '../utils/translations';
 
 interface PortalAdminManagerProps {
   portalData: PortalPublicData;
@@ -169,7 +176,9 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   const [submissions, setSubmissions] = useState<RegistrationSubmissionRecord[]>([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [stageFilter, setStageFilter] = useState<'all' | 'stage1_default' | 'stage2_assigned' | 'paused'>('all');
+  const [stageFilter, setStageFilter] = useState<
+    'all' | 'stage1_default' | 'stage2_assigned' | 'paused' | 'similar'
+  >('all');
   const [transferProgramMap, setTransferProgramMap] = useState<Record<string, string>>({});
   const [transferClassroomMap, setTransferClassroomMap] = useState<Record<string, string>>({});
   const [transferNotesMap, setTransferNotesMap] = useState<Record<string, string>>({});
@@ -209,6 +218,52 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     message: string;
     remainingQuota?: number;
   } | null>(null);
+  const [uploadingShareImgField, setUploadingShareImgField] = useState<
+    'accessShareImageUrl' | 'registerShareImageUrl' | null
+  >(null);
+
+  const handleUploadSharePreviewImage = async (
+    field: 'accessShareImageUrl' | 'registerShareImageUrl',
+    file: File
+  ) => {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setBanner({ success: false, text: 'حجم صورة المعاينة يجب أن يكون أقل من 10 ميجابايت.' });
+      return;
+    }
+    setUploadingShareImgField(field);
+    try {
+      const base64: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const idx = result.indexOf(',');
+          resolve(idx >= 0 ? result.slice(idx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await uploadPortalFileToDrive(
+        webhookUrl,
+        base64,
+        `og_${field === 'accessShareImageUrl' ? 'access' : 'register'}_${Date.now()}_${file.name}`,
+        file.type || 'image/png'
+      );
+      if (res.success && res.url) {
+        updateSettings({ [field]: res.url });
+        setBanner({
+          success: true,
+          text: 'تم رفع الصورة إلى Google Drive! اضغط «حفظ الإعدادات في الشيت» لتثبيتها في معاينات المشاركة.',
+        });
+      } else {
+        setBanner({ success: false, text: res.error || 'تعذر رفع الصورة إلى Google Drive.' });
+      }
+    } catch (err: any) {
+      setBanner({ success: false, text: err?.message || 'حدث خطأ أثناء رفع الصورة.' });
+    } finally {
+      setUploadingShareImgField(null);
+    }
+  };
 
   const handleRunEmailTest = async () => {
     const target = (testEmailTarget || portalData.settings.adminNotificationEmail || portalData.settings.contactEmail || '').trim();
@@ -250,11 +305,35 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     }
   };
 
-  const loadProgramRequests = async () => {
+  const loadProgramRequests = async (
+    showSuccessBanner = false
+  ): Promise<{ success: boolean; count: number; needsScriptUpdate?: boolean }> => {
     setLoadingProgramRequests(true);
     try {
       const res = await fetchProgramRequestsFromSheets(webhookUrl);
-      setProgramRequests(res.requests || []);
+      const list = res.requests || [];
+      setProgramRequests(list);
+      if (res.needsScriptUpdate) {
+        setBanner({
+          success: false,
+          text: 'كود Google Apps Script يحتاج نشر نسخة جديدة (New Version) لقراءة ورقة طلبات_البرامج من السحابة.',
+        });
+      } else if (!res.success) {
+        setBanner({
+          success: false,
+          text: 'تعذر تحديث طلبات البرامج من Google Sheets حالياً. تأكد من الاتصال وصلاحية الرابط.',
+        });
+      } else if (showSuccessBanner) {
+        setBanner({
+          success: true,
+          text: `تم تحديث طلبات البرامج من الشيت (${list.length} طلب).`,
+        });
+      }
+      return {
+        success: res.success,
+        count: list.length,
+        needsScriptUpdate: res.needsScriptUpdate,
+      };
     } finally {
       setLoadingProgramRequests(false);
     }
@@ -333,10 +412,61 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     }
   };
 
+  const submissionIndexMap = useMemo(() => {
+    const map = new Map<RegistrationSubmissionRecord, number>();
+    submissions.forEach((s, idx) => map.set(s, idx));
+    return map;
+  }, [submissions]);
+
+  const submissionSimilarityMap = useMemo(
+    () =>
+      findSubmissionSimilarityMap(
+        submissions,
+        registrants,
+        portalData.settings.dismissedSimilarityKeys || []
+      ),
+    [submissions, registrants, portalData.settings.dismissedSimilarityKeys]
+  );
+
+  const getMatchesForSubmission = (sub: RegistrationSubmissionRecord): SimilarityMatchItem[] => {
+    const idx = submissionIndexMap.get(sub) ?? 0;
+    return submissionSimilarityMap.get(getSubmissionKeyForSimilarity(sub, idx)) || [];
+  };
+
+  const similarSubsCount = useMemo(
+    () => submissions.filter((s) => getMatchesForSubmission(s).length > 0).length,
+    [submissions, submissionSimilarityMap, submissionIndexMap]
+  );
+
+  const handleDismissSubmissionSimilarity = async (matches: SimilarityMatchItem[]) => {
+    const keysToAdd = matches.flatMap((m) => [m.pairKey, ...m.clusterKeys]).filter(Boolean);
+    if (keysToAdd.length === 0) return;
+    const prevKeys = portalData.settings.dismissedSimilarityKeys || [];
+    const nextPortal: PortalPublicData = {
+      ...portalData,
+      settings: {
+        ...portalData.settings,
+        dismissedSimilarityKeys: Array.from(new Set([...prevKeys, ...keysToAdd])),
+      },
+    };
+    onUpdatePortalData(nextPortal);
+    const res = await savePortalDataToSheets(webhookUrl, nextPortal);
+    setBanner({
+      success: res.success,
+      text: res.success
+        ? 'تم تعليم تنبيه التشابه كـ «تم الاطلاع» وحفظه في الشيت.'
+        : 'تم تعليم التنبيه محلياً؛ يرجى حفظ إعدادات البوابة لمزامنته مع الشيت.',
+    });
+  };
+
   const filteredSubmissions = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return submissions.filter((sub) => {
-      if (stageFilter !== 'all' && sub.stage !== stageFilter) return false;
+      if (stageFilter === 'similar') {
+        if (getMatchesForSubmission(sub).length === 0) return false;
+      } else if (stageFilter !== 'all' && sub.stage !== stageFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         sub.studentName.toLowerCase().includes(q) ||
@@ -346,7 +476,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
         (sub.telegramUsername || '').toLowerCase().includes(q)
       );
     });
-  }, [submissions, searchTerm, stageFilter]);
+  }, [submissions, searchTerm, stageFilter, submissionSimilarityMap, submissionIndexMap]);
 
   const stageCounts = useMemo(() => {
     let s1 = 0;
@@ -357,8 +487,8 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
       else if (s.stage === 'paused') paused++;
       else s1++;
     });
-    return { total: submissions.length, s1, s2, paused };
-  }, [submissions]);
+    return { total: submissions.length, s1, s2, paused, similar: similarSubsCount };
+  }, [submissions, similarSubsCount]);
 
   const filteredProgramRequests = useMemo(() => {
     const q = reqSearch.trim().toLowerCase();
@@ -1153,48 +1283,200 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
          ================================================================ */}
       {subTab === 'submissions' && (
         <div className="space-y-5">
-          {/* Standalone Unified Access & Direct Registration Link Bar */}
-          <div className="bg-emerald-50/70 rounded-2xl p-3.5 sm:p-4 border border-emerald-200 space-y-2.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 text-xs text-emerald-950 font-bold min-w-0">
-                <Share2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span className="shrink-0">رابط الدخول والتسجيل الموحد (خيار جديد + دخول المشتركين):</span>
-                <code
-                  dir="ltr"
-                  className="px-2 py-1 rounded-lg bg-white border border-emerald-200 font-mono text-[11px] truncate max-w-[260px] sm:max-w-md"
+          {/* Standalone Unified Access & Direct Registration Link Bar + Language Links + OG Preview Images */}
+          <div className="bg-emerald-50/70 rounded-2xl p-3.5 sm:p-4 border border-emerald-200 space-y-3">
+            {/* 1. Unified Access Link */}
+            <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs text-emerald-950 font-bold min-w-0">
+                  <Share2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="shrink-0">رابط الدخول والتسجيل الموحد (خيار جديد + دخول المشتركين):</span>
+                  <code
+                    dir="ltr"
+                    className="px-2 py-1 rounded-lg bg-white border border-emerald-200 font-mono text-[11px] truncate max-w-[260px] sm:max-w-md"
+                  >
+                    {accessUrl}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyTextWithBadge('sub_access_bar', accessUrl)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
                 >
-                  {accessUrl}
-                </code>
+                  {copiedKey === 'sub_access_bar' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'sub_access_bar' ? 'تم النسخ!' : 'نسخ التلقائي (حسب الجهاز)'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => copyTextWithBadge('sub_access_bar', accessUrl)}
-                className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
-              >
-                {copiedKey === 'sub_access_bar' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedKey === 'sub_access_bar' ? 'تم النسخ!' : 'نسخ الرابط الموحد'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 pr-6">
+                <span className="text-[11px] font-bold text-emerald-900/80">نسخ بلغة محددة:</span>
+                {(
+                  [
+                    { lang: 'ar' as SupportedLang, label: '🇸🇦 عربي' },
+                    { lang: 'th' as SupportedLang, label: '🇹🇭 تايلاندي' },
+                    { lang: 'en' as SupportedLang, label: '🇬🇧 إنجليزي' },
+                  ] as const
+                ).map((item) => {
+                  const key = `sub_access_${item.lang}`;
+                  const urlWithLang = buildAccessShareUrl(item.lang);
+                  return (
+                    <button
+                      key={item.lang}
+                      type="button"
+                      onClick={() => copyTextWithBadge(key, urlWithLang)}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === key ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3 text-emerald-700" />}
+                      <span>{copiedKey === key ? 'تم النسخ!' : item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-emerald-200/70">
-              <div className="flex items-center gap-2 text-xs text-emerald-900 font-bold min-w-0">
-                <Link2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span className="shrink-0">رابط استمارة التسجيل المباشر فقط:</span>
-                <code
-                  dir="ltr"
-                  className="px-2 py-1 rounded-lg bg-white border border-emerald-200 font-mono text-[11px] truncate max-w-[260px] sm:max-w-md"
+            {/* 2. Direct Registration Link */}
+            <div className="space-y-2 pt-2.5 border-t border-emerald-200/70">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs text-emerald-900 font-bold min-w-0">
+                  <Link2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="shrink-0">رابط استمارة التسجيل المباشر فقط:</span>
+                  <code
+                    dir="ltr"
+                    className="px-2 py-1 rounded-lg bg-white border border-emerald-200 font-mono text-[11px] truncate max-w-[260px] sm:max-w-md"
+                  >
+                    {registrationUrl}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyTextWithBadge('sub_reg_bar', registrationUrl)}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
                 >
-                  {registrationUrl}
-                </code>
+                  {copiedKey === 'sub_reg_bar' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'sub_reg_bar' ? 'تم النسخ!' : 'نسخ التلقائي (حسب الجهاز)'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => copyTextWithBadge('sub_reg_bar', registrationUrl)}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
-              >
-                {copiedKey === 'sub_reg_bar' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedKey === 'sub_reg_bar' ? 'تم النسخ!' : 'نسخ رابط التسجيل'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 pr-6">
+                <span className="text-[11px] font-bold text-emerald-900/80">نسخ بلغة محددة:</span>
+                {(
+                  [
+                    { lang: 'ar' as SupportedLang, label: '🇸🇦 عربي' },
+                    { lang: 'th' as SupportedLang, label: '🇹🇭 تايلاندي' },
+                    { lang: 'en' as SupportedLang, label: '🇬🇧 إنجليزي' },
+                  ] as const
+                ).map((item) => {
+                  const key = `sub_reg_${item.lang}`;
+                  const urlWithLang = buildRegistrationShareUrl(item.lang);
+                  return (
+                    <button
+                      key={item.lang}
+                      type="button"
+                      onClick={() => copyTextWithBadge(key, urlWithLang)}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === key ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3 text-emerald-700" />}
+                      <span>{copiedKey === key ? 'تم النسخ!' : item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. OpenGraph Social Preview Images (Static or Animated GIF) */}
+            <div className="pt-3 border-t border-emerald-200/70 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950">
+                  <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>صور معاينة الروابط في تطبيقات التواصل (LINE / Telegram / WhatsApp — يدعم الصور الثابتة أو GIF متحرك)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSavePortal()}
+                  disabled={busy}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Save className="w-3 h-3" />
+                  <span>{busy ? 'جاري الحفظ...' : 'حفظ صور المعاينة في الشيت'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(
+                  [
+                    {
+                      field: 'accessShareImageUrl' as const,
+                      title: 'صورة معاينة الرابط الموحد (?share=access)',
+                      val: portalData.settings.accessShareImageUrl || '',
+                    },
+                    {
+                      field: 'registerShareImageUrl' as const,
+                      title: 'صورة معاينة استمارة التسجيل (?share=register)',
+                      val: portalData.settings.registerShareImageUrl || '',
+                    },
+                  ] as const
+                ).map((cfg) => {
+                  const resolvedThumb = cfg.val ? getDirectImageUrl(cfg.val) : '';
+                  const isUploadingThis = uploadingShareImgField === cfg.field;
+                  return (
+                    <div
+                      key={cfg.field}
+                      className="bg-white rounded-xl p-3 border border-emerald-200/80 space-y-2"
+                    >
+                      <div className="text-[11px] font-extrabold text-slate-800">{cfg.title}</div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={cfg.val}
+                          onChange={(e) => updateSettings({ [cfg.field]: e.target.value })}
+                          placeholder="https://... (.jpg / .png / .gif)"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                        />
+                        <label className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0">
+                          {isUploadingThis ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isUploadingThis ? 'رفع...' : 'رفع / GIF'}</span>
+                          <input
+                            type="file"
+                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                            disabled={Boolean(uploadingShareImgField)}
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) void handleUploadSharePreviewImage(cfg.field, f);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      {resolvedThumb ? (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <img
+                            src={resolvedThumb}
+                            alt={cfg.title}
+                            referrerPolicy="no-referrer"
+                            className="h-12 w-20 rounded-lg object-cover border border-slate-200 bg-slate-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateSettings({ [cfg.field]: '' })}
+                            className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>مسح</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-500">
+                          في حال تركه فارغاً، ستُستخدم صورة الواجهة الرئيسية تلقائياً عند المشاركة.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -1448,6 +1730,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                     { key: 'stage1_default', label: `المرحلة 1 · القسم الافتراضي (${stageCounts.s1})` },
                     { key: 'stage2_assigned', label: `المرحلة 2 · تم التحويل (${stageCounts.s2})` },
                     { key: 'paused', label: `معلّق / موقوف (${stageCounts.paused})` },
+                    { key: 'similar', label: `بيانات متشابهة (${stageCounts.similar})` },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -1456,7 +1739,11 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                     onClick={() => setStageFilter(tab.key)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
                       stageFilter === tab.key
-                        ? 'bg-slate-900 text-white border-slate-900'
+                        ? tab.key === 'similar'
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-slate-900 text-white border-slate-900'
+                        : tab.key === 'similar' && stageCounts.similar > 0
+                        ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -1508,11 +1795,16 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                     transferProgramMap[sub.registrationId] ||
                     programs.find((p) => p.id !== portalData.settings.stage1DefaultProgramId)?.id ||
                     sub.programId;
+                  const subSimMatches = getMatchesForSubmission(sub);
 
                   return (
                     <div
                       key={`${sub.registrationId}-${sub.rowIndex || sub.submittedAt}`}
-                      className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3.5"
+                      className={`p-4 sm:p-5 rounded-2xl border space-y-3.5 ${
+                        subSimMatches.length > 0
+                          ? 'border-amber-300 bg-amber-50/25'
+                          : 'border-slate-200 bg-slate-50/50'
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
                         <div className="flex flex-wrap items-center gap-2.5">
@@ -1525,6 +1817,11 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                           <span className="text-xs text-slate-500 font-medium">
                             {sub.submittedAt}
                           </span>
+                          {subSimMatches.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold">
+                              ⚠️ تشابه بيانات ({subSimMatches.length})
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
@@ -1544,6 +1841,34 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                           </span>
                         </div>
                       </div>
+
+                      {subSimMatches.length > 0 && (
+                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="space-y-1 text-xs text-amber-950">
+                            <div className="font-extrabold">
+                              تنبيه تشابه بيانات مع مشترك/طلب آخر:
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {subSimMatches.map((m, mi) => (
+                                <span
+                                  key={`${m.targetId}_${mi}`}
+                                  className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[11px] font-bold"
+                                >
+                                  {m.targetName} (ID: {m.targetId}) — {m.reasonLabels.join('، ')}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDismissSubmissionSimilarity(subSimMatches)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>تم الاطلاع (تجاهل التنبيه)</span>
+                          </button>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
                         <div className="lg:col-span-5 space-y-1.5 text-slate-700">
@@ -1764,12 +2089,15 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
 
             <button
               type="button"
-              onClick={loadProgramRequests}
+              onClick={() => {
+                void loadProgramRequests(true);
+                void loadRegistrants();
+              }}
               disabled={loadingProgramRequests}
               className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer self-start md:self-auto"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingProgramRequests ? 'animate-spin' : ''}`} />
-              <span>تحديث من الشيت</span>
+              <span>{loadingProgramRequests ? 'جاري التحديث...' : 'تحديث من الشيت'}</span>
             </button>
           </div>
 
@@ -1874,9 +2202,47 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                         </div>
                         {req.currentProgramId && (
                           <div className="text-[11px] text-slate-500">
-                            القسم الحالي: <span className="font-bold">{req.currentProgramId}</span>
+                            القسم السابق وقت الطلب: <span className="font-bold">{req.currentProgramId}</span>
                           </div>
                         )}
+                        {(() => {
+                          const regNorm = normalizeDigits(req.registrationId);
+                          if (!regNorm || regNorm === 'NEW') {
+                            return (
+                              <div className="text-[11px] text-amber-700 font-bold">
+                                متقدم جديد (لم يُصدر له رقم ID بعد في ID registrants)
+                              </div>
+                            );
+                          }
+                          const liveReg = registrants.find((r) => normalizeDigits(r.id) === regNorm);
+                          if (!liveReg) {
+                            return registrants.length > 0 ? (
+                              <div className="text-[11px] text-rose-700 font-bold">
+                                غير موجود حالياً في قائمة ID registrants
+                              </div>
+                            ) : null;
+                          }
+                          const liveProg = programs.find(
+                            (p) =>
+                              p.id === liveReg.programId ||
+                              p.name.trim().toLowerCase() === String(liveReg.programId || '').trim().toLowerCase()
+                          );
+                          const liveCls = courseClassrooms.find(
+                            (c) =>
+                              c.id === liveReg.classroomId ||
+                              c.name.trim().toLowerCase() === String(liveReg.classroomId || '').trim().toLowerCase()
+                          );
+                          const progLabel = liveProg?.name || liveReg.programId || 'البرنامج الافتراضي';
+                          const clsLabel = liveCls?.name || liveReg.classroomId || 'الفصل الأساسي';
+                          return (
+                            <div className="mt-1 inline-flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span>
+                                مسجّل حالياً في ID registrants: {progLabel} · {clsLabel}
+                              </span>
+                            </div>
+                          );
+                        })()}
                         {(req.source === 'store' || req.paymentMethod || req.phone) && (
                           <div className="text-[11px] text-amber-800 font-bold flex flex-wrap gap-2 pt-1">
                             {req.source === 'store' && <span>وارد من المتجر</span>}
@@ -3510,7 +3876,8 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
           courseClassrooms={courseClassrooms}
           registrants={registrants}
           programRequests={programRequests}
-          onRefreshProgramRequests={loadProgramRequests}
+          loadingProgramRequests={loadingProgramRequests}
+          onRefreshProgramRequests={() => loadProgramRequests(false)}
           onRefreshRegistrants={() => {
             loadRegistrants();
             onRefreshRegistrants?.();
