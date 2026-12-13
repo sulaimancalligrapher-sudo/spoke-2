@@ -2207,6 +2207,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           botUsername={effectiveBotUsername}
           webhookUrl={webhookUrl || ''}
           lang={currentLang}
+          onSelectLang={onSelectLang}
           source="portal"
           onAddToCart={(prod) => addToCartAndOpenStore(prod)}
           onEnrolled={() => {}}

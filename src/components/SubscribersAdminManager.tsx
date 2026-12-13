@@ -1052,6 +1052,45 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
     setBusyRowId(null);
   };
 
+  const handleToggleRequireLocation = async (student: StudentRegistrant) => {
+    const nextRequireLoc = !Boolean(student.requireLocation);
+    const sheetProgLabel = getSheetProgramLabel(student.programId);
+    const sheetClsLabel = getSheetClassroomLabel(student.programId, student.classroomId);
+    setBusyRowId(student.id);
+    setStatusBanner(null);
+    const res = await updateIDRegistrantInSheet(webhookUrl, {
+      originalId: student.id,
+      id: student.id,
+      name: student.name,
+      status: student.status || 'مفعّل',
+      maxDevices: student.maxDevices || 1,
+      requireLocation: nextRequireLoc,
+      programId: sheetProgLabel,
+      classroomId: sheetClsLabel,
+      photoUrl: student.photoUrl || '',
+      handwrittenNameUrl: student.handwrittenNameUrl || '',
+      email: student.email || '',
+      preferredLang: normalizeStudentLang(student.preferredLang),
+    });
+    if (res.success) {
+      setRegistrants((prev) =>
+        prev.map((r) => (r.id === student.id ? { ...r, requireLocation: nextRequireLoc } : r))
+      );
+      setStatusBanner({
+        type: 'success',
+        text: `تم تحديث صلاحية الموقع للمشترك (${student.name}) إلى: ${
+          nextRequireLoc ? 'إجبار تحديد الموقع عند الدخول' : 'الموقع مسموح (اختياري)'
+        }`,
+      });
+    } else {
+      setStatusBanner({
+        type: res.needsScriptUpdate ? 'warning' : 'error',
+        text: res.message,
+      });
+    }
+    setBusyRowId(null);
+  };
+
   const handleChangeMaxDevices = async (student: StudentRegistrant, nextMax: number) => {
     const sheetProgLabel = getSheetProgramLabel(student.programId);
     const sheetClsLabel = getSheetClassroomLabel(student.programId, student.classroomId);
@@ -2361,16 +2400,24 @@ export const SubscribersAdminManager: React.FC<SubscribersAdminManagerProps> = (
                             )}
                           </button>
 
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          <button
+                            type="button"
+                            disabled={busyRowId === student.id}
+                            onClick={() => handleToggleRequireLocation(student)}
+                            title={
                               student.requireLocation
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                                ? 'اضغط لتحويل الموقع إلى اختياري (مسموح)'
+                                : 'اضغط لإجبار المشترك على تحديد الموقع عند الدخول'
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer disabled:opacity-60 ${
+                              student.requireLocation
+                                ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
                             }`}
                           >
                             <MapPin className="w-3 h-3" />
                             <span>{student.requireLocation ? 'الموقع إجباري' : 'الموقع مسموح'}</span>
-                          </span>
+                          </button>
 
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${pCol.pillBg} ${pCol.pillText} ${pCol.pillBorder}`}

@@ -573,39 +573,84 @@ export async function getFastOptionalGeolocation(
 }
 
 export async function requestMandatoryGeolocation(
-  timeoutMs = 8000
-): Promise<{ lat: number | null; lng: number | null }> {
+  timeoutMs = 9000
+): Promise<{
+  lat: number | null;
+  lng: number | null;
+  denialReason?: 'permission_denied' | 'timeout' | 'unavailable' | 'unsupported';
+}> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return { lat: null, lng: null };
+    return { lat: null, lng: null, denialReason: 'unsupported' };
   }
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (coords: { lat: number | null; lng: number | null }) => {
-      if (settled) return;
-      settled = true;
-      resolve(coords);
-    };
-    const timer = window.setTimeout(() => done({ lat: null, lng: null }), timeoutMs);
-    try {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          window.clearTimeout(timer);
-          done({
-            lat: typeof pos.coords?.latitude === 'number' ? pos.coords.latitude : null,
-            lng: typeof pos.coords?.longitude === 'number' ? pos.coords.longitude : null,
-          });
-        },
-        () => {
-          window.clearTimeout(timer);
-          done({ lat: null, lng: null });
-        },
-        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
-      );
-    } catch {
-      window.clearTimeout(timer);
-      done({ lat: null, lng: null });
+
+  try {
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      const perm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+      if (perm.state === 'denied') {
+        return { lat: null, lng: null, denialReason: 'permission_denied' };
+      }
     }
-  });
+  } catch {}
+
+  const attemptGetPosition = (
+    enableHighAccuracy: boolean,
+    waitMs: number,
+    maxAge: number
+  ): Promise<{
+    lat: number | null;
+    lng: number | null;
+    denialReason?: 'permission_denied' | 'timeout' | 'unavailable';
+  }> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const done = (res: {
+        lat: number | null;
+        lng: number | null;
+        denialReason?: 'permission_denied' | 'timeout' | 'unavailable';
+      }) => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
+      const timer = window.setTimeout(() => done({ lat: null, lng: null, denialReason: 'timeout' }), waitMs);
+      try {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            window.clearTimeout(timer);
+            const lat = typeof pos.coords?.latitude === 'number' ? pos.coords.latitude : null;
+            const lng = typeof pos.coords?.longitude === 'number' ? pos.coords.longitude : null;
+            if (lat !== null && lng !== null) {
+              done({ lat, lng });
+            } else {
+              done({ lat: null, lng: null, denialReason: 'unavailable' });
+            }
+          },
+          (err) => {
+            window.clearTimeout(timer);
+            const reason: 'permission_denied' | 'timeout' | 'unavailable' =
+              err?.code === 1 ? 'permission_denied' : err?.code === 3 ? 'timeout' : 'unavailable';
+            done({ lat: null, lng: null, denialReason: reason });
+          },
+          { enableHighAccuracy, timeout: waitMs, maximumAge: maxAge }
+        );
+      } catch {
+        window.clearTimeout(timer);
+        done({ lat: null, lng: null, denialReason: 'unavailable' });
+      }
+    });
+
+  // 1) Try accurate GPS first (~55% of budget)
+  const highAccRes = await attemptGetPosition(true, Math.max(3500, Math.floor(timeoutMs * 0.55)), 30000);
+  if (highAccRes.lat !== null && highAccRes.lng !== null) {
+    return highAccRes;
+  }
+  if (highAccRes.denialReason === 'permission_denied') {
+    return highAccRes;
+  }
+
+  // 2) Fallback to Wi-Fi / cell / network geolocation (critical indoors & on laptops)
+  const lowAccRes = await attemptGetPosition(false, Math.max(3500, Math.floor(timeoutMs * 0.5)), 300000);
+  return lowAccRes;
 }
 
 function parseRegistrantDevicesList(raw: any): { deviceId: string; location?: string; lastLogin?: string }[] {
@@ -1071,6 +1116,24 @@ export async function verifyStudentLogin(
         error: 'تم تعطيل هذا الحساب. يرجى التواصل مع الإدارة.',
       };
     }
+
+    const hasCoords =
+      opts?.lat !== null &&
+      opts?.lat !== undefined &&
+      opts?.lng !== null &&
+      opts?.lng !== undefined &&
+      !Number.isNaN(Number(opts.lat)) &&
+      !Number.isNaN(Number(opts.lng));
+
+    if (matched.requireLocation && !hasCoords) {
+      return {
+        success: false,
+        errorCode: 'LOCATION_REQUIRED',
+        error:
+          'هذا الحساب يتطلب تفعيل وتحديد الموقع الجغرافي (Location) للدخول. يرجى السماح بصلاحية الموقع والمحاولة مرة أخرى.',
+      };
+    }
+
     return { success: true, student: matched };
   }
 

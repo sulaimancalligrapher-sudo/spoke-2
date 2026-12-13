@@ -148,6 +148,9 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [locationBlockedInfo, setLocationBlockedInfo] = useState<{
+    reason?: 'permission_denied' | 'timeout' | 'unavailable' | 'unsupported';
+  } | null>(null);
 
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [scannerStarting, setScannerStarting] = useState(false);
@@ -195,9 +198,14 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
 
   if (!isOpen) return null;
 
-  const performLoginVerification = async (enteredName: string, enteredId: string) => {
+  const performLoginVerification = async (
+    enteredName: string,
+    enteredId: string,
+    forceMandatoryGeoFirst = false
+  ) => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setLocationBlockedInfo(null);
     setLoading(true);
     try {
       let cleanName = enteredName.trim();
@@ -223,7 +231,33 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
       }
 
       const deviceId = getOrCreateDeviceId();
-      const geo = await getFastOptionalGeolocation(800);
+      let geo: { lat: number | null; lng: number | null };
+
+      if (forceMandatoryGeoFirst) {
+        const mandatoryFirst = await requestMandatoryGeolocation(9500);
+        if (mandatoryFirst.lat === null || mandatoryFirst.lng === null) {
+          const reason = mandatoryFirst.denialReason || 'unavailable';
+          setLocationBlockedInfo({ reason });
+          setErrorMsg(
+            reason === 'permission_denied'
+              ? currentLang === 'th'
+                ? 'เบราว์เซอร์บล็อกสิทธิ์ตำแหน่งที่ตั้ง กรุณาอนุญาตการเข้าถึงตำแหน่งในการตั้งค่าเบราว์เซอร์ (หรือเปิดลิงก์ใน Chrome/Safari)'
+                : currentLang === 'en'
+                ? 'Location permission is blocked in your browser. Please allow Location access in site settings (or open in Chrome/Safari).'
+                : 'صلاحية الموقع الجغرافي محظورة في المتصفح. يرجى السماح بصلاحية الموقع من إعدادات المتصفح (أو فتح الرابط في Chrome / Safari).'
+              : currentLang === 'th'
+              ? 'ไม่สามารถระบุตำแหน่ง GPS ได้ กรุณาเปิดบริการตำแหน่งบนอุปกรณ์แล้วลองอีกครั้ง'
+              : currentLang === 'en'
+              ? 'Could not detect your location. Please enable Location/GPS on your device and try again.'
+              : 'تعذر التقاط موقعك الجغرافي حالياً. تأكد من تفعيل خدمة الموقع (GPS) في جهازك ثم أعد المحاولة.'
+          );
+          return;
+        }
+        geo = { lat: mandatoryFirst.lat, lng: mandatoryFirst.lng };
+      } else {
+        geo = await getFastOptionalGeolocation(800);
+      }
+
       let result = await verifyStudentLogin(webhookUrl, cleanName, cleanId, {
         deviceId,
         lat: geo.lat,
@@ -231,17 +265,43 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
       });
 
       if (!result.success && result.errorCode === 'LOCATION_REQUIRED') {
-        const mandatoryGeo = await requestMandatoryGeolocation(8000);
+        const mandatoryGeo = await requestMandatoryGeolocation(9500);
         if (mandatoryGeo.lat !== null && mandatoryGeo.lng !== null) {
           result = await verifyStudentLogin(webhookUrl, cleanName, cleanId, {
             deviceId,
             lat: mandatoryGeo.lat,
             lng: mandatoryGeo.lng,
           });
+        } else {
+          setLocationBlockedInfo({ reason: mandatoryGeo.denialReason });
+          if (mandatoryGeo.denialReason === 'permission_denied') {
+            result = {
+              success: false,
+              errorCode: 'LOCATION_REQUIRED',
+              error:
+                currentLang === 'th'
+                  ? 'บัญชีนี้จำเป็นต้องระบุตำแหน่งที่ตั้ง แต่สิทธิ์ถูกปฏิเสธ กรุณาเปิดสิทธิ์ตำแหน่งในตั้งค่าเว็บไซต์หรือเปิดผ่าน Chrome/Safari'
+                  : currentLang === 'en'
+                  ? 'Location is mandatory for this account, but access was denied. Enable Location in browser site settings or open in Chrome/Safari.'
+                  : 'تحديد الموقع إجباري لهذا الحساب، لكن المتصفح رفض الصلاحية. يرجى تفعيل «الموقع / Location» من أيقونة القفل بجانب الرابط أو فتح الصفحة في Chrome / Safari.',
+            };
+          } else {
+            result = {
+              success: false,
+              errorCode: 'LOCATION_REQUIRED',
+              error:
+                currentLang === 'th'
+                  ? 'บัญชีนี้จำเป็นต้องระบุตำแหน่งที่ตั้ง กรุณาเปิด GPS/Location แล้วกดปุ่มลองอีกครั้ง'
+                  : currentLang === 'en'
+                  ? 'Location is mandatory for this account. Please turn on device Location/GPS and click Retry.'
+                  : 'تحديد الموقع إجباري لهذا الحساب. يرجى تشغيل خدمة الموقع (GPS) في جهازك ثم الضغط على زر إعادة المحاولة أدناه.',
+            };
+          }
         }
       }
 
       if (result.success && result.student) {
+        setLocationBlockedInfo(null);
         setSuccessMsg(`أهلاً بك يا ${result.student.name}! تم التحقق من ورقة ID registrants بنجاح.`);
         setTimeout(() => {
           onLoginSuccess(result.student!);
@@ -393,9 +453,37 @@ export const StudentLoginModal: React.FC<StudentLoginModalProps> = ({
         <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
           {/* Error Banner */}
           {errorMsg && (
-            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl text-xs flex items-start gap-2 animate-in fade-in duration-150">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div className="flex-1 leading-relaxed">{errorMsg}</div>
+            <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-900 rounded-2xl text-xs space-y-2.5 animate-in fade-in duration-150">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="flex-1 leading-relaxed font-semibold">{errorMsg}</div>
+              </div>
+              {locationBlockedInfo && (
+                <div className="pt-1 border-t border-rose-200/80 space-y-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => performLoginVerification(studentName, studentId, true)}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>
+                      {currentLang === 'th'
+                        ? 'อนุญาตตำแหน่งที่ตั้งและลองเข้าสู่ระบบอีกครั้ง'
+                        : currentLang === 'en'
+                        ? 'Allow Location & Retry Login'
+                        : 'تفعيل الموقع وإعادة محاولة الدخول'}
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-rose-800/90 leading-relaxed">
+                    {currentLang === 'th'
+                      ? 'คำแนะนำ: หากเปิดลิงก์จาก LINE/Telegram ให้กดเปิดในเบราว์เซอร์ Chrome หรือ Safari เพื่อให้ขอตำแหน่งที่ตั้งได้'
+                      : currentLang === 'en'
+                      ? 'Tip: If you opened this inside LINE/WhatsApp/Telegram, tap Open in Chrome or Safari so location prompt works.'
+                      : 'ملاحظة: إذا فتحت الرابط من داخل تطبيق LINE أو واتساب أو تيليغرام، افتحه في Chrome أو Safari لتظهر نافذة السماح بالموقع.'}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

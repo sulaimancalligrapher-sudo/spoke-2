@@ -1671,25 +1671,101 @@ export default function App() {
                 setStudentCorrections(corrs);
               })
               .catch(() => {});
-            // Silent refresh of student profile (programId / status / name) from ID registrants
+            // Silent refresh of student profile (programId / status / name / requireLocation) from ID registrants
             fetchIDRegistrants(activeConfig.webhookUrl)
-              .then((regs) => {
+              .then(async (regs) => {
                 const match = regs.find(
                   (r) => normalizeDigits(r.id) === normalizeDigits(parsed.id)
                 );
+                if (!match) return;
+
+                const rawMatchStatus = String(match.status || '').trim().toLowerCase();
                 if (
-                  match &&
-                  (match.programId !== parsed.programId ||
-                    match.classroomId !== parsed.classroomId ||
-                    match.name !== parsed.name ||
-                    match.status !== parsed.status ||
-                    match.photoUrl !== parsed.photoUrl ||
-                    match.handwrittenNameUrl !== parsed.handwrittenNameUrl)
+                  rawMatchStatus === 'معطل' ||
+                  rawMatchStatus === 'معطّل' ||
+                  rawMatchStatus === 'لا' ||
+                  rawMatchStatus === 'no' ||
+                  rawMatchStatus === 'false' ||
+                  rawMatchStatus === 'disabled'
+                ) {
+                  setCurrentStudent(null);
+                  try {
+                    localStorage.removeItem(STORAGE_KEY_STUDENT);
+                  } catch {}
+                  setLoginModalPrefill({
+                    name: match.name || parsed.name,
+                    id: match.id || parsed.id,
+                    error: 'تم تعطيل هذا الحساب. يرجى التواصل مع الإدارة.',
+                  });
+                  setIsLoginModalOpen(true);
+                  return;
+                }
+
+                // Enforce mandatory geolocation on restored sessions too
+                if (match.requireLocation) {
+                  const sessionVerifiedKey = `faseeh_loc_ok_${normalizeDigits(match.id)}`;
+                  let alreadyVerifiedThisTab = false;
+                  try {
+                    alreadyVerifiedThisTab = sessionStorage.getItem(sessionVerifiedKey) === '1';
+                  } catch {}
+
+                  if (!parsed.requireLocation || !alreadyVerifiedThisTab) {
+                    const deviceId = getOrCreateDeviceId();
+                    let geo = await getFastOptionalGeolocation(1500);
+                    if (geo.lat === null || geo.lng === null) {
+                      const mandatory = await requestMandatoryGeolocation(7000);
+                      geo = { lat: mandatory.lat, lng: mandatory.lng };
+                    }
+                    if (geo.lat !== null && geo.lng !== null) {
+                      const recheck = await verifyStudentLogin(
+                        activeConfig.webhookUrl,
+                        match.name,
+                        match.id,
+                        { deviceId, lat: geo.lat, lng: geo.lng }
+                      );
+                      if (recheck.success && recheck.student) {
+                        try {
+                          sessionStorage.setItem(sessionVerifiedKey, '1');
+                        } catch {}
+                        setCurrentStudent(recheck.student);
+                        try {
+                          localStorage.setItem(STORAGE_KEY_STUDENT, JSON.stringify(recheck.student));
+                        } catch {}
+                        return;
+                      }
+                    }
+
+                    // Mandatory location could not be verified -> require fresh login with location prompt
+                    setCurrentStudent(null);
+                    try {
+                      localStorage.removeItem(STORAGE_KEY_STUDENT);
+                      sessionStorage.removeItem(sessionVerifiedKey);
+                    } catch {}
+                    setLoginModalPrefill({
+                      name: match.name || parsed.name,
+                      id: match.id || parsed.id,
+                      error:
+                        'تحديد الموقع الجغرافي إجباري لحسابك. يرجى السماح بصلاحية الموقع وإعادة الدخول.',
+                    });
+                    setIsLoginModalOpen(true);
+                    return;
+                  }
+                }
+
+                if (
+                  match.programId !== parsed.programId ||
+                  match.classroomId !== parsed.classroomId ||
+                  match.name !== parsed.name ||
+                  match.status !== parsed.status ||
+                  Boolean(match.requireLocation) !== Boolean(parsed.requireLocation) ||
+                  match.photoUrl !== parsed.photoUrl ||
+                  match.handwrittenNameUrl !== parsed.handwrittenNameUrl
                 ) {
                   const updated = {
                     ...parsed,
                     name: match.name || parsed.name,
                     status: match.status || parsed.status,
+                    requireLocation: Boolean(match.requireLocation),
                     programId: match.programId,
                     classroomId: match.classroomId,
                     photoUrl: match.photoUrl,
@@ -1790,7 +1866,7 @@ export default function App() {
               });
 
               if (!check.success && check.errorCode === 'LOCATION_REQUIRED') {
-                const mandatoryGeo = await requestMandatoryGeolocation(8000);
+                const mandatoryGeo = await requestMandatoryGeolocation(9500);
                 if (mandatoryGeo.lat !== null && mandatoryGeo.lng !== null) {
                   check = await verifyStudentLogin(activeConfig.webhookUrl, finalName, urlId, {
                     deviceId,
@@ -1802,14 +1878,22 @@ export default function App() {
                     name: finalName,
                     id: urlId,
                     error:
-                      check.error ||
-                      'تحديد الموقع الجغرافي إجباري لحسابك. يرجى السماح بالوصول للموقع ثم المتابعة.',
+                      mandatoryGeo.denialReason === 'permission_denied'
+                        ? 'تحديد الموقع إجباري لحسابك، لكن صلاحية الموقع محظورة في المتصفح. يرجى السماح بالموقع أو فتح الرابط في Chrome/Safari.'
+                        : check.error ||
+                          'تحديد الموقع الجغرافي إجباري لحسابك. يرجى السماح بالوصول للموقع ثم المتابعة.',
                   });
+                  setIsLoginModalOpen(true);
                   return;
                 }
               }
 
               if (check.success && check.student) {
+                try {
+                  if (check.student.requireLocation) {
+                    sessionStorage.setItem(`faseeh_loc_ok_${normalizeDigits(check.student.id)}`, '1');
+                  }
+                } catch {}
                 setCurrentStudent(check.student);
                 setLoginModalPrefill({ name: '', id: '', error: null });
                 try {
@@ -1859,6 +1943,7 @@ export default function App() {
                   id: urlId,
                   error: check.error,
                 });
+                setIsLoginModalOpen(true);
                 setSyncNotice(check.error);
               }
             } else if (urlId || urlName) {
@@ -1912,6 +1997,9 @@ export default function App() {
     setIsRegistrationModalOpen(false);
     setIsPortalPreview(false);
     try {
+      if (student.requireLocation) {
+        sessionStorage.setItem(`faseeh_loc_ok_${normalizeDigits(student.id)}`, '1');
+      }
       localStorage.setItem(STORAGE_KEY_STUDENT, JSON.stringify(student));
     } catch (e) {}
     setSettings((prev) => ({ ...prev, studentName: student.name }));
@@ -3503,6 +3591,7 @@ export default function App() {
             botUsername={portalData.settings.telegramBotUsername || getSavedPortalBotUsername()}
             webhookUrl={sheetsConfig.webhookUrl}
             lang={currentLang}
+            onSelectLang={handleSelectLang}
             source="portal"
             onAddToCart={(prod) => {
               if (prod.stock <= 0) return;

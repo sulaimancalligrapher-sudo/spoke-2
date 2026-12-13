@@ -517,6 +517,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           botUsername={botUsername}
           webhookUrl={webhookUrl}
           lang={activeLang}
+          onSelectLang={handleChangeLang}
           source="store"
           onAddToCart={(prod) => handleAddToCart(prod)}
           onEnrolled={handleProgramEnrolled}

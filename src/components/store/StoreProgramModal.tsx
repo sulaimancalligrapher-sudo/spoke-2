@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -41,6 +41,7 @@ interface StoreProgramModalProps {
   botUsername?: string;
   webhookUrl: string;
   lang?: SupportedLang;
+  onSelectLang?: (lang: SupportedLang) => void;
   source?: 'portal' | 'store';
   onAddToCart: (product: StoreProduct) => void;
   onEnrolled: (programId: string) => void;
@@ -54,13 +55,23 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
   recommendedProducts,
   botUsername,
   webhookUrl,
-  lang = 'ar',
+  lang: propLang = 'ar',
+  onSelectLang,
   source = 'portal',
   onAddToCart,
   onEnrolled,
   onOpenStage1Onboarding,
   onClose,
 }) => {
+  const [localLang, setLocalLang] = useState<SupportedLang>(propLang);
+  useEffect(() => {
+    setLocalLang(propLang);
+  }, [propLang]);
+  const lang: SupportedLang = onSelectLang ? propLang : localLang;
+  const handleChangeLang = (nextLang: SupportedLang) => {
+    setLocalLang(nextLang);
+    onSelectLang?.(nextLang);
+  };
   const tUi = (key: string) => getStoreUiText(settings, key, lang);
 
   const formatLabels: Record<StoreTrainingFormat, string> = {
@@ -105,7 +116,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const programShareUrl = buildProgramShareUrl(program);
+  const programShareUrl = buildProgramShareUrl(program, lang);
 
   const handleCopyShareLink = () => {
     if (!programShareUrl) return;
@@ -483,8 +494,35 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className={`absolute top-4 ${lang === 'ar' ? 'left-4' : 'right-4'} z-10 flex items-center gap-1.5`}
+          className={`absolute top-4 ${lang === 'ar' ? 'left-4' : 'right-4'} z-10 flex items-center gap-1.5 flex-wrap`}
         >
+          <div
+            className="inline-flex items-center rounded-xl border border-slate-200 bg-white/95 p-0.5 shadow-xs"
+            role="group"
+            aria-label="Language"
+          >
+            {(
+              [
+                { code: 'ar', label: 'عربي' },
+                { code: 'th', label: 'ไทย' },
+                { code: 'en', label: 'EN' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.code}
+                type="button"
+                onClick={() => handleChangeLang(item.code)}
+                className={`px-2 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                  lang === item.code
+                    ? 'bg-emerald-800 text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
           {programShareUrl && (
             <button
               type="button"
@@ -531,7 +569,11 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-12">
           {/* Info Column */}
-          <div className="md:col-span-6 bg-slate-50 p-6 space-y-5 border-b md:border-b-0 md:border-l border-slate-200 max-h-[86dvh] overflow-y-auto">
+          <div
+            className={`md:col-span-6 bg-slate-50 p-6 pt-16 md:pt-6 space-y-5 border-b md:border-b-0 ${
+              lang === 'ar' ? 'md:border-l' : 'md:border-r'
+            } border-slate-200 max-h-[86dvh] overflow-y-auto`}
+          >
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
               <StoreImage src={program.mediaUrl} alt={progTitle} aspectClass="aspect-[16/10]" />
             </div>
@@ -658,7 +700,7 @@ export const StoreProgramModal: React.FC<StoreProgramModalProps> = ({
           </div>
 
           {/* Enrollment Form / Announcement / Status Column */}
-          <div className="md:col-span-6 p-6 md:p-7 flex flex-col justify-center space-y-4">
+          <div className="md:col-span-6 p-6 md:p-7 md:pt-16 flex flex-col justify-center space-y-4">
             {isAnnouncement ? (
               <div className="space-y-4 py-3">
                 <div
