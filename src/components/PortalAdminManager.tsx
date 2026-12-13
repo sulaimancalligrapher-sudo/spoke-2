@@ -101,6 +101,7 @@ interface PortalAdminManagerProps {
   onUpdateStoreData?: (next: StorePublicData) => void;
   onOpenStorePreview?: () => void;
   geminiApiKey?: string;
+  quickFocusSection?: 'programRequests' | 'submissions';
 }
 
 const QUESTION_TYPE_LABELS: Record<RegistrationQuestionType, string> = {
@@ -155,10 +156,11 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   onUpdateStoreData,
   onOpenStorePreview,
   geminiApiKey,
+  quickFocusSection,
 }) => {
   const [subTab, setSubTab] = useState<
     'submissions' | 'programRequests' | 'content' | 'translations' | 'questions' | 'store'
-  >('submissions');
+  >(quickFocusSection || 'submissions');
   const [localStoreFallback, setLocalStoreFallback] = useState<StorePublicData>(() =>
     getLocalStoreData()
   );
@@ -1211,8 +1213,10 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   const accessUrl = buildAccessShareUrl();
 
   return (
-    <div className="space-y-5 font-cairo">
-      {/* Section Header */}
+    <div className="space-y-4 font-cairo">
+      {/* Section Header & Sub-Tabs (hidden in focused quick-control mode) */}
+      {!quickFocusSection && (
+      <>
       <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
@@ -1357,6 +1361,8 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
           <span>المتجر وتسويق البرامج</span>
         </button>
       </div>
+      </>
+      )}
 
       {/* Feedback Banner */}
       {banner && (
@@ -1390,6 +1396,8 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
          ================================================================ */}
       {subTab === 'submissions' && (
         <div className="space-y-5">
+          {quickFocusSection !== 'submissions' && (
+          <>
           {/* Standalone Unified Access & Direct Registration Link Bar + Language Links + OG Preview Images */}
           <div className="bg-emerald-50/70 rounded-2xl p-3.5 sm:p-4 border border-emerald-200 space-y-3">
             {/* 1. Unified Access Link */}
@@ -1834,6 +1842,8 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
               </div>
             </div>
           </div>
+          </>
+          )}
 
           {/* Submissions List */}
           <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-4">

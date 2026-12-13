@@ -1595,6 +1595,7 @@ export interface PdfSettingsAdminPanelProps {
   homeLogoUrl?: string;
   platformTitle?: string;
   translations?: TranslationItem[];
+  quickCertificatesMode?: boolean;
 }
 
 type PdfAdminSubTab = 'access' | 'report' | 'certificate' | 'batch_email';
@@ -1648,11 +1649,14 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
   homeLogoUrl,
   platformTitle,
   translations = [],
+  quickCertificatesMode = false,
 }) => {
   const [draft, setDraft] = useState<PdfReportSettings>(() =>
     normalizePdfReportSettings(settings || DEFAULT_PDF_REPORT_SETTINGS)
   );
-  const [subTab, setSubTab] = useState<PdfAdminSubTab>('access');
+  const [subTab, setSubTab] = useState<PdfAdminSubTab>(
+    quickCertificatesMode ? 'batch_email' : 'access'
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{
@@ -2809,30 +2813,50 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
         )}
 
         {/* Sub-tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+        <div
+          className={`grid gap-2 pt-1 ${
+            quickCertificatesMode ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
+          }`}
+        >
+          {!quickCertificatesMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubTab('access')}
+                className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                  subTab === 'access'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <Shield className="w-4 h-4" />
+                <span>الصلاحيات والإتاحة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('report')}
+                className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                  subTab === 'report'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <Sliders className="w-4 h-4" />
+                <span>تصميم التقرير (A4)</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={() => setSubTab('access')}
+            onClick={() => setSubTab('batch_email')}
             className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-              subTab === 'access'
-                ? 'bg-indigo-600 text-white shadow-sm'
+              subTab === 'batch_email'
+                ? 'bg-sky-600 text-white shadow-sm'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            <Shield className="w-4 h-4" />
-            <span>الصلاحيات والإتاحة</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('report')}
-            className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-              subTab === 'report'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Sliders className="w-4 h-4" />
-            <span>تصميم التقرير (A4)</span>
+            <Mail className="w-4 h-4" />
+            <span>إصدار الفصول والإيميل</span>
           </button>
           <button
             type="button"
@@ -2845,18 +2869,6 @@ export const PdfSettingsAdminPanel: React.FC<PdfSettingsAdminPanelProps> = ({
           >
             <Award className="w-4 h-4" />
             <span>مصمم الشهادات</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('batch_email')}
-            className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-              subTab === 'batch_email'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Mail className="w-4 h-4" />
-            <span>إصدار الفصول والإيميل</span>
           </button>
         </div>
       </div>

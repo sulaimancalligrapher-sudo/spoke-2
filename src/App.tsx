@@ -65,6 +65,7 @@ import { StoreProgramModal } from './components/store/StoreProgramModal';
 import { MarkingWorkspace } from './components/marking/MarkingWorkspace';
 import { StudentCorrectionsModal } from './components/marking/StudentCorrectionsModal';
 import { StudentBagDownloadPortal } from './components/StudentBagDownloadPortal';
+import { LiveQuickControlView } from './components/LiveQuickControlView';
 import { fetchStudentMarkingCorrections } from './utils/markingSheets';
 import {
   fetchPortalDataFromSheets,
@@ -235,6 +236,8 @@ import {
   Building2,
   Archive,
   ClipboardCheck,
+  LayoutGrid,
+  ShieldCheck,
 } from 'lucide-react';
 
 const STORAGE_KEY_HISTORY = 'faseeh_pronunciation_history_v1';
@@ -265,8 +268,10 @@ export default function App() {
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [streak, setStreak] = useState(0);
 
-  // Separate Admin View routing (supports URL: #control / #admin)
+  // Separate Admin View routing (supports URL: #control / #admin and isolated ?live=control)
   const [isAdminView, setIsAdminView] = useState(false);
+  const [isLiveQuickControlView, setIsLiveQuickControlView] = useState(false);
+  const pendingAdminDestRef = useRef<'full' | 'live'>('full');
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('faseeh_admin_auth') === 'true';
@@ -1118,6 +1123,7 @@ export default function App() {
       if (isBagRoute) {
         setMarkingRouteMode(false);
         setIsAdminView(false);
+        setIsLiveQuickControlView(false);
         setStoreRouteMode('none');
         return;
       }
@@ -1132,9 +1138,31 @@ export default function App() {
 
       if (isMarkingRoute) {
         setIsAdminView(false);
+        setIsLiveQuickControlView(false);
         setStoreRouteMode('none');
         return;
       }
+
+      const isLiveQuickRoute =
+        (searchParams.get('live') || '').trim().toLowerCase() === 'control' ||
+        hash.toLowerCase() === '#live-control';
+
+      if (isLiveQuickRoute) {
+        setStoreRouteMode('none');
+        setIsAdminView(false);
+        setIsPortalPreview(false);
+        setIsLiveQuickControlView(true);
+        const authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
+        if (authed) {
+          setIsAdminAuthenticated(true);
+        } else {
+          pendingAdminDestRef.current = 'live';
+          setShowAdminLoginModal(true);
+        }
+        return;
+      }
+
+      setIsLiveQuickControlView(false);
 
       const langQueryParam = (searchParams.get('lang') || '').trim().toLowerCase();
       if (langQueryParam === 'ar' || langQueryParam === 'th' || langQueryParam === 'en') {
@@ -1149,6 +1177,7 @@ export default function App() {
           setIsAdminView(true);
           setIsPortalPreview(false);
         } else {
+          pendingAdminDestRef.current = 'full';
           setIsAdminView(false);
           setShowAdminLoginModal(true);
         }
@@ -2921,6 +2950,7 @@ export default function App() {
   const handleOpenAdmin = (
     targetTab: 'lessons' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video' | 'marking' | 'schedule' | 'subscribers' | 'archive' | 'telegram' | 'email' | 'homeContent' | 'portal' | 'pdf' | 'submissions' | 'sheets' | 'translations' | 'translations2' | 'translations3' | 'translations4' | 'translations5' = 'lessons'
   ) => {
+    pendingAdminDestRef.current = 'full';
     setAdminInitialTab(targetTab);
     let sessionAuthed = false;
     try {
@@ -2929,6 +2959,7 @@ export default function App() {
     if (isAdminAuthenticated || sessionAuthed) {
       if (!isAdminAuthenticated) setIsAdminAuthenticated(true);
       setStoreRouteMode('none');
+      setIsLiveQuickControlView(false);
       setIsAdminView(true);
       setIsPortalPreview(false);
     } else {
@@ -2943,8 +2974,15 @@ export default function App() {
     } catch {}
     setShowAdminLoginModal(false);
     setStoreRouteMode('none');
-    setIsAdminView(true);
     setIsPortalPreview(false);
+    if (pendingAdminDestRef.current === 'live' || isLiveQuickControlView) {
+      pendingAdminDestRef.current = 'full';
+      setIsLiveQuickControlView(true);
+      setIsAdminView(false);
+    } else {
+      setIsLiveQuickControlView(false);
+      setIsAdminView(true);
+    }
   };
 
   const handleAdminLogout = () => {
@@ -2952,10 +2990,12 @@ export default function App() {
     try {
       sessionStorage.removeItem('faseeh_admin_auth');
     } catch {}
+    setIsLiveQuickControlView(false);
     setIsAdminView(false);
   };
 
   const handleBackToStudent = () => {
+    setIsLiveQuickControlView(false);
     setIsAdminView(false);
   };
 
@@ -2964,7 +3004,7 @@ export default function App() {
   // ==========================================================
   type AppNavSnapshot = {
     __faseehNav: true;
-    screen: 'portal' | 'store' | 'orders' | 'landing' | 'practice' | 'admin' | 'marking';
+    screen: 'portal' | 'store' | 'orders' | 'landing' | 'practice' | 'admin' | 'live-control' | 'marking';
     appMode: 'pronunciation' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video';
     adminTab: typeof adminInitialTab;
     isPortalPreview: boolean;
@@ -2980,6 +3020,15 @@ export default function App() {
         adminTab: adminInitialTab,
         isPortalPreview: false,
         markingSubKey,
+      };
+    }
+    if (isLiveQuickControlView) {
+      return {
+        __faseehNav: true,
+        screen: 'live-control',
+        appMode,
+        adminTab: adminInitialTab,
+        isPortalPreview: false,
       };
     }
     if (isAdminView) {
@@ -3015,6 +3064,7 @@ export default function App() {
   }, [
     markingRouteMode,
     markingSubKey,
+    isLiveQuickControlView,
     isAdminView,
     adminInitialTab,
     currentStudent,
@@ -3031,6 +3081,14 @@ export default function App() {
   const getUrlForNavSnapshot = (snap: AppNavSnapshot): string => {
     try {
       const u = new URL(window.location.href);
+      if (snap.screen === 'live-control') {
+        u.searchParams.set('live', 'control');
+        u.hash = '';
+        return `${u.pathname}${u.search}`;
+      }
+      if (u.searchParams.get('live')?.toLowerCase() === 'control') {
+        u.searchParams.delete('live');
+      }
       if (snap.screen === 'marking') {
         u.searchParams.set('page', 'marking');
         if (snap.markingSubKey) u.searchParams.set('sub', snap.markingSubKey);
@@ -3110,12 +3168,34 @@ export default function App() {
         setMarkingRouteMode(true);
         setMarkingSubKey(snap.markingSubKey);
         setIsAdminView(false);
+        setIsLiveQuickControlView(false);
         setStoreRouteMode('none');
         setIsPortalPreview(false);
         return;
       }
 
       setMarkingRouteMode(false);
+      if (snap.screen === 'live-control') {
+        let authed = isAdminAuthenticated;
+        if (!authed) {
+          try {
+            authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
+          } catch {}
+        }
+        setStoreRouteMode('none');
+        setIsAdminView(false);
+        setIsPortalPreview(false);
+        setIsLiveQuickControlView(true);
+        if (!authed) {
+          pendingAdminDestRef.current = 'live';
+          setShowAdminLoginModal(true);
+        } else {
+          setIsAdminAuthenticated(true);
+        }
+        return;
+      }
+
+      setIsLiveQuickControlView(false);
       if (snap.screen === 'admin') {
         let authed = isAdminAuthenticated;
         if (!authed) {
@@ -3129,6 +3209,7 @@ export default function App() {
           setIsAdminView(true);
           setIsPortalPreview(false);
         } else {
+          pendingAdminDestRef.current = 'full';
           setIsAdminView(false);
           setShowAdminLoginModal(true);
         }
@@ -3195,6 +3276,117 @@ export default function App() {
           setMarkingSubKey(undefined);
           handleOpenAdmin('marking');
         }}
+      />
+    );
+  }
+
+  // IF ISOLATED QUICK CONTROL VIEW IS ACTIVE (?live=control)
+  if (isLiveQuickControlView) {
+    if (!isAdminAuthenticated) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-screen bg-slate-50 text-slate-900 font-cairo flex flex-col items-center justify-center p-6"
+        >
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 sm:p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-extrabold text-slate-900">
+                شاشة التحكم السريع اليومي
+              </h1>
+              <p className="text-xs text-slate-500">
+                يرجى تسجيل الدخول ببيانات الإدارة المعتمدة من ورقة «الرئيسية» للمتابعة.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  pendingAdminDestRef.current = 'live';
+                  setShowAdminLoginModal(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>تسجيل دخول الإدارة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsLiveQuickControlView(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                العودة للموقع
+              </button>
+            </div>
+          </div>
+
+          <AdminLoginModal
+            isOpen={showAdminLoginModal}
+            onClose={() => setShowAdminLoginModal(false)}
+            onLoginSuccess={handleAdminLoginSuccess}
+            adminUsers={homeConfig?.adminUsers}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <LiveQuickControlView
+        sheetsConfig={sheetsConfig}
+        onRefreshFromSheets={handleRefreshAllFromSheets}
+        onBackToApp={handleBackToStudent}
+        onSwitchToFullAdmin={() => {
+          setIsLiveQuickControlView(false);
+          handleOpenAdmin('lessons');
+        }}
+        onLogout={handleAdminLogout}
+        curriculum={curriculum}
+        subjects={allSubjects}
+        matchingSubjects={matchingSubjects}
+        dictationSubjects={dictationSubjects}
+        writingTemplates={writingTemplates}
+        catchSubjects={catchSubjects}
+        videoLessons={videoLessons}
+        courseSchedule={courseSchedule}
+        onUpdateCourseSchedule={(next) => {
+          setCourseSchedule(next);
+          saveLocalCourseSchedule(next);
+        }}
+        onOpenSchedulePreview={(progId, clsId, customPlanId) => {
+          setSchedulePreviewProgramId(progId);
+          setSchedulePreviewClassroomId(clsId || '');
+          setSchedulePreviewCustomPlanId(customPlanId || '');
+          handleBackToStudent();
+          setIsScheduleModalOpen(true);
+        }}
+        portalData={portalData}
+        onUpdatePortalData={(next) => {
+          setPortalData(next);
+          saveLocalPortalData(next);
+        }}
+        registrationQuestions={registrationQuestions}
+        onUpdateRegistrationQuestions={(next) => {
+          setRegistrationQuestions(next);
+          saveLocalRegistrationQuestions(next);
+        }}
+        storeData={storeData}
+        onUpdateStoreData={(next) => {
+          setStoreData(next);
+          saveLocalStoreData(next);
+        }}
+        pdfSettings={pdfSettings}
+        onUpdatePdfSettings={(next) => {
+          setPdfSettings(next);
+          saveLocalPdfReportSettings(next);
+        }}
+        adminUsers={homeConfig?.adminUsers}
+        liveBroadcastAttendance={liveBroadcastAttendance}
+        translations={translations}
+        platformTitle={homeConfig?.title}
+        homeLogoUrl={homeConfig?.logoUrl}
+        geminiApiKey={settings.geminiApiKey}
       />
     );
   }

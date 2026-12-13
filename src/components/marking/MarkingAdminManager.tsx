@@ -61,6 +61,7 @@ interface MarkingAdminManagerProps {
   adminUsers?: AdminUserRecord[];
   platformTitle?: string;
   homeLogoUrl?: string;
+  quickWorkspaceOnly?: boolean;
 }
 
 export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
@@ -72,6 +73,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
   adminUsers = [],
   platformTitle,
   homeLogoUrl,
+  quickWorkspaceOnly = false,
 }) => {
   const [subTab, setSubTab] = useState<'workspace' | 'settings' | 'media'>('workspace');
   const [config, setConfig] = useState<MarkingConfig>(() => getLocalMarkingConfig());
@@ -348,8 +350,36 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
   };
 
   return (
-    <div className="space-y-5 font-cairo text-right">
+    <div className="space-y-4 font-cairo text-right">
       {/* Sub-navigation & Standalone Link Banner */}
+      {quickWorkspaceOnly ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSubTab('workspace')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              subTab === 'workspace'
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <PenTool className="w-3.5 h-3.5" />
+            <span>استوديو التصحيح</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('media')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              subTab === 'media'
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>ملفات Drive و Cloudinary</span>
+          </button>
+        </div>
+      ) : (
       <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -453,6 +483,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* SUBTAB 1: WORKSPACE */}
       {subTab === 'workspace' && (

@@ -97,6 +97,7 @@ interface StoreAdminManagerProps {
   webhookUrl: string;
   geminiApiKey?: string;
   onOpenStorePreview?: () => void;
+  quickFocusOrdersOnly?: boolean;
 }
 
 type StoreAdminTab =
@@ -138,8 +139,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   webhookUrl,
   geminiApiKey,
   onOpenStorePreview,
+  quickFocusOrdersOnly = false,
 }) => {
-  const [tab, setTab] = useState<StoreAdminTab>('overview');
+  const [tab, setTab] = useState<StoreAdminTab>(quickFocusOrdersOnly ? 'orders' : 'overview');
   const [busy, setBusy] = useState(false);
   const [refreshingProgramReqs, setRefreshingProgramReqs] = useState(false);
   const [banner, setBanner] = useState<{ success: boolean; text: string } | null>(null);
@@ -878,8 +880,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   ];
 
   return (
-    <div className="space-y-5">
-      {/* Header Toolbar */}
+    <div className="space-y-4">
+      {/* Header Toolbar & Sub-navigation (hidden in Quick-Control orders-only mode) */}
+      {!quickFocusOrdersOnly && (
       <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
@@ -889,6 +892,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
             مربوط تلقائياً ببوابة الدروس وبوت تيليغرام الموحد — بطاقات البرامج في المتجر هي نفس برامج البوابة العامة دون أي تكرار.
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {onOpenStorePreview && (
             <button
@@ -920,6 +924,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {banner && (
         <div
@@ -934,12 +939,12 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
             <span>{banner.text}</span>
           </div>
           <button type="button" onClick={() => setBanner(null)} className="underline cursor-pointer shrink-0">
-            إخلاق
+            إغلاق
           </button>
         </div>
       )}
 
-      {/* Sub-navigation */}
+      {!quickFocusOrdersOnly && (
       <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
         {tabs.map((t) => (
           <button
@@ -962,6 +967,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           </button>
         ))}
       </div>
+      )}
 
       {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && (
@@ -2055,7 +2061,18 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h4 className="text-sm font-extrabold text-slate-900">سجل طلبات المتجر (متجر_الطلبات)</h4>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {quickFocusOrdersOnly && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handlePullStore}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                  <span>تحديث الطلبات</span>
+                </button>
+              )}
               {(['all', 'pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const).map((st) => (
                 <button
                   key={st}

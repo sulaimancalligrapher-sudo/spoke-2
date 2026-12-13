@@ -114,6 +114,7 @@ interface CourseScheduleAdminProps {
   catchSubjects: CatchLessonSubject[];
   videoLessons: VideoLesson[];
   onOpenStudentPreview: (programId?: string, classroomId?: string, customPlanId?: string) => void;
+  quickFocusCalendar?: boolean;
 }
 
 const WEEKDAY_BUTTONS: { day: number; label: string }[] = [
@@ -224,6 +225,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   catchSubjects,
   videoLessons,
   onOpenStudentPreview,
+  quickFocusCalendar = false,
 }) => {
   const normalizedSchedule = useMemo(
     () => normalizeCourseScheduleData(schedule),
@@ -300,7 +302,9 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   const [editingClassroomMeta, setEditingClassroomMeta] = useState(false);
   const [confirmDeleteClassroomId, setConfirmDeleteClassroomId] = useState<string | null>(null);
 
-  const [subTab, setSubTab] = useState<'groups' | 'days' | 'attendance' | 'custom' | 'calendar'>('groups');
+  const [subTab, setSubTab] = useState<'groups' | 'days' | 'attendance' | 'custom' | 'calendar'>(
+    quickFocusCalendar ? 'calendar' : 'groups'
+  );
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
@@ -2304,8 +2308,9 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
   };
 
   return (
-    <div className="space-y-5 font-cairo">
-      {/* Top Control & Sync Header */}
+    <div className="space-y-4 font-cairo">
+      {/* Top Control & Sync Header (hidden in Quick-Control calendar-only mode) */}
+      {!quickFocusCalendar && (
       <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -3348,6 +3353,7 @@ export const CourseScheduleAdmin: React.FC<CourseScheduleAdminProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* ============================================================
           SUB-TAB 1: GROUPS BUILDER

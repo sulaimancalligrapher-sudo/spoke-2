@@ -473,6 +473,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
   const [searchQuery, setSearchQuery] = useState('');
+  const [copiedQuickControlUrl, setCopiedQuickControlUrl] = useState(false);
+
+  const handleCopyQuickControlUrl = () => {
+    try {
+      const url = `${window.location.origin}${window.location.pathname}?live=control`;
+      navigator.clipboard?.writeText(url);
+      setCopiedQuickControlUrl(true);
+      window.setTimeout(() => setCopiedQuickControlUrl(false), 2000);
+    } catch {}
+  };
   const [copiedCode, setCopiedCode] = useState(false);
   const [testStatus, setTestStatus] = useState<{ loading: boolean; message: string; success?: boolean } | null>(null);
 
@@ -1286,6 +1296,19 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
                 <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-full text-[10px] font-bold">
                   الرابط السري: /#control
                 </span>
+                <button
+                  type="button"
+                  onClick={handleCopyQuickControlUrl}
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 rounded-full text-[10px] font-bold cursor-pointer transition-colors"
+                  title="نسخ رابط شاشة التحكم السريع اليومي (?live=control)"
+                >
+                  {copiedQuickControlUrl ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <LayoutGrid className="w-3 h-3" />
+                  )}
+                  <span>{copiedQuickControlUrl ? 'تم نسخ ?live=control' : 'التحكم السريع (?live=control)'}</span>
+                </button>
               </div>
               <p className="text-[11px] text-slate-400 hidden sm:block">
                 إدارة الكلمات، تعديل وحذف الدروس، ربط Google Sheets، والتحكم بالتقييم
