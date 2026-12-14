@@ -806,9 +806,14 @@ export const DEFAULT_REGISTRATION_QUESTIONS: RegistrationQuestion[] = [
     label: 'الاسم الكامل للمشترك',
     labelEn: 'Full Name',
     labelTh: 'ชื่อ-นามสกุล',
+    description: 'اكتب اسمك الثلاثي أو الكامل كما سيظهر في الشهادة والتقارير',
+    descriptionEn: 'Enter your full name as it should appear on certificates and reports',
+    descriptionTh: 'กรอกชื่อ-นามสกุลจริงตามที่จะให้แสดงในเกียรติบัตรและรายงาน',
     type: 'text',
     required: true,
-    placeholder: 'اكتب اسمك الثلاثي أو الكامل كما سيظهر في الشهادة',
+    placeholder: 'مثال: عبد الله محمد علي',
+    placeholderEn: 'e.g. Abdullah Mohammed Ali',
+    placeholderTh: 'เช่น อับดุลลอฮ์ มูฮัมหมัด',
     enabled: true,
     sortOrder: 1,
   },
@@ -817,31 +822,43 @@ export const DEFAULT_REGISTRATION_QUESTIONS: RegistrationQuestion[] = [
     label: 'البريد الإلكتروني (لإرسال بيانات الدخول ورقم التسجيل)',
     labelEn: 'Email Address (to receive your ID & access link)',
     labelTh: 'อีเมล (สำหรับรับรหัสผู้เรียนและลิงก์เข้าใช้งาน)',
+    description: 'تأكد من كتابة البريد بشكل صحيح ليصلك رقم التسجيل فوراً',
+    descriptionEn: 'Make sure your email is valid so you receive your registration ID immediately',
+    descriptionTh: 'กรุณาตรวจสอบความถูกต้องของอีเมลเพื่อรับรหัสผู้เรียนทันที',
     type: 'email',
     required: true,
     placeholder: 'name@example.com',
+    placeholderEn: 'name@example.com',
+    placeholderTh: 'name@example.com',
     enabled: true,
     sortOrder: 2,
   },
   {
     id: 'q_phone',
-    label: 'رقم الجوال / الواتساب',
-    labelEn: 'Phone / WhatsApp Number',
-    labelTh: 'เบอร์โทรศัพท์ / WhatsApp',
+    label: 'رقم الجوال / الهاتف',
+    labelEn: 'Phone Number',
+    labelTh: 'เบอร์โทรศัพท์',
+    description: 'أدخل رقم الهاتف مع الصفر في البداية أو رمز الدولة (مثل 0812345678 أو +66812345678)',
+    descriptionEn: 'Enter your phone number starting with 0 or country code (e.g. 0812345678 or +66812345678)',
+    descriptionTh: 'กรอกเบอร์โทรศัพท์ขึ้นต้นด้วย 0 หรือรหัสประเทศ (เช่น 0812345678 หรือ +66812345678)',
     type: 'phone',
     required: true,
-    placeholder: '+966 50 000 0000',
+    placeholder: '0812345678',
+    placeholderEn: '0812345678 or +66812345678',
+    placeholderTh: '0812345678',
     enabled: true,
     sortOrder: 3,
   },
   {
-    id: 'q_telegram',
-    label: 'معرف تيليغرام (@username) — إن وُجد',
-    labelEn: 'Telegram Username (optional)',
-    labelTh: 'ชื่อผู้ใช้ Telegram (ถ้ามี)',
-    type: 'text',
-    required: false,
-    placeholder: '@username',
+    id: 'q_social_channels',
+    label: 'قنوات التواصل المتاحة (LINE / Facebook وغيرها)',
+    labelEn: 'Available Contact Channels (LINE / Facebook & others)',
+    labelTh: 'ช่องทางติดต่อที่มี (LINE / Facebook และอื่นๆ)',
+    description: 'سجّل حسابك في لاين أو فيسبوك (أو اضغط «لا يوجد» لإظهار القنوات البديلة)',
+    descriptionEn: 'Enter your LINE or Facebook ID (or tap "Don\'t have" to reveal alternative channels)',
+    descriptionTh: 'กรอกบัญชี LINE หรือ Facebook ของคุณ (หรือกด "ไม่มี" เพื่อแสดงช่องทางอื่น)',
+    type: 'social_channels',
+    required: true,
     enabled: true,
     sortOrder: 4,
   },
@@ -853,6 +870,8 @@ export const DEFAULT_REGISTRATION_QUESTIONS: RegistrationQuestion[] = [
     type: 'select',
     required: true,
     options: ['مبتدئ من الصفر', 'لدي إلمام متوسط وأرغب بالتطوير', 'مستوى متقدم للإتقان والضبط'],
+    optionsEn: ['Complete beginner', 'Intermediate — want to improve', 'Advanced — mastery & precision'],
+    optionsTh: ['ผู้เริ่มต้นจากศูนย์', 'ระดับกลาง ต้องการพัฒนาเพิ่มเติม', 'ระดับสูงเพื่อความเชี่ยวชาญ'],
     enabled: true,
     sortOrder: 5,
   },
@@ -1379,10 +1398,17 @@ export function normalizeRegistrationQuestions(
       label: String(q.label || '').trim(),
       labelEn: q.labelEn ? String(q.labelEn).trim() : undefined,
       labelTh: q.labelTh ? String(q.labelTh).trim() : undefined,
+      description: q.description ? String(q.description).trim() : undefined,
+      descriptionEn: q.descriptionEn ? String(q.descriptionEn).trim() : undefined,
+      descriptionTh: q.descriptionTh ? String(q.descriptionTh).trim() : undefined,
       type: q.type || 'text',
       required: Boolean(q.required),
       options: Array.isArray(q.options) ? q.options.filter(Boolean) : undefined,
+      optionsEn: Array.isArray(q.optionsEn) ? q.optionsEn.map((x) => String(x || '').trim()) : undefined,
+      optionsTh: Array.isArray(q.optionsTh) ? q.optionsTh.map((x) => String(x || '').trim()) : undefined,
       placeholder: q.placeholder ? String(q.placeholder).trim() : undefined,
+      placeholderEn: q.placeholderEn ? String(q.placeholderEn).trim() : undefined,
+      placeholderTh: q.placeholderTh ? String(q.placeholderTh).trim() : undefined,
       guideUrl: q.guideUrl ? String(q.guideUrl).trim() : undefined,
       enabled: q.enabled !== false,
       sortOrder: Number(q.sortOrder) || idx + 1,
@@ -1912,12 +1938,17 @@ function normBlockedPhoneClient(raw?: string): string {
 }
 
 function normBlockedSocialClient(raw?: string): string {
-  return String(raw || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me|line\.me\/ti\/p\/~?|line\.me|wa\.me)\/?/i, '')
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'لا يوجد' || s === 'لايوجد' || s === 'none' || s === 'ไม่มี') return '';
+  return s
+    .replace(/^(line|fb|facebook|ig|instagram|tg|telegram|wa|whatsapp|x|twitter)\s*:\s*/i, '')
+    .replace(
+      /^https?:\/\/(www\.|m\.)?(t\.me|telegram\.me|line\.me\/ti\/p\/~?|line\.me|wa\.me|fb\.com|facebook\.com|instagram\.com|instagr\.am|x\.com|twitter\.com)\/?/i,
+      ''
+    )
     .replace(/^@+/, '')
-    .replace(/[/?#].*$/, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '')
     .trim();
 }
 
@@ -1956,14 +1987,28 @@ export function isRegistrationBlockedBySettings(
       const v = String(rawV || '').trim();
       if (!v || /^https?:\/\/drive\.google\.com/i.test(v)) continue;
       const kl = k.toLowerCase();
-      if (kl.includes('هاتف') || kl.includes('جوال') || kl.includes('واتس') || kl.includes('phone') || kl.includes('tel')) {
+      if (kl.includes('هاتف') || kl.includes('جوال') || kl.includes('واتس') || kl.includes('phone') || kl.includes('whatsapp') || kl.includes('tel')) {
         const pn = normBlockedPhoneClient(v);
         if (pn) phonesToCheck.add(pn);
       }
       if (v.includes('@') && v.includes('.') && !v.includes(' ')) {
         emailsToCheck.add(v.toLowerCase());
       }
-      if (kl.includes('تيليغرام') || kl.includes('لاين') || kl.includes('تواصل') || kl.includes('telegram') || kl.includes('line') || kl.includes('معرف')) {
+      if (
+        kl.includes('تيليغرام') ||
+        kl.includes('تليجرام') ||
+        kl.includes('لاين') ||
+        kl.includes('فيس') ||
+        kl.includes('انست') ||
+        kl.includes('تويتر') ||
+        kl.includes('تواصل') ||
+        kl.includes('telegram') ||
+        kl.includes('line') ||
+        kl.includes('facebook') ||
+        kl.includes('instagram') ||
+        kl === 'x' ||
+        kl.includes('معرف')
+      ) {
         const sn = normBlockedSocialClient(v);
         if (sn && sn.length >= 3) socialsToCheck.add(sn);
       }

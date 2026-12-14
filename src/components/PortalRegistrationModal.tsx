@@ -100,6 +100,7 @@ const REG_UI = {
     camSnap: 'التقاط الآن',
     camSwitch: 'تبديل الكاميرا',
     langLabel: 'لغة واجهة المشترك والتقارير المفضلة (PDF / البريد / تيليغرام)',
+    selectPlaceholder: '-- اختر من القائمة --',
     humanCheckTitle: 'التحقق الأمني لحماية التسجيل',
     humanCheckLabel: 'أنا لست روبوتاً',
     humanVerified: 'تم التحقق بنجاح',
@@ -107,6 +108,31 @@ const REG_UI = {
     humanPlaceholder: 'الناتج',
     humanError: 'يرجى تأكيد أنك لست روبوتاً والإجابة عن سؤال التحقق بشكل صحيح.',
     humanFastError: 'يرجى مراجعة بيانات الاستمارة لثوانٍ قبل الإرسال.',
+    requiredFieldError: 'هذا الحقل مطلوب، يرجى إكماله قبل الإرسال.',
+    emailInvalidError: 'صيغة البريد الإلكتروني غير صحيحة (مثال: name@gmail.com).',
+    emailTypoHint: 'هل تقصد:',
+    emailApplyFix: 'تصحيح تلقائي',
+    phoneInvalidError: 'يرجى إدخال رقم هاتف صحيح (9 إلى 15 رقماً، مثل 0812345678 أو +66812345678).',
+    formErrorsBanner: 'يرجى مراجعة الحقول المظللة باللون الأحمر أسفلها وإكمال المطلوب:',
+    socialPrimaryHint: 'سجّل حساب لاين أو فيسبوك (أو اضغط «لا يوجد» لإظهار قنوات أخرى)',
+    socialLineLabel: 'حساب LINE (لاين)',
+    socialLinePlaceholder: 'معرّف LINE أو رابط الدعوة',
+    socialFacebookLabel: 'حساب Facebook (فيسبوك)',
+    socialFacebookPlaceholder: 'اسم الحساب أو رابط الملف الشخصي',
+    socialNoneBtn: 'لا يوجد',
+    socialNoneSelected: 'تم التحديد: لا يوجد',
+    socialAltTitle: 'بما أنه لا يوجد لاين أو فيسبوك، يُرجى تسجيل قناة تواصل واحدة على الأقل (أو تحديد لا يوجد):',
+    socialAltNoneAllBtn: 'لا أملك أياً من هذه الحسابات الأربعة',
+    socialWhatsappLabel: 'WhatsApp (واتساب)',
+    socialTelegramLabel: 'Telegram (تيليغرام)',
+    socialInstagramLabel: 'Instagram (إنستغرام)',
+    socialXLabel: 'X (تويتر سابقاً)',
+    socialFallbackLabel: 'كيف نتواصل معك؟ (إلزامي عند عدم توفر أي حساب)',
+    socialFallbackPlaceholder: 'اكتب الطريقة المناسبة للتواصل معك (مثل: عبر هاتف ولي الأمر، بريد آخر، وقت محدد...)',
+    socialPrimaryError: 'يرجى إدخال معرّف LINE أو Facebook، أو الضغط على زر «لا يوجد» بجانب الحقل غير المتوفر.',
+    socialSecondaryError: 'يرجى إدخال إحدى القنوات البديلة أعلاه، أو تحديد «لا يوجد» لها ليظهر حقل «كيف نتواصل معك؟».',
+    socialFallbackError: 'يرجى كتابة طريقة التواصل المناسبة معك في الحقل الأخير.',
+    socialInvalidValueError: 'يرجى كتابة معرّف أو رابط صحيح أو استخدام زر «لا يوجد».',
     blockedBadge: 'تنبيه إداري',
     blockedTitle: 'تعذّر إتمام التسجيل المباشر',
     blockedBody:
@@ -156,6 +182,7 @@ const REG_UI = {
     camSnap: 'Capture',
     camSwitch: 'Switch Camera',
     langLabel: 'Preferred Subscriber Language (Reports, Certificates, Email & Telegram)',
+    selectPlaceholder: '-- Select from list --',
     humanCheckTitle: 'Security Verification',
     humanCheckLabel: 'I am not a robot',
     humanVerified: 'Verified',
@@ -163,6 +190,31 @@ const REG_UI = {
     humanPlaceholder: 'Answer',
     humanError: 'Please confirm "I am not a robot" and enter the correct sum.',
     humanFastError: 'Please take a moment to review the form before submitting.',
+    requiredFieldError: 'This field is required. Please complete it before submitting.',
+    emailInvalidError: 'Please enter a valid email address (e.g. name@gmail.com).',
+    emailTypoHint: 'Did you mean:',
+    emailApplyFix: 'Fix',
+    phoneInvalidError: 'Please enter a valid phone number (9–15 digits, e.g. 0812345678 or +66812345678).',
+    formErrorsBanner: 'Please review the highlighted fields below and correct the marked errors:',
+    socialPrimaryHint: 'Enter LINE or Facebook (or tap "Don\'t have" to reveal alternative channels)',
+    socialLineLabel: 'LINE ID / Link',
+    socialLinePlaceholder: 'LINE ID or invite link',
+    socialFacebookLabel: 'Facebook Account',
+    socialFacebookPlaceholder: 'Name or profile link',
+    socialNoneBtn: "Don't have",
+    socialNoneSelected: "Selected: Don't have",
+    socialAltTitle: 'Since neither LINE nor Facebook is available, please enter at least one alternative channel (or mark "Don\'t have"):',
+    socialAltNoneAllBtn: "I don't have any of these 4 channels",
+    socialWhatsappLabel: 'WhatsApp',
+    socialTelegramLabel: 'Telegram',
+    socialInstagramLabel: 'Instagram',
+    socialXLabel: 'X (Twitter)',
+    socialFallbackLabel: 'How can we contact you? (Required if no social accounts)',
+    socialFallbackPlaceholder: 'Write how we can reach you (e.g. guardian phone, alternate contact, preferred hours...)',
+    socialPrimaryError: 'Please enter your LINE or Facebook ID, or tap "Don\'t have" beside any unavailable field.',
+    socialSecondaryError: 'Please enter at least one alternative channel above, or mark all as "Don\'t have" to answer how we can contact you.',
+    socialFallbackError: 'Please tell us how we can contact you in the last field.',
+    socialInvalidValueError: 'Please enter a valid username/link or click "Don\'t have".',
     blockedBadge: 'Administration Notice',
     blockedTitle: 'Unable to Complete Automatic Registration',
     blockedBody:
@@ -211,6 +263,7 @@ const REG_UI = {
     camSnap: 'ถ่ายภาพ',
     camSwitch: 'สลับกล้อง',
     langLabel: 'ภาษาที่ต้องการสำหรับรายงาน เกียรติบัตร และข้อความแจ้งเตือน',
+    selectPlaceholder: '-- เลือกจากรายการ --',
     humanCheckTitle: 'การยืนยันความปลอดภัย',
     humanCheckLabel: 'ฉันไม่ใช่โปรแกรมอัตโนมัติ (ไม่ใช่บอท)',
     humanVerified: 'ยืนยันแล้ว',
@@ -218,6 +271,31 @@ const REG_UI = {
     humanPlaceholder: 'คำตอบ',
     humanError: 'กรุณาติ๊กยืนยันว่าไม่ใช่บอท และตอบคำถามบวกเลขให้ถูกต้อง',
     humanFastError: 'กรุณาตรวจสอบข้อมูลสักครู่ก่อนกดส่ง',
+    requiredFieldError: 'กรุณากรอกข้อมูลในช่องนี้ให้เรียบร้อยก่อนส่ง',
+    emailInvalidError: 'รูปแบบอีเมลไม่ถูกต้อง (ตัวอย่าง: name@gmail.com)',
+    emailTypoHint: 'คุณหมายถึง:',
+    emailApplyFix: 'แก้ไขทันที',
+    phoneInvalidError: 'กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (9–15 หลัก เช่น 0812345678 หรือ +66812345678)',
+    formErrorsBanner: 'กรุณาตรวจสอบช่องที่มีกรอบสีแดงด้านล่างและกรอกข้อมูลให้ครบถ้วน:',
+    socialPrimaryHint: 'กรอก LINE หรือ Facebook (หรือกด "ไม่มี" เพื่อแสดงช่องทางติดต่ออื่น)',
+    socialLineLabel: 'บัญชี LINE (ไลน์)',
+    socialLinePlaceholder: 'LINE ID หรือลิงก์เพิ่มเพื่อน',
+    socialFacebookLabel: 'บัญชี Facebook (เฟซบุ๊ก)',
+    socialFacebookPlaceholder: 'ชื่อบัญชี หรือลิงก์โปรไฟล์',
+    socialNoneBtn: 'ไม่มี',
+    socialNoneSelected: 'เลือกแล้ว: ไม่มี',
+    socialAltTitle: 'เนื่องจากไม่มี LINE และ Facebook กรุณากรอกช่องทางติดต่อสำรองอย่างน้อย 1 ช่องทาง (หรือกด "ไม่มี"):',
+    socialAltNoneAllBtn: 'ไม่มีทั้ง 4 ช่องทางนี้',
+    socialWhatsappLabel: 'WhatsApp',
+    socialTelegramLabel: 'Telegram',
+    socialInstagramLabel: 'Instagram',
+    socialXLabel: 'X (Twitter)',
+    socialFallbackLabel: 'เราจะติดต่อคุณได้อย่างไร? (จำเป็นหากไม่มีบัญชีข้างต้น)',
+    socialFallbackPlaceholder: 'ระบุวิธีติดต่อที่สะดวก (เช่น เบอร์ผู้ปกครอง อีเมลสำรอง หรือช่วงเวลาที่ติดต่อได้...)',
+    socialPrimaryError: 'กรุณากรอก LINE หรือ Facebook หรือกดปุ่ม "ไม่มี" ด้านข้างช่องที่ไม่มี',
+    socialSecondaryError: 'กรุณากรอกช่องทางสำรองอย่างน้อย 1 ช่องทาง หรือกด "ไม่มี" ทั้งหมดเพื่อระบุวิธีติดต่ออื่น',
+    socialFallbackError: 'กรุณาระบุวิธีการติดต่อของคุณในช่องสุดท้าย',
+    socialInvalidValueError: 'กรุณากรอกชื่อบัญชีหรือลิงก์ที่ถูกต้อง หรือกด "ไม่มี"',
     blockedBadge: 'แจ้งเตือนจากฝ่ายบริหาร',
     blockedTitle: 'ไม่สามารถดำเนินการลงทะเบียนอัตโนมัติได้',
     blockedBody:
@@ -231,6 +309,160 @@ const REG_UI = {
     blockedCloseBtn: 'ปิดหน้าต่าง',
   },
 } as const;
+
+const STORAGE_KEY_REG_ATTEMPTS = 'faseeh_reg_device_attempts_v1';
+
+interface SocialChannelsState {
+  line: string;
+  lineNone: boolean;
+  facebook: string;
+  facebookNone: boolean;
+  whatsapp: string;
+  whatsappNone: boolean;
+  telegram: string;
+  telegramNone: boolean;
+  instagram: string;
+  instagramNone: boolean;
+  x: string;
+  xNone: boolean;
+  fallbackMethod: string;
+}
+
+const INITIAL_SOCIAL_STATE: SocialChannelsState = {
+  line: '',
+  lineNone: false,
+  facebook: '',
+  facebookNone: false,
+  whatsapp: '',
+  whatsappNone: false,
+  telegram: '',
+  telegramNone: false,
+  instagram: '',
+  instagramNone: false,
+  x: '',
+  xNone: false,
+  fallbackMethod: '',
+};
+
+const DODGE_SOCIAL_VALUES = new Set([
+  'لا يوجد',
+  'لايوجد',
+  'ما عندي',
+  'ليس لدي',
+  'ماعندي',
+  'لا اعرف',
+  'لا أعرف',
+  'none',
+  'no',
+  'n/a',
+  'na',
+  'nil',
+  'ไม่มี',
+  '-',
+  '—',
+  '.',
+]);
+
+function normalizeAsciiDigitsClient(val: string): string {
+  return String(val || '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+function validatePhoneNumberStrict(raw: string): { valid: boolean; cleaned: string } {
+  const ascii = normalizeAsciiDigitsClient(raw).trim();
+  if (!ascii) return { valid: false, cleaned: '' };
+  // Reject letters (Arabic, Thai, English)
+  if (/[a-zA-Z\u0600-\u06FF\u0E00-\u0E7F]/.test(ascii)) {
+    return { valid: false, cleaned: ascii };
+  }
+  const hasPlus = ascii.startsWith('+');
+  const digits = ascii.replace(/\D+/g, '');
+  if (digits.length < 9 || digits.length > 15) {
+    return { valid: false, cleaned: ascii };
+  }
+  // Reject obvious fake repeating numbers like 0000000000 or 1111111111
+  if (/^(\d)\1{6,}$/.test(digits) || digits === '123456789' || digits === '0123456789') {
+    return { valid: false, cleaned: ascii };
+  }
+  // If local number starting with 0, expect 9-11 digits (e.g. Thailand 08/09/06 10 digits or landline 9 digits, Saudi 05 10 digits)
+  if (!hasPlus && digits.startsWith('0') && (digits.length < 9 || digits.length > 11)) {
+    return { valid: false, cleaned: ascii };
+  }
+  // If international +, expect 10-15 digits
+  if (hasPlus && digits.length < 10) {
+    return { valid: false, cleaned: ascii };
+  }
+  const cleaned = hasPlus ? `+${digits}` : digits;
+  return { valid: true, cleaned };
+}
+
+function validateEmailStrict(raw: string): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length > 254 || /\s/.test(clean)) return false;
+  if (/[^\x20-\x7E]/.test(clean)) return false;
+  if (clean.includes('..')) return false;
+  const parts = clean.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || !domain || local.startsWith('.') || local.endsWith('.')) return false;
+  if (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  if (!/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(domain)) return false;
+  const tld = domain.split('.').pop() || '';
+  if (!/^[a-zA-Z]{2,}$/.test(tld)) return false;
+  return true;
+}
+
+const COMMON_EMAIL_DOMAIN_FIXES: Record<string, string> = {
+  'gmial.com': 'gmail.com',
+  'gamil.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmal.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'hotmal.com': 'hotmail.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmail.con': 'hotmail.com',
+  'yaho.com': 'yahoo.com',
+  'yahoo.con': 'yahoo.com',
+  'outlok.com': 'outlook.com',
+  'iclod.com': 'icloud.com',
+};
+
+function getEmailTypoSuggestion(raw: string): string | null {
+  const clean = String(raw || '').trim();
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 0) return null;
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1).toLowerCase();
+  const fixedDomain = COMMON_EMAIL_DOMAIN_FIXES[domain];
+  return fixedDomain ? `${local}@${fixedDomain}` : null;
+}
+
+function isValidSocialInput(raw: string): boolean {
+  const clean = String(raw || '').trim();
+  if (clean.length < 2) return false;
+  if (DODGE_SOCIAL_VALUES.has(clean.toLowerCase())) return false;
+  return true;
+}
+
+function getDeviceRegistrationAttemptCount(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_REG_ATTEMPTS);
+    const parsed = Number(raw || '0');
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function incrementDeviceRegistrationAttemptCount(): void {
+  try {
+    const next = getDeviceRegistrationAttemptCount() + 1;
+    localStorage.setItem(STORAGE_KEY_REG_ATTEMPTS, String(next));
+  } catch {}
+}
 
 export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = ({
   isOpen,
@@ -249,29 +481,60 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   const ui = REG_UI[currentLang] || REG_UI.ar;
   const dir = currentLang === 'ar' ? 'rtl' : 'ltr';
 
-  const activeQuestions = React.useMemo(
-    () =>
-      questions
-        .filter((q) => q.enabled !== false)
-        .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
-    [questions]
-  );
+  const activeQuestions = React.useMemo(() => {
+    const enabledList = questions
+      .filter((q) => q.enabled !== false)
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const hasExplicitSocialInConfig = questions.some((q) => q.type === 'social_channels');
+    if (hasExplicitSocialInConfig) {
+      return enabledList;
+    }
+    // Auto-inject smart Thailand social channels block after phone field when older Sheets config lacks it,
+    // and replace standalone optional q_telegram so the user isn't asked Telegram twice.
+    const defaultSocialQuestion: RegistrationQuestion = {
+      id: 'q_social_channels',
+      label: 'قنوات التواصل المتاحة (LINE / Facebook وغيرها)',
+      labelEn: 'Available Contact Channels (LINE / Facebook & others)',
+      labelTh: 'ช่องทางติดต่อที่มี (LINE / Facebook และอื่นๆ)',
+      description: 'سجّل حسابك في لاين أو فيسبوك (أو اضغط «لا يوجد» لإظهار القنوات البديلة)',
+      descriptionEn: 'Enter your LINE or Facebook ID (or tap "Don\'t have" to reveal alternative channels)',
+      descriptionTh: 'กรอกบัญชี LINE หรือ Facebook ของคุณ (หรือกด "ไม่มี" เพื่อแสดงช่องทางอื่น)',
+      type: 'social_channels',
+      required: true,
+      enabled: true,
+      sortOrder: 4,
+    };
+    const filtered = enabledList.filter((q) => q.id !== 'q_telegram');
+    const phoneIdx = filtered.findIndex((q) => q.type === 'phone' || q.id === 'q_phone');
+    if (phoneIdx >= 0) {
+      const next = [...filtered];
+      next.splice(phoneIdx + 1, 0, defaultSocialQuestion);
+      return next;
+    }
+    return [...filtered, defaultSocialQuestion];
+  }, [questions]);
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [socialState, setSocialState] = useState<SocialChannelsState>(INITIAL_SOCIAL_STATE);
   const [preferredLang, setPreferredLang] = useState<SupportedLang>(currentLang);
   const [uploadingQId, setUploadingQId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState(false);
   const [copiedTgLink, setCopiedTgLink] = useState(false);
   const [tgQrDataUrl, setTgQrDataUrl] = useState<string>('');
   const [blockedMode, setBlockedMode] = useState(false);
+  const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  // Human verification ("أنا لست روبوتاً") + honeypot + elapsed guard
+  // Human verification ("أنا لست روبوتاً"): hidden on first registration from device, shown on repeat registrations
   const createHumanChallenge = () => ({
     a: Math.floor(Math.random() * 8) + 1,
     b: Math.floor(Math.random() * 8) + 1,
   });
+  const [requiresHumanChallenge, setRequiresHumanChallenge] = useState<boolean>(
+    () => getDeviceRegistrationAttemptCount() > 0
+  );
   const [humanChecked, setHumanChecked] = useState(false);
   const [humanChallenge, setHumanChallenge] = useState<{ a: number; b: number }>(() =>
     createHumanChallenge()
@@ -312,6 +575,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     if (!isOpen) {
       stopCamera();
       setErrorMsg(null);
+      setFieldErrors({});
       setBlockedMode(false);
       setHumanChecked(false);
       setHumanAnswer('');
@@ -319,6 +583,9 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     } else {
       openedAtRef.current = Date.now();
       setBlockedMode(false);
+      setErrorMsg(null);
+      setFieldErrors({});
+      setRequiresHumanChallenge(getDeviceRegistrationAttemptCount() > 0);
       setHumanChallenge(createHumanChallenge());
       setPreferredLang(currentLang);
       if (initialPrefilledName) {
@@ -396,6 +663,34 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     return q.label;
   };
 
+  const getQuestionDescription = (q: RegistrationQuestion): string => {
+    if (currentLang === 'en' && q.descriptionEn) return q.descriptionEn;
+    if (currentLang === 'th' && q.descriptionTh) return q.descriptionTh;
+    return q.description || '';
+  };
+
+  const getQuestionPlaceholder = (q: RegistrationQuestion): string => {
+    if (currentLang === 'en' && q.placeholderEn) return q.placeholderEn;
+    if (currentLang === 'th' && q.placeholderTh) return q.placeholderTh;
+    return q.placeholder || '';
+  };
+
+  const getQuestionOptionLabel = (q: RegistrationQuestion, optIdx: number, fallback: string): string => {
+    if (currentLang === 'en' && q.optionsEn?.[optIdx]) return q.optionsEn[optIdx];
+    if (currentLang === 'th' && q.optionsTh?.[optIdx]) return q.optionsTh[optIdx];
+    return fallback;
+  };
+
+  const clearFieldError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setErrorMsg(null);
+  };
+
   const handleFileSelected = async (qId: string, file: File) => {
     setErrorMsg(null);
     setUploadingQId(qId);
@@ -465,26 +760,114 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     }
   };
 
+  const scrollToFirstError = (errorsMap: Record<string, string>) => {
+    const firstKey = Object.keys(errorsMap)[0];
+    if (firstKey && questionRefs.current[firstKey]) {
+      questionRefs.current[firstKey]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || uploadingQId) return;
     setErrorMsg(null);
 
+    const nextErrors: Record<string, string> = {};
+    const cleanedPhones: Record<string, string> = {};
+
     for (const q of activeQuestions) {
+      if (q.type === 'social_channels') {
+        const lineEntered = socialState.line.trim();
+        const fbEntered = socialState.facebook.trim();
+        const lineOk = socialState.lineNone || isValidSocialInput(lineEntered);
+        const fbOk = socialState.facebookNone || isValidSocialInput(fbEntered);
+
+        if (!socialState.lineNone && lineEntered && !isValidSocialInput(lineEntered)) {
+          nextErrors[q.id] = ui.socialInvalidValueError;
+          continue;
+        }
+        if (!socialState.facebookNone && fbEntered && !isValidSocialInput(fbEntered)) {
+          nextErrors[q.id] = ui.socialInvalidValueError;
+          continue;
+        }
+
+        const primarySatisfied =
+          (lineOk && fbOk) &&
+          (!socialState.lineNone || !socialState.facebookNone);
+
+        if (!primarySatisfied) {
+          if (socialState.lineNone && socialState.facebookNone) {
+            // Check secondary channels (WhatsApp, Telegram, Instagram, X)
+            const hasSecondaryValue =
+              (!socialState.whatsappNone && isValidSocialInput(socialState.whatsapp)) ||
+              (!socialState.telegramNone && isValidSocialInput(socialState.telegram)) ||
+              (!socialState.instagramNone && isValidSocialInput(socialState.instagram)) ||
+              (!socialState.xNone && isValidSocialInput(socialState.x));
+            const allSecondaryNone =
+              socialState.whatsappNone &&
+              socialState.telegramNone &&
+              socialState.instagramNone &&
+              socialState.xNone;
+
+            if (!hasSecondaryValue) {
+              if (allSecondaryNone) {
+                if (!socialState.fallbackMethod.trim()) {
+                  nextErrors[q.id] = ui.socialFallbackError;
+                }
+              } else {
+                nextErrors[q.id] = ui.socialSecondaryError;
+              }
+            }
+          } else {
+            nextErrors[q.id] = ui.socialPrimaryError;
+          }
+        }
+        continue;
+      }
+
       const val = (answers[q.id] || '').trim();
       if (q.required && !val) {
-        setErrorMsg(`الحقل «${getQuestionLabel(q)}» مطلوب قبل إرسال الطلب.`);
-        return;
+        nextErrors[q.id] = ui.requiredFieldError;
+        continue;
       }
-      if (val && q.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
-        setErrorMsg(`صيغة البريد الإلكتروني غير صحيحة في حقل «${getQuestionLabel(q)}».`);
-        return;
+      if (val && q.type === 'email' && !validateEmailStrict(val)) {
+        nextErrors[q.id] = ui.emailInvalidError;
+        continue;
       }
-      if (val && q.type === 'phone' && val.replace(/[^\d+]/g, '').length < 6) {
-        setErrorMsg(`رقم الهاتف غير مكتمل في حقل «${getQuestionLabel(q)}».`);
-        return;
+      if (val && q.type === 'phone') {
+        const pRes = validatePhoneNumberStrict(val);
+        if (!pRes.valid) {
+          nextErrors[q.id] = ui.phoneInvalidError;
+          continue;
+        }
+        cleanedPhones[q.id] = pRes.cleaned;
       }
     }
+
+    if (honeypotValue.trim()) {
+      setErrorMsg(ui.humanError);
+      return;
+    }
+    if (Date.now() - openedAtRef.current < 1200) {
+      setErrorMsg(ui.humanFastError);
+      return;
+    }
+
+    if (requiresHumanChallenge) {
+      const normalizedAns = normalizeAsciiDigitsClient(humanAnswer).trim();
+      if (!humanChecked || !normalizedAns || Number(normalizedAns) !== humanChallenge.a + humanChallenge.b) {
+        nextErrors.__human__ = ui.humanError;
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setErrorMsg(ui.formErrorsBanner);
+      scrollToFirstError(nextErrors);
+      return;
+    }
+
+    setFieldErrors({});
 
     // Resolve key identity values cleanly from active questions
     const nameQ =
@@ -500,33 +883,93 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
       activeQuestions.find((q) => q.id === 'q_telegram') ||
       activeQuestions.find((q) => q.label.toLowerCase().includes('تيليغرام') || q.label.toLowerCase().includes('telegram'));
 
-    if (honeypotValue.trim()) {
-      setErrorMsg(ui.humanError);
-      return;
-    }
-    if (Date.now() - openedAtRef.current < 1200) {
-      setErrorMsg(ui.humanFastError);
-      return;
-    }
-    const normalizedAns = humanAnswer
-      .trim()
-      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
-    if (!humanChecked || !normalizedAns || Number(normalizedAns) !== humanChallenge.a + humanChallenge.b) {
-      setErrorMsg(ui.humanError);
-      return;
-    }
-
     const resolvedName = (nameQ ? answers[nameQ.id] : '') || Object.values(answers)[0] || '';
     if (!resolvedName.trim()) {
-      setErrorMsg('يرجى إدخال اسم المشترك الكامل.');
+      const targetKey = nameQ?.id || activeQuestions[0]?.id || '__name__';
+      const errMap = { [targetKey]: ui.requiredFieldError };
+      setFieldErrors(errMap);
+      setErrorMsg(ui.formErrorsBanner);
+      scrollToFirstError(errMap);
       return;
     }
 
     const formattedAnswers: Record<string, string> = {};
     const attachments: RegistrationAttachment[] = [];
+    let resolvedPrimarySocial = tgQ ? answers[tgQ.id]?.trim() : '';
+
     activeQuestions.forEach((q) => {
-      const v = (answers[q.id] || '').trim();
+      if (q.type === 'social_channels') {
+        const channelEntries: string[] = [];
+        if (!socialState.lineNone && socialState.line.trim()) {
+          const v = socialState.line.trim();
+          formattedAnswers['LINE'] = v;
+          channelEntries.push(`LINE: ${v}`);
+        } else if (socialState.lineNone) {
+          channelEntries.push('LINE: لا يوجد');
+        }
+        if (!socialState.facebookNone && socialState.facebook.trim()) {
+          const v = socialState.facebook.trim();
+          formattedAnswers['Facebook'] = v;
+          channelEntries.push(`Facebook: ${v}`);
+        } else if (socialState.facebookNone) {
+          channelEntries.push('Facebook: لا يوجد');
+        }
+        if (socialState.lineNone && socialState.facebookNone) {
+          if (!socialState.whatsappNone && socialState.whatsapp.trim()) {
+            const v = socialState.whatsapp.trim();
+            formattedAnswers['WhatsApp'] = v;
+            channelEntries.push(`WhatsApp: ${v}`);
+          }
+          if (!socialState.telegramNone && socialState.telegram.trim()) {
+            const v = socialState.telegram.trim();
+            formattedAnswers['Telegram'] = v;
+            channelEntries.push(`Telegram: ${v}`);
+          }
+          if (!socialState.instagramNone && socialState.instagram.trim()) {
+            const v = socialState.instagram.trim();
+            formattedAnswers['Instagram'] = v;
+            channelEntries.push(`Instagram: ${v}`);
+          }
+          if (!socialState.xNone && socialState.x.trim()) {
+            const v = socialState.x.trim();
+            formattedAnswers['X'] = v;
+            channelEntries.push(`X: ${v}`);
+          }
+          if (
+            socialState.whatsappNone &&
+            socialState.telegramNone &&
+            socialState.instagramNone &&
+            socialState.xNone &&
+            socialState.fallbackMethod.trim()
+          ) {
+            const fbNote = socialState.fallbackMethod.trim();
+            formattedAnswers['كيف نتواصل معك'] = fbNote;
+            channelEntries.push(`طريقة بديلة: ${fbNote}`);
+          }
+        }
+        if (channelEntries.length > 0) {
+          formattedAnswers['قنوات التواصل'] = channelEntries.join(' · ');
+        }
+        if (!resolvedPrimarySocial) {
+          if (!socialState.telegramNone && socialState.telegram.trim()) {
+            resolvedPrimarySocial = socialState.telegram.trim();
+          } else if (!socialState.lineNone && socialState.line.trim()) {
+            resolvedPrimarySocial = `LINE: ${socialState.line.trim()}`;
+          } else if (!socialState.facebookNone && socialState.facebook.trim()) {
+            resolvedPrimarySocial = `FB: ${socialState.facebook.trim()}`;
+          } else if (!socialState.instagramNone && socialState.instagram.trim()) {
+            resolvedPrimarySocial = `IG: ${socialState.instagram.trim()}`;
+          } else if (!socialState.xNone && socialState.x.trim()) {
+            resolvedPrimarySocial = `X: ${socialState.x.trim()}`;
+          } else if (!socialState.whatsappNone && socialState.whatsapp.trim()) {
+            resolvedPrimarySocial = `WA: ${socialState.whatsapp.trim()}`;
+          }
+        }
+        return;
+      }
+
+      const rawV = (answers[q.id] || '').trim();
+      const v = q.type === 'phone' ? cleanedPhones[q.id] || rawV : rawV;
       if (v) {
         formattedAnswers[q.label] = v;
         if (q.type === 'file') {
@@ -538,15 +981,19 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
       formattedAnswers['المسار المهتم به'] = preselectedProgramLabel;
     }
 
+    const resolvedPhone = phoneQ
+      ? cleanedPhones[phoneQ.id] || answers[phoneQ.id]?.trim()
+      : undefined;
+
     setSubmitting(true);
     try {
       const deviceId = getOrCreateDeviceId();
       const geo = await getFastOptionalGeolocation(250);
       const res = await submitPortalRegistrationToSheets(webhookUrl, {
         studentName: resolvedName.trim(),
-        phone: phoneQ ? answers[phoneQ.id]?.trim() : undefined,
+        phone: resolvedPhone,
         email: emailQ ? answers[emailQ.id]?.trim() : undefined,
-        telegramUsername: tgQ ? answers[tgQ.id]?.trim() : undefined,
+        telegramUsername: resolvedPrimarySocial || undefined,
         preferredLang,
         answers: formattedAnswers,
         attachments,
@@ -563,6 +1010,8 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
       }
 
       if (res.success && res.registrationId && res.student) {
+        incrementDeviceRegistrationAttemptCount();
+        setRequiresHumanChallenge(true);
         const botU = res.botUsername || portalSettings.telegramBotUsername || '';
         const tgLink =
           res.telegramDeepLink || buildTelegramBotStartLink(botU, res.registrationId);
@@ -589,7 +1038,9 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     setCompletedResult(null);
     setBlockedMode(false);
     setAnswers({});
+    setSocialState(INITIAL_SOCIAL_STATE);
     setErrorMsg(null);
+    setFieldErrors({});
     setHumanChecked(false);
     setHumanAnswer('');
     setHoneypotValue('');
@@ -992,9 +1443,9 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
             /* =========================================================
                REGISTRATION FORM
                ========================================================= */
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
               {errorMsg && (
-                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold flex items-start gap-2.5">
+                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-bold flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
@@ -1002,13 +1453,31 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
 
               {activeQuestions.map((q, idx) => {
                 const labelText = getQuestionLabel(q);
+                const descText = getQuestionDescription(q);
+                const placeholderText = getQuestionPlaceholder(q);
                 const val = answers[q.id] || '';
                 const safeGuide = sanitizeExternalUrl(q.guideUrl);
+                const fieldErr = fieldErrors[q.id];
+                const emailSuggestion = q.type === 'email' && val ? getEmailTypoSuggestion(val) : null;
+                const bothPrimaryNone = socialState.lineNone && socialState.facebookNone;
+                const allSecondaryNone =
+                  bothPrimaryNone &&
+                  socialState.whatsappNone &&
+                  socialState.telegramNone &&
+                  socialState.instagramNone &&
+                  socialState.xNone;
 
                 return (
                   <div
                     key={q.id}
-                    className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-2"
+                    ref={(el) => {
+                      questionRefs.current[q.id] = el;
+                    }}
+                    className={`p-4 rounded-2xl border space-y-2.5 transition-colors ${
+                      fieldErr
+                        ? 'bg-rose-50/70 border-rose-400 ring-2 ring-rose-200'
+                        : 'bg-slate-50/70 border-slate-200/80'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-xs sm:text-sm font-extrabold text-slate-900">
@@ -1016,7 +1485,11 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                           {String(idx + 1).padStart(2, '0')}.
                         </span>
                         {labelText}
-                        <span className="text-xs font-medium text-slate-500 mr-2">
+                        <span
+                          className={`text-xs font-medium mr-2 ${
+                            q.required ? 'text-rose-600' : 'text-slate-500'
+                          }`}
+                        >
                           {q.required ? `· ${ui.required}` : `· ${ui.optional}`}
                         </span>
                       </label>
@@ -1034,24 +1507,285 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                       )}
                     </div>
 
-                    {q.type === 'textarea' ? (
+                    {descText && (
+                      <p className="text-[11px] sm:text-xs text-slate-600 leading-relaxed">
+                        {descText}
+                      </p>
+                    )}
+
+                    {q.type === 'social_channels' ? (
+                      <div className="space-y-3 pt-1">
+                        <div className="text-[11px] font-bold text-emerald-900 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2">
+                          {ui.socialPrimaryHint}
+                        </div>
+
+                        {/* Tier 1: LINE & Facebook */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {/* LINE */}
+                          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {ui.socialLineLabel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearFieldError(q.id);
+                                  setSocialState((prev) => ({
+                                    ...prev,
+                                    lineNone: !prev.lineNone,
+                                    line: !prev.lineNone ? '' : prev.line,
+                                  }));
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                                  socialState.lineNone
+                                    ? 'bg-amber-600 text-white border-amber-600'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                {socialState.lineNone ? ui.socialNoneSelected : ui.socialNoneBtn}
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              disabled={socialState.lineNone}
+                              value={socialState.line}
+                              onChange={(e) => {
+                                clearFieldError(q.id);
+                                setSocialState((prev) => ({
+                                  ...prev,
+                                  line: e.target.value,
+                                  lineNone: false,
+                                }));
+                              }}
+                              placeholder={socialState.lineNone ? ui.socialNoneBtn : ui.socialLinePlaceholder}
+                              className={`w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600 ${
+                                socialState.lineNone
+                                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                  : 'bg-white text-slate-900 border-slate-300'
+                              }`}
+                            />
+                          </div>
+
+                          {/* Facebook */}
+                          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {ui.socialFacebookLabel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearFieldError(q.id);
+                                  setSocialState((prev) => ({
+                                    ...prev,
+                                    facebookNone: !prev.facebookNone,
+                                    facebook: !prev.facebookNone ? '' : prev.facebook,
+                                  }));
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                                  socialState.facebookNone
+                                    ? 'bg-amber-600 text-white border-amber-600'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                {socialState.facebookNone ? ui.socialNoneSelected : ui.socialNoneBtn}
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              disabled={socialState.facebookNone}
+                              value={socialState.facebook}
+                              onChange={(e) => {
+                                clearFieldError(q.id);
+                                setSocialState((prev) => ({
+                                  ...prev,
+                                  facebook: e.target.value,
+                                  facebookNone: false,
+                                }));
+                              }}
+                              placeholder={
+                                socialState.facebookNone ? ui.socialNoneBtn : ui.socialFacebookPlaceholder
+                              }
+                              className={`w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600 ${
+                                socialState.facebookNone
+                                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                  : 'bg-white text-slate-900 border-slate-300'
+                              }`}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Tier 2: Revealed only if BOTH LINE and Facebook are marked "لا يوجد" */}
+                        {bothPrimaryNone && (
+                          <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-indigo-950">
+                                {ui.socialAltTitle}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearFieldError(q.id);
+                                  setSocialState((prev) => ({
+                                    ...prev,
+                                    whatsapp: '',
+                                    telegram: '',
+                                    instagram: '',
+                                    x: '',
+                                    whatsappNone: true,
+                                    telegramNone: true,
+                                    instagramNone: true,
+                                    xNone: true,
+                                  }));
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-50 border border-indigo-300 text-indigo-900 text-[11px] font-extrabold cursor-pointer"
+                              >
+                                {ui.socialAltNoneAllBtn}
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {(
+                                [
+                                  {
+                                    key: 'whatsapp',
+                                    noneKey: 'whatsappNone',
+                                    label: ui.socialWhatsappLabel,
+                                    ph: '0812345678 / +66...',
+                                  },
+                                  {
+                                    key: 'telegram',
+                                    noneKey: 'telegramNone',
+                                    label: ui.socialTelegramLabel,
+                                    ph: '@username',
+                                  },
+                                  {
+                                    key: 'instagram',
+                                    noneKey: 'instagramNone',
+                                    label: ui.socialInstagramLabel,
+                                    ph: '@username',
+                                  },
+                                  {
+                                    key: 'x',
+                                    noneKey: 'xNone',
+                                    label: ui.socialXLabel,
+                                    ph: '@username',
+                                  },
+                                ] as const
+                              ).map((item) => {
+                                const isNone = socialState[item.noneKey];
+                                return (
+                                  <div
+                                    key={item.key}
+                                    className="p-2.5 rounded-xl bg-white border border-indigo-200/80 space-y-1.5"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-extrabold text-slate-800">
+                                        {item.label}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          clearFieldError(q.id);
+                                          setSocialState((prev) => ({
+                                            ...prev,
+                                            [item.noneKey]: !prev[item.noneKey],
+                                            [item.key]: !prev[item.noneKey] ? '' : prev[item.key],
+                                          }));
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border cursor-pointer ${
+                                          isNone
+                                            ? 'bg-amber-600 text-white border-amber-600'
+                                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                                        }`}
+                                      >
+                                        {isNone ? ui.socialNoneSelected : ui.socialNoneBtn}
+                                      </button>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      disabled={isNone}
+                                      value={socialState[item.key]}
+                                      onChange={(e) => {
+                                        clearFieldError(q.id);
+                                        setSocialState((prev) => ({
+                                          ...prev,
+                                          [item.key]: e.target.value,
+                                          [item.noneKey]: false,
+                                        }));
+                                      }}
+                                      placeholder={isNone ? ui.socialNoneBtn : item.ph}
+                                      className={`w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                                        isNone
+                                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                          : 'bg-white text-slate-900 border-slate-300'
+                                      }`}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {/* Tier 3: Revealed if ALL 4 secondary channels are marked "لا يوجد" */}
+                            {allSecondaryNone && (
+                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-1.5">
+                                <label className="block text-xs font-extrabold text-amber-950">
+                                  {ui.socialFallbackLabel}
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={socialState.fallbackMethod}
+                                  onChange={(e) => {
+                                    clearFieldError(q.id);
+                                    setSocialState((prev) => ({
+                                      ...prev,
+                                      fallbackMethod: e.target.value,
+                                    }));
+                                  }}
+                                  placeholder={ui.socialFallbackPlaceholder}
+                                  className="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : q.type === 'textarea' ? (
                       <textarea
                         rows={3}
                         value={val}
-                        onChange={(e) => setAnswers((p) => ({ ...p, [q.id]: e.target.value }))}
-                        placeholder={q.placeholder || ''}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        onChange={(e) => {
+                          clearFieldError(q.id);
+                          setAnswers((p) => ({ ...p, [q.id]: e.target.value }));
+                        }}
+                        placeholder={placeholderText}
+                        className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                          fieldErr
+                            ? 'border-rose-400 focus:ring-rose-500'
+                            : 'border-slate-300 focus:ring-emerald-600'
+                        }`}
                       />
                     ) : q.type === 'select' ? (
                       <select
                         value={val}
-                        onChange={(e) => setAnswers((p) => ({ ...p, [q.id]: e.target.value }))}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        onChange={(e) => {
+                          clearFieldError(q.id);
+                          setAnswers((p) => ({ ...p, [q.id]: e.target.value }));
+                        }}
+                        className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 ${
+                          fieldErr
+                            ? 'border-rose-400 focus:ring-rose-500'
+                            : 'border-slate-300 focus:ring-emerald-600'
+                        }`}
                       >
-                        <option value="">-- اختر من القائمة --</option>
-                        {(q.options || []).map((opt) => (
+                        <option value="">{ui.selectPlaceholder}</option>
+                        {(q.options || []).map((opt, optIdx) => (
                           <option key={opt} value={opt}>
-                            {opt}
+                            {getQuestionOptionLabel(q, optIdx, opt)}
                           </option>
                         ))}
                       </select>
@@ -1066,6 +1800,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                               accept="image/*,.pdf,.doc,.docx"
                               className="hidden"
                               onChange={(e) => {
+                                clearFieldError(q.id);
                                 const f = e.target.files?.[0];
                                 if (f) handleFileSelected(q.id, f);
                                 e.target.value = '';
@@ -1075,7 +1810,10 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
 
                           <button
                             type="button"
-                            onClick={() => setCameraQuestionId(q.id)}
+                            onClick={() => {
+                              clearFieldError(q.id);
+                              setCameraQuestionId(q.id);
+                            }}
                             className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer min-h-[42px] transition-colors"
                           >
                             <Camera className="w-4 h-4 text-amber-600" />
@@ -1131,22 +1869,58 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                         )}
                       </div>
                     ) : (
-                      <input
-                        type={
-                          q.type === 'number'
-                            ? 'number'
-                            : q.type === 'email'
-                            ? 'email'
-                            : q.type === 'phone'
-                            ? 'tel'
-                            : 'text'
-                        }
-                        dir={q.type === 'phone' || q.type === 'email' ? 'ltr' : undefined}
-                        value={val}
-                        onChange={(e) => setAnswers((p) => ({ ...p, [q.id]: e.target.value }))}
-                        placeholder={q.placeholder || ''}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                      />
+                      <div className="space-y-1.5">
+                        <input
+                          type={
+                            q.type === 'number'
+                              ? 'number'
+                              : q.type === 'email'
+                              ? 'email'
+                              : q.type === 'phone'
+                              ? 'tel'
+                              : 'text'
+                          }
+                          dir={q.type === 'phone' || q.type === 'email' ? 'ltr' : undefined}
+                          value={val}
+                          onChange={(e) => {
+                            clearFieldError(q.id);
+                            setAnswers((p) => ({ ...p, [q.id]: e.target.value }));
+                          }}
+                          placeholder={placeholderText}
+                          className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                            fieldErr
+                              ? 'border-rose-400 focus:ring-rose-500'
+                              : 'border-slate-300 focus:ring-emerald-600'
+                          }`}
+                        />
+                        {emailSuggestion && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950">
+                            <span>
+                              {ui.emailTypoHint}{' '}
+                              <span dir="ltr" className="font-mono underline">
+                                {emailSuggestion}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                clearFieldError(q.id);
+                                setAnswers((p) => ({ ...p, [q.id]: emailSuggestion }));
+                              }}
+                              className="px-2.5 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-extrabold cursor-pointer"
+                            >
+                              {ui.emailApplyFix}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {fieldErr && (
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-700 pt-0.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{fieldErr}</span>
+                      </div>
                     )}
                   </div>
                 );
@@ -1184,89 +1958,109 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
                 </div>
               </div>
 
-              {/* Anti-bot human verification & honeypot */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                <input
-                  type="text"
-                  name="website_hp"
-                  value={honeypotValue}
-                  onChange={(e) => setHoneypotValue(e.target.value)}
-                  tabIndex={-1}
-                  autoComplete="off"
-                  aria-hidden="true"
-                  className="hidden"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={humanChecked}
-                      onChange={(e) => {
-                        setHumanChecked(e.target.checked);
-                        setErrorMsg(null);
-                      }}
-                      className="w-5 h-5 rounded-md border-slate-300 accent-emerald-700 cursor-pointer"
-                    />
-                    <span className="text-xs sm:text-sm font-extrabold text-slate-900">
-                      {ui.humanCheckLabel}
-                    </span>
-                  </label>
-                  {(() => {
-                    const cleanDigits = humanAnswer
-                      .trim()
-                      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-                      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
-                    const isVerified =
-                      humanChecked &&
-                      Boolean(cleanDigits) &&
-                      Number(cleanDigits) === humanChallenge.a + humanChallenge.b;
-                    return isVerified ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{ui.humanVerified}</span>
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-bold text-slate-500">
-                        {ui.humanCheckTitle}
-                      </span>
-                    );
-                  })()}
-                </div>
+              {/* Hidden honeypot always active on every attempt */}
+              <input
+                type="text"
+                name="website_hp"
+                value={honeypotValue}
+                onChange={(e) => setHoneypotValue(e.target.value)}
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                className="hidden"
+              />
 
-                {humanChecked && (
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
-                    <span className="text-xs font-bold text-slate-700">
-                      {ui.humanQuestionPrefix}
-                    </span>
-                    <span
-                      dir="ltr"
-                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-mono text-xs font-extrabold text-slate-900"
-                    >
-                      {humanChallenge.a} + {humanChallenge.b} = ?
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      dir="ltr"
-                      value={humanAnswer}
-                      onChange={(e) => setHumanAnswer(e.target.value)}
-                      placeholder={ui.humanPlaceholder}
-                      className="w-24 px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHumanChallenge(createHumanChallenge());
-                        setHumanAnswer('');
-                      }}
-                      className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-500 cursor-pointer"
-                      title="سؤال جديد"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                    </button>
+              {/* Visible "أنا لست روبوتاً" shown from 2nd registration attempt onward on the device */}
+              {requiresHumanChallenge && (
+                <div
+                  ref={(el) => {
+                    questionRefs.current.__human__ = el;
+                  }}
+                  className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                    fieldErrors.__human__
+                      ? 'bg-rose-50/70 border-rose-400 ring-2 ring-rose-200'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={humanChecked}
+                        onChange={(e) => {
+                          setHumanChecked(e.target.checked);
+                          clearFieldError('__human__');
+                        }}
+                        className="w-5 h-5 rounded-md border-slate-300 accent-emerald-700 cursor-pointer"
+                      />
+                      <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                        {ui.humanCheckLabel}
+                      </span>
+                    </label>
+                    {(() => {
+                      const cleanDigits = normalizeAsciiDigitsClient(humanAnswer).trim();
+                      const isVerified =
+                        humanChecked &&
+                        Boolean(cleanDigits) &&
+                        Number(cleanDigits) === humanChallenge.a + humanChallenge.b;
+                      return isVerified ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>{ui.humanVerified}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-bold text-slate-500">
+                          {ui.humanCheckTitle}
+                        </span>
+                      );
+                    })()}
                   </div>
-                )}
-              </div>
+
+                  {humanChecked && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
+                      <span className="text-xs font-bold text-slate-700">
+                        {ui.humanQuestionPrefix}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-mono text-xs font-extrabold text-slate-900"
+                      >
+                        {humanChallenge.a} + {humanChallenge.b} = ?
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        value={humanAnswer}
+                        onChange={(e) => {
+                          clearFieldError('__human__');
+                          setHumanAnswer(e.target.value);
+                        }}
+                        placeholder={ui.humanPlaceholder}
+                        className="w-24 px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHumanChallenge(createHumanChallenge());
+                          setHumanAnswer('');
+                        }}
+                        className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-500 cursor-pointer"
+                        title="سؤال جديد"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {fieldErrors.__human__ && (
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-700 pt-0.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{fieldErrors.__human__}</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="pt-2 space-y-3">
                 <button

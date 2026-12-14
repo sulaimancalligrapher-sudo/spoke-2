@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbzzgdcPad0z39bdZ4M-thhR0t-lxROJL0sVfhJSkyIEdKpbZj56TIAD-DEE1ZsL_f-P1A/exec';
+  'https://script.google.com/macros/s/AKfycbwsiOWQHgrd7-mSOZ9FH0umUS9g-qt064stZUuHWKZj8s47q9CznOOAG7e81ipKdWxIyA/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -9799,17 +9799,20 @@ function writePortalDataGS(ss, dataObj) {
 
 function getRegistrationQuestionsSheetGS(ss) {
   var sheet = ss.getSheetByName(REG_QUESTIONS_SHEET_NAME);
+  var headers = [
+    "المعرف", "السؤال (عربي)", "السؤال (إنجليزي)", "السؤال (تايلندي)",
+    "نوع الحقل", "إلزامي", "الخيارات JSON", "نص توضيحي",
+    "رابط شرح", "مفعّل", "الترتيب", "ترجمات ووصف إضافي JSON"
+  ];
   if (!sheet) {
     sheet = ss.insertSheet(REG_QUESTIONS_SHEET_NAME);
-    var headers = [
-      "المعرف", "السؤال (عربي)", "السؤال (إنجليزي)", "السؤال (تايلندي)",
-      "نوع الحقل", "إلزامي", "الخيارات JSON", "نص توضيحي",
-      "رابط شرح", "مفعّل", "الترتيب"
-    ];
     sheet.appendRow(headers);
     sheet.getRange(1, 1, 1, headers.length).setBackground("#0f766e").setFontColor("#ffffff").setFontWeight("bold");
     sheet.setFrozenRows(1);
     sheet.setRightToLeft(true);
+  } else if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < 12) {
+    sheet.getRange(1, 12, 1, 1).setValues([["ترجمات ووصف إضافي JSON"]])
+      .setBackground("#0f766e").setFontColor("#ffffff").setFontWeight("bold");
   }
   return sheet;
 }
@@ -9817,7 +9820,7 @@ function getRegistrationQuestionsSheetGS(ss) {
 function readRegistrationQuestionsGS(ss) {
   var sheet = ss.getSheetByName(REG_QUESTIONS_SHEET_NAME);
   if (!sheet || sheet.getLastRow() < 2) return null;
-  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(11, sheet.getLastColumn())).getValues();
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(12, sheet.getLastColumn())).getValues();
   var list = [];
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
@@ -9831,6 +9834,11 @@ function readRegistrationQuestionsGS(ss) {
       var rawOpt = String(row[6] || "").trim();
       if (rawOpt) opts = rawOpt.split(",").map(function(s) { return s.trim(); }).filter(Boolean);
     }
+    var extraQ = {};
+    try {
+      var parsedExtraQ = JSON.parse(String(row[11] || "{}"));
+      if (parsedExtraQ && typeof parsedExtraQ === "object") extraQ = parsedExtraQ;
+    } catch (e2) {}
     var reqStr = String(row[5] || "").trim().toLowerCase();
     var enStr = String(row[9] === undefined || row[9] === "" ? "true" : row[9]).trim().toLowerCase();
     list.push({
@@ -9838,10 +9846,17 @@ function readRegistrationQuestionsGS(ss) {
       label: label,
       labelEn: String(row[2] || "").trim() || undefined,
       labelTh: String(row[3] || "").trim() || undefined,
+      description: String(extraQ.description || "").trim() || undefined,
+      descriptionEn: String(extraQ.descriptionEn || "").trim() || undefined,
+      descriptionTh: String(extraQ.descriptionTh || "").trim() || undefined,
       type: String(row[4] || "text").trim() || "text",
       required: (reqStr === "true" || reqStr === "1" || reqStr === "نعم"),
       options: opts.length > 0 ? opts : undefined,
+      optionsEn: Array.isArray(extraQ.optionsEn) && extraQ.optionsEn.length > 0 ? extraQ.optionsEn : undefined,
+      optionsTh: Array.isArray(extraQ.optionsTh) && extraQ.optionsTh.length > 0 ? extraQ.optionsTh : undefined,
       placeholder: String(row[7] || "").trim() || undefined,
+      placeholderEn: String(extraQ.placeholderEn || "").trim() || undefined,
+      placeholderTh: String(extraQ.placeholderTh || "").trim() || undefined,
       guideUrl: String(row[8] || "").trim() || undefined,
       enabled: !(enStr === "false" || enStr === "0" || enStr === "لا"),
       sortOrder: Number(row[10]) || (i + 1)
@@ -9855,11 +9870,20 @@ function writeRegistrationQuestionsGS(ss, questions) {
   var sheet = getRegistrationQuestionsSheetGS(ss);
   var lastR = sheet.getLastRow();
   if (lastR > 1) {
-    sheet.getRange(2, 1, lastR - 1, Math.max(11, sheet.getLastColumn())).clearContent();
+    sheet.getRange(2, 1, lastR - 1, Math.max(12, sheet.getLastColumn())).clearContent();
   }
   var list = Array.isArray(questions) ? questions : [];
   if (list.length === 0) return;
   var rows = list.map(function(q, idx) {
+    var extraPayload = {
+      description: q.description || "",
+      descriptionEn: q.descriptionEn || "",
+      descriptionTh: q.descriptionTh || "",
+      placeholderEn: q.placeholderEn || "",
+      placeholderTh: q.placeholderTh || "",
+      optionsEn: Array.isArray(q.optionsEn) ? q.optionsEn : undefined,
+      optionsTh: Array.isArray(q.optionsTh) ? q.optionsTh : undefined
+    };
     return [
       String(q.id || ("q_" + (idx + 1))),
       String(q.label || ""),
@@ -9871,10 +9895,11 @@ function writeRegistrationQuestionsGS(ss, questions) {
       String(q.placeholder || ""),
       String(q.guideUrl || ""),
       q.enabled === false ? "لا" : "نعم",
-      Number(q.sortOrder) || (idx + 1)
+      Number(q.sortOrder) || (idx + 1),
+      JSON.stringify(extraPayload)
     ];
   });
-  sheet.getRange(2, 1, rows.length, 11).setValues(rows);
+  sheet.getRange(2, 1, rows.length, 12).setValues(rows);
 }
 
 function getRegistrationSubmissionsSheetGS(ss) {
@@ -9889,11 +9914,16 @@ function getRegistrationSubmissionsSheetGS(ss) {
     sheet = ss.insertSheet(REG_SUBMISSIONS_SHEET_NAME);
     sheet.appendRow(headers);
     sheet.getRange(1, 1, 1, headers.length).setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
+    sheet.getRange("B:B").setNumberFormat("@");
+    sheet.getRange("I:I").setNumberFormat("@");
     sheet.setFrozenRows(1);
     sheet.setRightToLeft(true);
-  } else if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < 14) {
-    sheet.getRange(1, 13, 1, 2).setValues([["معرف الجهاز", "الموقع الجغرافي"]])
-      .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
+  } else {
+    if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < 14) {
+      sheet.getRange(1, 13, 1, 2).setValues([["معرف الجهاز", "الموقع الجغرافي"]])
+        .setBackground("#0c3868").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    try { sheet.getRange("I:I").setNumberFormat("@"); } catch (fmtErr) {}
   }
   return sheet;
 }
@@ -13535,10 +13565,16 @@ function doPost(e) {
         return digits;
       };
       var normSocialSimGS = function(rawVal) {
-        var s = String(rawVal || "").trim().toLowerCase()
-          .replace(new RegExp("^https?://(www\\\\.)?(t\\\\.me|telegram\\\\.me|line\\\\.me/ti/p/~?|line\\\\.me|wa\\\\.me)/?", "i"), "")
-          .replace(/^@+/, "");
-        return s.length >= 3 ? s : "";
+        var raw = String(rawVal || "").trim().toLowerCase();
+        if (!raw || raw === "لا يوجد" || raw === "لايوجد" || raw === "none" || raw === "ไม่มี") return "";
+        var s = raw
+          .replace(new RegExp("^(line|fb|facebook|ig|instagram|tg|telegram|wa|whatsapp|x|twitter)\\\\s*:\\\\s*", "i"), "")
+          .replace(new RegExp("^https?://(www\\\\.|m\\\\.)?(t\\\\.me|telegram\\\\.me|line\\\\.me/ti/p/~?|line\\\\.me|wa\\\\.me|fb\\\\.com|facebook\\\\.com|instagram\\\\.com|instagr\\\\.am|x\\\\.com|twitter\\\\.com)/?", "i"), "")
+          .replace(/^@+/, "")
+          .replace(new RegExp("[?#].*$"), "")
+          .replace(new RegExp("/+$"), "")
+          .trim();
+        return (s.length >= 3 && s !== "لا يوجد" && s !== "none") ? s : "";
       };
       var normNameSimGS = function(rawVal) {
         return String(rawVal || "")
@@ -13666,7 +13702,7 @@ function doPost(e) {
       var tgDeepLink = String(syncSubRes.telegramDirectUrl || "").trim() || (cleanBotUser ? ("https://t.me/" + cleanBotUser + "?start=" + newRegId) : "");
       var createdTgQrUrl = String(syncSubRes.telegramQrImageUrl || "").trim() || (tgDeepLink ? buildQrImageUrlGS(tgDeepLink) : "");
 
-      // 2. حفظ تفاصيل الطلب في ورقة طلبات_التسجيل
+      // 2. حفظ تفاصيل الطلب في ورقة طلبات_التسجيل مع حماية تنسيق النص لرقم الجوال حتى لا يختفي الصفر الأول
       var stage1StatusLabel = "المرحلة 1 - في القسم الافتراضي (" + stage1ProgramName + ")";
       subSheet.appendRow([
         nowSub,
@@ -13677,13 +13713,20 @@ function doPost(e) {
         stage1StatusLabel,
         regTgUser,
         regEmail,
-        regPhone,
+        "",
         JSON.stringify(ansMap),
         JSON.stringify(attList),
         "",
         regDeviceId,
         regLocDisplay
       ]);
+      try {
+        var appendedSubRow = subSheet.getLastRow();
+        subSheet.getRange(appendedSubRow, 2).setNumberFormat("@").setValue(String(newRegId));
+        if (regPhone) {
+          subSheet.getRange(appendedSubRow, 9).setNumberFormat("@").setValue(String(regPhone));
+        }
+      } catch (phoneFmtErr) {}
 
       // 3. فحص تشابه البيانات والجهاز والموقع مع مشتركين أو طلبات سابقة + إشعار الإدارة عبر تيليغرام
       var parseCoordsRegGS = function(locStr) {

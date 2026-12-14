@@ -72,15 +72,35 @@ export function normalizeEmailForMatch(raw?: string): string {
   return clean;
 }
 
+const IGNORED_SOCIAL_PLACEHOLDERS = new Set([
+  'لا يوجد',
+  'لايوجد',
+  'ما عندي',
+  'ليس لدي',
+  'none',
+  'no',
+  'n/a',
+  'na',
+  'nil',
+  'ไม่มี',
+  '-',
+  '—',
+]);
+
 export function normalizeSocialForMatch(raw?: string): string {
   let clean = String(raw || '').trim().toLowerCase();
-  if (!clean) return '';
+  if (!clean || IGNORED_SOCIAL_PLACEHOLDERS.has(clean)) return '';
   clean = clean
-    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me|line\.me\/ti\/p\/~?|line\.me|wa\.me)\/?/i, '')
+    .replace(/^(line|fb|facebook|ig|instagram|tg|telegram|wa|whatsapp|x|twitter)\s*:\s*/i, '')
+    .replace(
+      /^https?:\/\/(www\.|m\.)?(t\.me|telegram\.me|line\.me\/ti\/p\/~?|line\.me|wa\.me|fb\.com|facebook\.com|instagram\.com|instagr\.am|x\.com|twitter\.com)\/?/i,
+      ''
+    )
     .replace(/^@+/, '')
-    .replace(/[/?#].*$/, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '')
     .trim();
-  if (clean.length < 3) return '';
+  if (!clean || IGNORED_SOCIAL_PLACEHOLDERS.has(clean) || clean.length < 3) return '';
   if (/^\d+$/.test(clean) && clean.length >= 7) return ''; // avoid confusing pure phone numbers with handles
   return clean;
 }
@@ -243,9 +263,18 @@ export function extractSubmissionContacts(sub: RegistrationSubmissionRecord): Ex
         kLower.includes('تيليغرام') ||
         kLower.includes('تليجرام') ||
         kLower.includes('لاين') ||
+        kLower.includes('فيس') ||
+        kLower.includes('انستغ') ||
+        kLower.includes('انستق') ||
+        kLower.includes('تويتر') ||
         kLower.includes('تواصل') ||
+        kLower.includes('قنوات') ||
         kLower.includes('telegram') ||
         kLower.includes('line') ||
+        kLower.includes('facebook') ||
+        kLower.includes('instagram') ||
+        kLower.includes('whatsapp') ||
+        kLower === 'x' ||
         kLower.includes('social') ||
         kLower.includes('معرف')
       ) {

@@ -112,6 +112,7 @@ const QUESTION_TYPE_LABELS: Record<RegistrationQuestionType, string> = {
   email: 'بريد إلكتروني',
   select: 'قائمة اختيار متعددة',
   file: 'رفع ملف / صورة (Google Drive + كاميرا)',
+  social_channels: 'قنوات التواصل المتدرجة (لاين / فيسبوك ← البدائل)',
 };
 
 const CONTENT_SECTION_LABELS: Record<'about' | 'programs' | 'gallery' | 'videos', string> = {
@@ -183,6 +184,10 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   // Question editor state
   const [editingQuestion, setEditingQuestion] = useState<RegistrationQuestion | null>(null);
   const [optionsDraft, setOptionsDraft] = useState('');
+  const [optionsEnDraft, setOptionsEnDraft] = useState('');
+  const [optionsThDraft, setOptionsThDraft] = useState('');
+  const [translatingQuestion, setTranslatingQuestion] = useState(false);
+  const [batchTranslatingQuestions, setBatchTranslatingQuestions] = useState(false);
 
   // Submissions review & Stage 2 promotion state
   const [submissions, setSubmissions] = useState<RegistrationSubmissionRecord[]>([]);
@@ -1002,6 +1007,149 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
     });
   };
 
+  const openQuestionForEdit = (q: RegistrationQuestion) => {
+    setOptionsDraft((q.options || []).join('\n'));
+    setOptionsEnDraft((q.optionsEn || []).join('\n'));
+    setOptionsThDraft((q.optionsTh || []).join('\n'));
+    setEditingQuestion({ ...q });
+  };
+
+  const handleAutoTranslateEditingQuestion = async () => {
+    if (!editingQuestion || translatingQuestion) return;
+    const queue: { id: string; text: string }[] = [];
+    if (editingQuestion.label?.trim()) {
+      queue.push({ id: 'label', text: editingQuestion.label.trim() });
+    }
+    if (editingQuestion.description?.trim()) {
+      queue.push({ id: 'description', text: editingQuestion.description.trim() });
+    }
+    if (editingQuestion.placeholder?.trim()) {
+      queue.push({ id: 'placeholder', text: editingQuestion.placeholder.trim() });
+    }
+    const optLines =
+      editingQuestion.type === 'select'
+        ? optionsDraft
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+    optLines.forEach((line, idx) => {
+      queue.push({ id: `opt_${idx}`, text: line });
+    });
+
+    if (queue.length === 0) {
+      setBanner({ success: false, text: 'اكتب نص السؤال أو الوصف بالعربية أولاً قبل الترجمة.' });
+      return;
+    }
+
+    setTranslatingQuestion(true);
+    try {
+      const results = await translateBatchWithAI(queue, geminiApiKey);
+      setEditingQuestion((prev) =>
+        prev
+          ? {
+              ...prev,
+              labelEn: results.label?.en || prev.labelEn || '',
+              labelTh: results.label?.th || prev.labelTh || '',
+              descriptionEn: results.description?.en || prev.descriptionEn || '',
+              descriptionTh: results.description?.th || prev.descriptionTh || '',
+              placeholderEn: results.placeholder?.en || prev.placeholderEn || '',
+              placeholderTh: results.placeholder?.th || prev.placeholderTh || '',
+            }
+          : prev
+      );
+      if (optLines.length > 0) {
+        const curEn = optionsEnDraft.split('\n');
+        const curTh = optionsThDraft.split('\n');
+        setOptionsEnDraft(
+          optLines.map((_, idx) => results[`opt_${idx}`]?.en || curEn[idx]?.trim() || '').join('\n')
+        );
+        setOptionsThDraft(
+          optLines.map((_, idx) => results[`opt_${idx}`]?.th || curTh[idx]?.trim() || '').join('\n')
+        );
+      }
+      setBanner({
+        success: true,
+        text: 'تمت ترجمة السؤال والوصف والتلميح والخيارات تلقائياً إلى الإنجليزية والتايلندية. يمكنك مراجعتها ثم الضغط على «اعتماد السؤال».',
+      });
+    } catch {
+      setBanner({ success: false, text: 'تعذر إتمام الترجمة الآلية حالياً. حاول مرة أخرى.' });
+    } finally {
+      setTranslatingQuestion(false);
+    }
+  };
+
+  const handleBatchTranslateMissingQuestions = async () => {
+    if (batchTranslatingQuestions) return;
+    const queue: { id: string; text: string }[] = [];
+    questions.forEach((q) => {
+      if (q.label?.trim() && (!q.labelEn?.trim() || !q.labelTh?.trim())) {
+        queue.push({ id: `q::${q.id}::label`, text: q.label.trim() });
+      }
+      if (q.description?.trim() && (!q.descriptionEn?.trim() || !q.descriptionTh?.trim())) {
+        queue.push({ id: `q::${q.id}::description`, text: q.description.trim() });
+      }
+      if (q.placeholder?.trim() && (!q.placeholderEn?.trim() || !q.placeholderTh?.trim())) {
+        queue.push({ id: `q::${q.id}::placeholder`, text: q.placeholder.trim() });
+      }
+      if (q.type === 'select' && Array.isArray(q.options)) {
+        q.options.forEach((opt, idx) => {
+          if (opt?.trim() && (!q.optionsEn?.[idx]?.trim() || !q.optionsTh?.[idx]?.trim())) {
+            queue.push({ id: `q::${q.id}::opt::${idx}`, text: opt.trim() });
+          }
+        });
+      }
+    });
+
+    if (queue.length === 0) {
+      setBanner({ success: true, text: 'جميع الأسئلة وأوصافها مترجمة بالفعل إلى الإنجليزية والتايلندية!' });
+      return;
+    }
+
+    setBatchTranslatingQuestions(true);
+    try {
+      const results: Record<string, { th: string; en: string }> = {};
+      for (let i = 0; i < queue.length; i += 20) {
+        const partial = await translateBatchWithAI(queue.slice(i, i + 20), geminiApiKey);
+        Object.assign(results, partial);
+      }
+
+      const nextList = questions.map((q) => {
+        const lTr = results[`q::${q.id}::label`];
+        const dTr = results[`q::${q.id}::description`];
+        const pTr = results[`q::${q.id}::placeholder`];
+        const nextOptsEn =
+          q.type === 'select' && Array.isArray(q.options)
+            ? q.options.map((_, idx) => q.optionsEn?.[idx]?.trim() || results[`q::${q.id}::opt::${idx}`]?.en || '')
+            : q.optionsEn;
+        const nextOptsTh =
+          q.type === 'select' && Array.isArray(q.options)
+            ? q.options.map((_, idx) => q.optionsTh?.[idx]?.trim() || results[`q::${q.id}::opt::${idx}`]?.th || '')
+            : q.optionsTh;
+        return {
+          ...q,
+          labelEn: q.labelEn?.trim() || lTr?.en || undefined,
+          labelTh: q.labelTh?.trim() || lTr?.th || undefined,
+          descriptionEn: q.descriptionEn?.trim() || dTr?.en || undefined,
+          descriptionTh: q.descriptionTh?.trim() || dTr?.th || undefined,
+          placeholderEn: q.placeholderEn?.trim() || pTr?.en || undefined,
+          placeholderTh: q.placeholderTh?.trim() || pTr?.th || undefined,
+          optionsEn: nextOptsEn,
+          optionsTh: nextOptsTh,
+        };
+      });
+      onUpdateQuestions(nextList);
+      setBanner({
+        success: true,
+        text: `تمت ترجمة ${Object.keys(results).length} عنصراً من الأسئلة تلقائياً. اضغط «حفظ ومزامنة الأسئلة» لحفظها في الشيت.`,
+      });
+    } catch {
+      setBanner({ success: false, text: 'حدث خطأ أثناء الترجمة الجماعية للأسئلة.' });
+    } finally {
+      setBatchTranslatingQuestions(false);
+    }
+  };
+
   const handleSaveEditingQuestion = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingQuestion || !editingQuestion.label.trim()) return;
@@ -1012,9 +1160,21 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
             .map((s) => s.trim())
             .filter(Boolean)
         : undefined;
+    const enLines = optionsEnDraft.split('\n').map((s) => s.trim());
+    const thLines = optionsThDraft.split('\n').map((s) => s.trim());
+    const cleanOptionsEn =
+      cleanOptions && enLines.some(Boolean)
+        ? cleanOptions.map((_, idx) => enLines[idx] || '')
+        : undefined;
+    const cleanOptionsTh =
+      cleanOptions && thLines.some(Boolean)
+        ? cleanOptions.map((_, idx) => thLines[idx] || '')
+        : undefined;
     const finalized: RegistrationQuestion = {
       ...editingQuestion,
       options: cleanOptions,
+      optionsEn: cleanOptionsEn,
+      optionsTh: cleanOptionsTh,
     };
     const exists = questions.some((q) => q.id === finalized.id);
     const nextList = exists
@@ -3836,11 +3996,28 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
 
               <button
                 type="button"
+                onClick={handleBatchTranslateMissingQuestions}
+                disabled={batchTranslatingQuestions || busy}
+                className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {batchTranslatingQuestions ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>ترجمة الأسئلة الناقصة آلياً</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setOptionsDraft('');
+                  setOptionsEnDraft('');
+                  setOptionsThDraft('');
                   setEditingQuestion({
                     id: `q_${Date.now()}`,
                     label: '',
+                    description: '',
                     type: 'text',
                     required: false,
                     enabled: true,
@@ -3868,71 +4045,164 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
           {editingQuestion && (
             <form
               onSubmit={handleSaveEditingQuestion}
-              className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3"
+              className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-slate-900">تحرير سؤال التسجيل</span>
-                <button
-                  type="button"
-                  onClick={() => setEditingQuestion(null)}
-                  className="p-1 text-slate-500 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                  تحرير سؤال التسجيل والوصف والترجمة
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAutoTranslateEditingQuestion}
+                    disabled={translatingQuestion}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {translatingQuestion ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>ترجمة آلية (EN / TH)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingQuestion(null)}
+                    className="p-1 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={editingQuestion.label}
-                  onChange={(e) => setEditingQuestion({ ...editingQuestion, label: e.target.value })}
-                  placeholder="نص السؤال بالعربية *"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                />
-                <select
-                  value={editingQuestion.type}
-                  onChange={(e) =>
-                    setEditingQuestion({
-                      ...editingQuestion,
-                      type: e.target.value as RegistrationQuestionType,
-                    })
-                  }
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                >
-                  {Object.entries(QUESTION_TYPE_LABELS).map(([k, lbl]) => (
-                    <option key={k} value={k}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={editingQuestion.labelEn || ''}
-                  onChange={(e) =>
-                    setEditingQuestion({ ...editingQuestion, labelEn: e.target.value })
-                  }
-                  placeholder="السؤال بالإنجليزية (اختياري)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-                <input
-                  type="text"
-                  value={editingQuestion.labelTh || ''}
-                  onChange={(e) =>
-                    setEditingQuestion({ ...editingQuestion, labelTh: e.target.value })
-                  }
-                  placeholder="السؤال بالتايلندية (اختياري)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-                <input
-                  type="text"
-                  value={editingQuestion.placeholder || ''}
-                  onChange={(e) =>
-                    setEditingQuestion({ ...editingQuestion, placeholder: e.target.value })
-                  }
-                  placeholder="نص تلميح داخل الحقل (Placeholder)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                />
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700">نص السؤال بالعربية *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingQuestion.label}
+                    onChange={(e) => setEditingQuestion({ ...editingQuestion, label: e.target.value })}
+                    placeholder="نص السؤال بالعربية *"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700">نوع الحقل</label>
+                  <select
+                    value={editingQuestion.type}
+                    onChange={(e) =>
+                      setEditingQuestion({
+                        ...editingQuestion,
+                        type: e.target.value as RegistrationQuestionType,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                  >
+                    {Object.entries(QUESTION_TYPE_LABELS).map(([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-600">السؤال بالإنجليزية</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editingQuestion.labelEn || ''}
+                    onChange={(e) =>
+                      setEditingQuestion({ ...editingQuestion, labelEn: e.target.value })
+                    }
+                    placeholder="Question in English (optional)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-600">السؤال بالتايلندية</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editingQuestion.labelTh || ''}
+                    onChange={(e) =>
+                      setEditingQuestion({ ...editingQuestion, labelTh: e.target.value })
+                    }
+                    placeholder="คำถามภาษาไทย (ไม่บังคับ)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+
+                {/* نص الوصف / الإرشاد داخل الاستمارة */}
+                <div className="md:col-span-2 p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                  <div className="text-[11px] font-extrabold text-emerald-900">
+                    نص الوصف / الإرشاد للمتقدم (يظهر داخل صندوق السؤال في الاستمارة)
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <textarea
+                      rows={2}
+                      value={editingQuestion.description || ''}
+                      onChange={(e) =>
+                        setEditingQuestion({ ...editingQuestion, description: e.target.value })
+                      }
+                      placeholder="الوصف / الإرشاد بالعربية (اختياري)"
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50/50 text-xs"
+                    />
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={editingQuestion.descriptionEn || ''}
+                      onChange={(e) =>
+                        setEditingQuestion({ ...editingQuestion, descriptionEn: e.target.value })
+                      }
+                      placeholder="Helper description in English"
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50/50 text-xs"
+                    />
+                    <textarea
+                      rows={2}
+                      dir="ltr"
+                      value={editingQuestion.descriptionTh || ''}
+                      onChange={(e) =>
+                        setEditingQuestion({ ...editingQuestion, descriptionTh: e.target.value })
+                      }
+                      placeholder="คำอธิบายเพิ่มเติมภาษาไทย"
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50/50 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    value={editingQuestion.placeholder || ''}
+                    onChange={(e) =>
+                      setEditingQuestion({ ...editingQuestion, placeholder: e.target.value })
+                    }
+                    placeholder="نص التلميح داخل الحقل (عربي)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editingQuestion.placeholderEn || ''}
+                    onChange={(e) =>
+                      setEditingQuestion({ ...editingQuestion, placeholderEn: e.target.value })
+                    }
+                    placeholder="Placeholder (English)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editingQuestion.placeholderTh || ''}
+                    onChange={(e) =>
+                      setEditingQuestion({ ...editingQuestion, placeholderTh: e.target.value })
+                    }
+                    placeholder="Placeholder (Thai)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+
                 <input
                   type="text"
                   dir="ltr"
@@ -3941,16 +4211,35 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                     setEditingQuestion({ ...editingQuestion, guideUrl: e.target.value })
                   }
                   placeholder="رابط توضيحي اختياري (https://...)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  className="md:col-span-2 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
                 />
+
                 {editingQuestion.type === 'select' && (
-                  <textarea
-                    rows={3}
-                    value={optionsDraft}
-                    onChange={(e) => setOptionsDraft(e.target.value)}
-                    placeholder="اكتب كل خيار في سطر مستقل..."
-                    className="md:col-span-2 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                  />
+                  <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <textarea
+                      rows={3}
+                      value={optionsDraft}
+                      onChange={(e) => setOptionsDraft(e.target.value)}
+                      placeholder="الخيارات بالعربية (كل خيار في سطر)..."
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                    <textarea
+                      rows={3}
+                      dir="ltr"
+                      value={optionsEnDraft}
+                      onChange={(e) => setOptionsEnDraft(e.target.value)}
+                      placeholder="Options in English (line by line)..."
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                    <textarea
+                      rows={3}
+                      dir="ltr"
+                      value={optionsThDraft}
+                      onChange={(e) => setOptionsThDraft(e.target.value)}
+                      placeholder="ตัวเลือกภาษาไทย (ทีละบรรทัด)..."
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -4005,7 +4294,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                   key={q.id}
                   className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     <div className="text-xs sm:text-sm font-extrabold text-slate-900">
                       <span className="font-mono text-emerald-700 ml-1.5">{idx + 1}.</span>
                       {q.label}
@@ -4013,9 +4302,20 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                         <span className="text-[11px] font-bold text-rose-600 mr-2">· إلزامي</span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      النوع: {QUESTION_TYPE_LABELS[q.type]} ·{' '}
-                      {q.enabled === false ? 'مخفي' : 'ظاهر في الاستمارة'}
+                    {q.description && (
+                      <div className="text-[11px] text-slate-600">{q.description}</div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                      <span>
+                        النوع: {QUESTION_TYPE_LABELS[q.type]} ·{' '}
+                        {q.enabled === false ? 'مخفي' : 'ظاهر في الاستمارة'}
+                      </span>
+                      <span className="text-emerald-700 font-bold">
+                        {q.labelEn ? '✓ EN' : '· EN'}
+                      </span>
+                      <span className="text-emerald-700 font-bold">
+                        {q.labelTh ? '✓ TH' : '· TH'}
+                      </span>
                     </div>
                   </div>
 
@@ -4038,10 +4338,7 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setOptionsDraft((q.options || []).join('\n'));
-                        setEditingQuestion(q);
-                      }}
+                      onClick={() => openQuestionForEdit(q)}
                       className="p-1.5 rounded-lg border border-slate-200 bg-white text-indigo-700 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />

@@ -825,17 +825,25 @@ export type RegistrationQuestionType =
   | 'phone'
   | 'email'
   | 'select'
-  | 'file';
+  | 'file'
+  | 'social_channels';
 
 export interface RegistrationQuestion {
   id: string;
   label: string;
   labelEn?: string;
   labelTh?: string;
+  description?: string;
+  descriptionEn?: string;
+  descriptionTh?: string;
   type: RegistrationQuestionType;
   required: boolean;
   options?: string[];
+  optionsEn?: string[];
+  optionsTh?: string[];
   placeholder?: string;
+  placeholderEn?: string;
+  placeholderTh?: string;
   guideUrl?: string;
   enabled: boolean;
   sortOrder: number;
