@@ -1,3 +1,5 @@
+import { getActiveSheetsWebhookUrl } from './googleSheets';
+
 export type SupportedLang = 'ar' | 'th' | 'en';
 
 export interface TranslationItem {
@@ -6975,7 +6977,10 @@ export async function translateSingleWithAI(
   const clean = (text || '').trim();
   if (!clean) return { th: '', en: '' };
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-sheets-webhook': getActiveSheetsWebhookUrl(),
+  };
   if (apiKey) headers['x-gemini-key'] = apiKey;
 
   // 1. Try backend /api/translate
@@ -7008,7 +7013,10 @@ export async function translateBatchWithAI(
 ): Promise<Record<string, { th: string; en: string }>> {
   if (!items || items.length === 0) return {};
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-sheets-webhook': getActiveSheetsWebhookUrl(),
+  };
   if (apiKey) headers['x-gemini-key'] = apiKey;
 
   // 1. Try backend /api/translate

@@ -1,25 +1,39 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  Award,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Globe,
   GraduationCap,
   Heart,
   MessageCircle,
+  Package,
   Search,
+  ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Star,
   Truck,
   Users,
 } from 'lucide-react';
 import type {
   PortalContentItem,
   PortalSettingsConfig,
+  StoreFeatureCardIcon,
   StoreProduct,
   StorePublicData,
   StoreTrainingFormat,
 } from '../../types';
-import { getProductPriceSummary } from '../../utils/storeSheets';
+import {
+  formatCountdownParts,
+  getBannerSlideUrls,
+  getProductPriceSummary,
+  parseStoreFeatureCards,
+  resolveEffectiveProductPricing,
+} from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
 import {
   doesProgramMatchFilterTab,
@@ -32,6 +46,8 @@ import {
   resolveProgramCardVisuals,
 } from '../../utils/portalSheets';
 import {
+  getLocalizedStoreBannerPrimaryBtn,
+  getLocalizedStoreBannerSecondaryBtn,
   getLocalizedStoreBannerSubtitle,
   getLocalizedStoreBannerTitle,
   getLocalizedStoreCategoryName,
@@ -54,6 +70,19 @@ interface StorefrontViewProps {
   onToggleFavorite: (productId: string) => void;
   onSelectProgram: (program: PortalContentItem) => void;
 }
+
+const FEATURE_ICON_MAP: Record<StoreFeatureCardIcon, { icon: React.ReactNode; tone: string }> = {
+  truck: { icon: <Truck className="w-4 h-4" />, tone: 'bg-emerald-50 text-emerald-800' },
+  graduation: { icon: <GraduationCap className="w-4 h-4" />, tone: 'bg-amber-50 text-amber-700' },
+  message: { icon: <MessageCircle className="w-4 h-4" />, tone: 'bg-sky-50 text-sky-700' },
+  sparkles: { icon: <Sparkles className="w-4 h-4" />, tone: 'bg-violet-50 text-violet-700' },
+  shield: { icon: <ShieldCheck className="w-4 h-4" />, tone: 'bg-teal-50 text-teal-800' },
+  award: { icon: <Award className="w-4 h-4" />, tone: 'bg-amber-50 text-amber-800' },
+  clock: { icon: <Clock className="w-4 h-4" />, tone: 'bg-indigo-50 text-indigo-700' },
+  package: { icon: <Package className="w-4 h-4" />, tone: 'bg-slate-100 text-slate-800' },
+  star: { icon: <Star className="w-4 h-4" />, tone: 'bg-yellow-50 text-amber-700' },
+  globe: { icon: <Globe className="w-4 h-4" />, tone: 'bg-cyan-50 text-cyan-800' },
+};
 
 export const StorefrontView: React.FC<StorefrontViewProps> = ({
   storeData,
@@ -82,10 +111,47 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     'featured'
   );
   const [activeProgramTabId, setActiveProgramTabId] = useState<string>('all');
+  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const activeBanner = useMemo(
     () => banners.find((b) => b.is_active) || banners[0],
     [banners]
+  );
+
+  const heroSlideUrls = useMemo(() => getBannerSlideUrls(activeBanner), [activeBanner]);
+
+  useEffect(() => {
+    setHeroSlideIdx(0);
+  }, [activeBanner?.id, heroSlideUrls.length]);
+
+  useEffect(() => {
+    if (heroSlideUrls.length <= 1) return;
+    const id = window.setInterval(() => {
+      setHeroSlideIdx((prev) => (prev + 1) % heroSlideUrls.length);
+    }, 5500);
+    return () => window.clearInterval(id);
+  }, [heroSlideUrls.length]);
+
+  const hasTimedPromoWithCountdown = useMemo(
+    () =>
+      products.some((p) => {
+        if (!p.is_active || !p.promo_enabled) return false;
+        const pr = resolveEffectiveProductPricing(p, nowMs);
+        return pr.isPromoActive && pr.endsAtMs !== null;
+      }),
+    [products, nowMs]
+  );
+
+  useEffect(() => {
+    if (!hasTimedPromoWithCountdown) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasTimedPromoWithCountdown]);
+
+  const activeFeatureCards = useMemo(
+    () => parseStoreFeatureCards(settings.feature_cards_json).filter((c) => c.is_active !== false),
+    [settings.feature_cards_json]
   );
 
   const activeCategories = useMemo(
@@ -121,16 +187,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
     if (sortBy === 'price_asc') {
       return [...list].sort(
-        (a, b) => getProductPriceSummary(a).minPrice - getProductPriceSummary(b).minPrice
+        (a, b) => getProductPriceSummary(a, nowMs).minPrice - getProductPriceSummary(b, nowMs).minPrice
       );
     }
     if (sortBy === 'price_desc') {
       return [...list].sort(
-        (a, b) => getProductPriceSummary(b).minPrice - getProductPriceSummary(a).minPrice
+        (a, b) => getProductPriceSummary(b, nowMs).minPrice - getProductPriceSummary(a, nowMs).minPrice
       );
     }
-    return [...list].sort((a, b) => Number(b.is_featured) - Number(a.is_featured));
-  }, [products, activeCategory, searchQuery, sortBy, favorites]);
+    return [...list].sort((a, b) => {
+      const orderDiff = (a.sort_order ?? 9999) - (b.sort_order ?? 9999);
+      if (orderDiff !== 0) return orderDiff;
+      return Number(b.is_featured) - Number(a.is_featured);
+    });
+  }, [products, activeCategory, searchQuery, sortBy, favorites, nowMs]);
 
   const programFilterTabs = useMemo(
     () => getEffectiveProgramFilterTabs(portalSettings),
@@ -157,10 +227,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   }, [categories, lang]);
 
   const storeDisplayName = getLocalizedStoreSetting(settings, 'store_name', lang);
+  const currentHeroImg = heroSlideUrls[heroSlideIdx % Math.max(1, heroSlideUrls.length)] || '';
 
   return (
     <div className="space-y-12 pb-16">
-      {/* Hero Banner */}
+      {/* Hero Banner & Dynamic Feature Cards */}
       {activeBanner && (
         <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-6 sm:pt-8">
           <div className="relative overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
@@ -181,7 +252,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     className="px-6 py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-colors"
                   >
                     <Sparkles className="w-4 h-4 text-amber-300" />
-                    <span>{tUi('browse_products_btn')}</span>
+                    <span>{getLocalizedStoreBannerPrimaryBtn(activeBanner, settings, lang)}</span>
                   </a>
                   {storePrograms.length > 0 && (
                     <a
@@ -190,54 +261,95 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     >
                       <GraduationCap className="w-4 h-4 text-emerald-800" />
                       <span>
-                        {tUi('training_programs_btn')} ({storePrograms.length})
+                        {getLocalizedStoreBannerSecondaryBtn(activeBanner, settings, lang)} ({storePrograms.length})
                       </span>
                     </a>
                   )}
                 </div>
               </div>
-              <div className="lg:col-span-6 h-full">
+
+              {/* Slideshow Column */}
+              <div className="lg:col-span-6 h-full relative group">
                 <StoreImage
-                  src={activeBanner.image_url}
+                  src={currentHeroImg}
                   alt={getLocalizedStoreBannerTitle(activeBanner, lang)}
                   aspectClass="aspect-[16/10] lg:aspect-[16/11]"
                 />
+                {heroSlideUrls.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHeroSlideIdx((prev) => (prev - 1 + heroSlideUrls.length) % heroSlideUrls.length)
+                      }
+                      aria-label="Previous slide"
+                      className="absolute top-1/2 -translate-y-1/2 left-3 w-9 h-9 rounded-xl bg-white/85 hover:bg-white text-slate-900 shadow-md flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeroSlideIdx((prev) => (prev + 1) % heroSlideUrls.length)}
+                      aria-label="Next slide"
+                      className="absolute top-1/2 -translate-y-1/2 right-3 w-9 h-9 rounded-xl bg-white/85 hover:bg-white text-slate-900 shadow-md flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-1.5">
+                      {heroSlideUrls.map((_, sIdx) => (
+                        <button
+                          key={sIdx}
+                          type="button"
+                          onClick={() => setHeroSlideIdx(sIdx)}
+                          aria-label={`Slide ${sIdx + 1}`}
+                          className={`h-2 rounded-full transition-all cursor-pointer ${
+                            sIdx === heroSlideIdx ? 'w-6 bg-white shadow' : 'w-2 bg-white/60 hover:bg-white/90'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Service Highlights */}
-          <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center shrink-0">
-                <Truck className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-extrabold text-slate-900">{tUi('feat_shipping_title')}</div>
-                <div className="text-[11px] text-slate-500">
-                  {tUi('feat_shipping_desc_prefix')} {settings.free_shipping_min} {settings.currency}
-                </div>
-              </div>
+          {/* Dynamic Service Feature Cards */}
+          {activeFeatureCards.length > 0 && (
+            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {activeFeatureCards.map((fc) => {
+                const iconMeta = FEATURE_ICON_MAP[fc.icon] || FEATURE_ICON_MAP.sparkles;
+                const fcTitle =
+                  lang === 'th'
+                    ? fc.title_th?.trim() || fc.title
+                    : lang === 'en'
+                    ? fc.title_en?.trim() || fc.title
+                    : fc.title;
+                const fcDesc =
+                  lang === 'th'
+                    ? fc.description_th?.trim() || fc.description
+                    : lang === 'en'
+                    ? fc.description_en?.trim() || fc.description
+                    : fc.description;
+                return (
+                  <div
+                    key={fc.id}
+                    className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 flex items-center gap-3 shadow-2xs"
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconMeta.tone}`}
+                    >
+                      {iconMeta.icon}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 truncate">{fcTitle}</div>
+                      {fcDesc && <div className="text-[11px] text-slate-500 line-clamp-2">{fcDesc}</div>}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-                <GraduationCap className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-extrabold text-slate-900">{tUi('feat_programs_title')}</div>
-                <div className="text-[11px] text-slate-500">{tUi('feat_programs_desc')}</div>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
-                <MessageCircle className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-extrabold text-slate-900">{tUi('feat_tg_title')}</div>
-                <div className="text-[11px] text-slate-500">{tUi('feat_tg_desc')}</div>
-              </div>
-            </div>
-          </div>
+          )}
         </section>
       )}
 
@@ -323,13 +435,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredProducts.map((product) => {
-              const summary = getProductPriceSummary(product);
+              const summary = getProductPriceSummary(product, nowMs);
+              const { pricing } = summary;
               const isFav = favorites.includes(product.id);
               const outOfStock = product.stock <= 0;
               const catLabel =
                 categoryNameById.get(product.category_id) || tUi('default_category_label');
               const prodName = getLocalizedStoreProductName(product, lang);
               const prodDesc = getLocalizedStoreProductDesc(product, lang);
+              const countdown =
+                pricing.isPromoActive && pricing.showCountdown && pricing.endsAtMs !== null
+                  ? formatCountdownParts(pricing.endsAtMs, nowMs)
+                  : null;
+              const promoBadgeText =
+                lang === 'th'
+                  ? product.promo_label_th?.trim() || product.promo_label?.trim()
+                  : lang === 'en'
+                  ? product.promo_label_en?.trim() || product.promo_label?.trim()
+                  : product.promo_label?.trim();
 
               return (
                 <article
@@ -339,14 +462,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   <div>
                     <div
                       onClick={() => onSelectProduct(product)}
-                      className="relative cursor-pointer overflow-hidden"
+                      className="relative cursor-pointer overflow-hidden border-b border-slate-100 bg-white"
                     >
                       <StoreImage
                         src={product.image_url}
                         alt={prodName}
                         aspectClass="aspect-[4/3]"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        fitMode="contain"
+                        className="w-full h-full object-contain p-2 group-hover:scale-[1.03] transition-transform duration-300"
                       />
+
+                      {pricing.isPromoActive && pricing.discountPercent > 0 && (
+                        <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shadow-xs tabular-nums">
+                          -{pricing.discountPercent}%{promoBadgeText ? ` · ${promoBadgeText}` : ''}
+                        </div>
+                      )}
 
                       <button
                         type="button"
@@ -389,22 +519,39 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <p className="text-xs text-slate-600 leading-relaxed line-clamp-2 min-h-[36px]">
                         {prodDesc}
                       </p>
+
+                      {countdown && countdown.active && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold text-amber-900">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-amber-700" />
+                            <span>{tUi('promo_ends_in')}</span>
+                          </span>
+                          <span dir="ltr" className="font-mono tabular-nums text-rose-700">
+                            {countdown.days > 0 ? `${countdown.days}d ` : ''}
+                            {countdown.hours}:{countdown.minutes}:{countdown.seconds}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-slate-100">
                     <div>
                       <div className="flex items-baseline gap-1.5">
-                        <span className="text-lg font-extrabold text-emerald-900 tabular-nums">
+                        <span
+                          className={`text-lg font-extrabold tabular-nums ${
+                            pricing.isPromoActive ? 'text-rose-700' : 'text-emerald-900'
+                          }`}
+                        >
                           {summary.hasRange
                             ? `${summary.minPrice} - ${summary.maxPrice}`
                             : summary.defaultPrice}{' '}
                           {settings.currency}
                         </span>
                       </div>
-                      {product.compare_at_price && product.compare_at_price > summary.minPrice && (
+                      {pricing.crossedOutPrice !== null && pricing.crossedOutPrice > summary.minPrice && (
                         <span className="text-[11px] text-slate-400 line-through tabular-nums">
-                          {product.compare_at_price} {settings.currency}
+                          {pricing.crossedOutPrice} {settings.currency}
                         </span>
                       )}
                     </div>
@@ -635,9 +782,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       {/* Bottom Telegram Assistance */}
       {tgHandle && (
         <section className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div
-            className={`rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xs`}
-          >
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xs">
             <div className={`space-y-1 text-center ${lang === 'ar' ? 'sm:text-right' : 'sm:text-left'}`}>
               <h3 className="text-lg font-extrabold text-slate-900">{tUi('help_box_title')}</h3>
               <p className="text-xs sm:text-sm text-slate-600">{tUi('help_box_desc')}</p>

@@ -453,6 +453,13 @@ export default function App() {
   const [isRefreshingStudentStage, setIsRefreshingStudentStage] = useState(false);
   const [storeData, setStoreData] = useState<StorePublicData>(() => getLocalStoreData());
   const [storeRouteMode, setStoreRouteMode] = useState<'none' | 'store' | 'orders'>('none');
+  const [storeInitialProductId, setStoreInitialProductId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('product') || null;
+    } catch {
+      return null;
+    }
+  });
   const [storeEntryToast, setStoreEntryToast] = useState<string | null>(null);
   const [markingRouteMode, setMarkingRouteMode] = useState<boolean>(() => {
     try {
@@ -1204,10 +1211,14 @@ export default function App() {
         setIsAdminView(false);
         const lowerHash = hash.toLowerCase();
         const shareParam = (searchParams.get('share') || '').trim().toLowerCase();
+        const productParam = (searchParams.get('product') || '').trim();
         if (lowerHash === '#store-orders' || path === '/store-orders') {
           setStoreRouteMode('orders');
-        } else if (lowerHash === '#store' || path === '/store') {
+        } else if (lowerHash === '#store' || path === '/store' || productParam) {
           setStoreRouteMode('store');
+          if (productParam) {
+            setStoreInitialProductId(productParam);
+          }
         } else {
           setStoreRouteMode('none');
         }
@@ -3157,6 +3168,7 @@ export default function App() {
       if (snap.screen === 'store') {
         return `${u.pathname}${u.search}#store`;
       }
+      u.searchParams.delete('product');
       if (snap.screen === 'orders') {
         return `${u.pathname}${u.search}#store-orders`;
       }
@@ -3763,13 +3775,17 @@ export default function App() {
               saveLocalPortalData(next);
             }}
             initialView={storeRouteMode === 'orders' ? 'orders' : 'store'}
+            initialProductId={storeInitialProductId}
+            onClearInitialProductId={() => setStoreInitialProductId(null)}
             initialToast={storeEntryToast}
             onClearInitialToast={() => setStoreEntryToast(null)}
             webhookUrl={sheetsConfig.webhookUrl}
+            registrants={currentStudent ? [currentStudent] : undefined}
             lang={currentLang}
             onSelectLang={handleSelectLang}
             onBackToPortal={() => {
               setStoreEntryToast(null);
+              setStoreInitialProductId(null);
               setStoreRouteMode('none');
             }}
             onOpenStage1Registration={(progLabel) => {

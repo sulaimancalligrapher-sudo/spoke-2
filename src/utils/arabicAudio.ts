@@ -1,4 +1,5 @@
 import { getDirectAudioUrl } from './mediaUrl';
+import { getActiveSheetsWebhookUrl } from './googleSheets';
 
 // Global state to track currently playing audio
 let currentAudioElement: HTMLAudioElement | null = null;
@@ -227,7 +228,10 @@ export async function speakArabicGemini(
 
     const res = await fetch('/api/tts', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-sheets-webhook': getActiveSheetsWebhookUrl(),
+      },
       body: JSON.stringify({ text, slow }),
     });
 

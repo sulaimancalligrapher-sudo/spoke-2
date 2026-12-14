@@ -7,13 +7,15 @@ interface StoreImageProps {
   alt: string;
   aspectClass?: string;
   className?: string;
+  fitMode?: 'cover' | 'contain';
 }
 
 export const StoreImage: React.FC<StoreImageProps> = ({
   src,
   alt,
   aspectClass = 'aspect-[4/3]',
-  className = 'w-full h-full object-cover',
+  className,
+  fitMode = 'cover',
 }) => {
   const resolved = resolveStoreImageUrl(src);
   const [failed, setFailed] = useState(false);
@@ -22,8 +24,16 @@ export const StoreImage: React.FC<StoreImageProps> = ({
     setFailed(false);
   }, [resolved]);
 
+  const imgClass =
+    className ||
+    (fitMode === 'contain'
+      ? 'w-full h-full object-contain p-2 transition-transform duration-300'
+      : 'w-full h-full object-cover');
+
+  const wrapperBg = fitMode === 'contain' ? 'bg-white' : 'bg-slate-100';
+
   return (
-    <div className={`relative overflow-hidden bg-slate-100 ${aspectClass}`}>
+    <div className={`relative overflow-hidden ${wrapperBg} ${aspectClass}`}>
       {!failed && resolved ? (
         <img
           src={resolved}
@@ -33,7 +43,7 @@ export const StoreImage: React.FC<StoreImageProps> = ({
           referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => setFailed(true)}
-          className={className}
+          className={imgClass}
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-slate-400">

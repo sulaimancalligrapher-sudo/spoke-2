@@ -1,17 +1,24 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Award,
+  BadgeCheck,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderTree,
   GraduationCap,
+  Image as ImageIcon,
   Languages,
   LayoutDashboard,
   Link2,
@@ -20,13 +27,16 @@ import {
   Package,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Settings as SettingsIcon,
+  Share2,
   ShoppingCart,
   Sparkles,
   Tag,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import type {
@@ -44,19 +54,33 @@ import type {
   StoreCategory,
   StoreCityZone,
   StoreCoupon,
+  StoreFeatureCard,
+  StoreFeatureCardIcon,
   StoreOrderStatus,
   StoreProduct,
   StorePublicData,
+  StoreSubscriberDiscountConfig,
   StoreTrainingFormat,
   StudentRegistrant,
 } from '../../types';
 import type { CourseClassroom, CourseProgram } from '../../utils/courseSchedule';
 import {
+  buildStoreProductShareUrl,
   fetchStoreDataFromSheets,
+  getBannerSlideUrls,
+  parseStoreFeatureCards,
+  parseSubscriberDiscount,
+  resolveEffectiveProductPricing,
   saveStoreDataToSheets,
   updateStoreOrderStatusInSheets,
+  updateStoreOrderVisibilityInSheets,
   deleteStoreOrderInSheets,
 } from '../../utils/storeSheets';
+import {
+  DEFAULT_STORE_CITIES,
+  DEFAULT_STORE_FEATURE_CARDS,
+  DEFAULT_SUBSCRIBER_DISCOUNT,
+} from '../../utils/storeSeed';
 import {
   DEFAULT_PORTAL_UI_TEXTS,
   DEFAULT_PROGRAM_FILTER_TABS,
@@ -102,6 +126,7 @@ interface StoreAdminManagerProps {
 
 type StoreAdminTab =
   | 'overview'
+  | 'hero'
   | 'products'
   | 'programMarketing'
   | 'orders'
@@ -161,7 +186,22 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
   // Orders state
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | StoreOrderStatus>('all');
+  const [orderVisibilityFilter, setOrderVisibilityFilter] = useState<'visible' | 'hidden' | 'all'>(
+    'visible'
+  );
+  const [ordersSectionCollapsed, setOrdersSectionCollapsed] = useState(false);
   const [confirmDeleteOrdId, setConfirmDeleteOrdId] = useState<string | null>(null);
+  const storeDataRef = useRef(storeData);
+  storeDataRef.current = storeData;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  // Hero & Feature Cards state
+  const [heroSlideInput, setHeroSlideInput] = useState('');
+  const [translatingHero, setTranslatingHero] = useState(false);
+  const [newFeatTitle, setNewFeatTitle] = useState('');
+  const [newFeatDesc, setNewFeatDesc] = useState('');
+  const [newFeatIcon, setNewFeatIcon] = useState<StoreFeatureCardIcon>('sparkles');
 
   // Unified Program Marketing Editor
   const [editingProgCard, setEditingProgCard] = useState<PortalContentItem | null>(null);
@@ -199,16 +239,16 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [coupCode, setCoupCode] = useState('');
   const [coupType, setCoupType] = useState<'percent' | 'fixed'>('percent');
   const [coupVal, setCoupVal] = useState('10');
-  const [coupMin, setCoupMin] = useState('100');
+  const [coupMin, setCoupMin] = useState('300');
   const [coupMaxUses, setCoupMaxUses] = useState('200');
   const [coupExpires, setCoupExpires] = useState('2027-12-31');
 
   const [cityName, setCityName] = useState('');
-  const [cityFee, setCityFee] = useState('20');
+  const [cityFee, setCityFee] = useState('60');
   const [cityDays, setCityDays] = useState('2 - 3 أيام');
-  const [cityFreeMin, setCityFreeMin] = useState('400');
+  const [cityFreeMin, setCityFreeMin] = useState('1500');
 
-  const currency = storeData.settings.currency || 'ر.س';
+  const currency = storeData.settings.currency || '฿';
 
   const portalPrograms = useMemo(
     () =>
@@ -357,16 +397,92 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
-    if (!q) return storeData.products;
-    return storeData.products.filter(
+    const sorted = [...storeData.products].sort(
+      (a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999)
+    );
+    if (!q) return sorted;
+    return sorted.filter(
       (p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)
     );
   }, [storeData.products, productQuery]);
 
   const filteredOrders = useMemo(() => {
-    if (orderStatusFilter === 'all') return storeData.orders;
-    return storeData.orders.filter((o) => o.status === orderStatusFilter);
-  }, [storeData.orders, orderStatusFilter]);
+    return storeData.orders.filter((o) => {
+      if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+      if (orderVisibilityFilter === 'visible' && o.is_hidden) return false;
+      if (orderVisibilityFilter === 'hidden' && !o.is_hidden) return false;
+      return true;
+    });
+  }, [storeData.orders, orderStatusFilter, orderVisibilityFilter]);
+
+  const heroBanner = useMemo<StoreBanner>(() => {
+    return (
+      storeData.banners[0] || {
+        id: 'ban_main',
+        title: 'متجر الخط العربي والأدوات التراثية',
+        subtitle: 'أقلام قصب طبيعية وأوراق مقهرة أصلية لشغفك بالخط',
+        image_url: '',
+        slides: [],
+        link_url: '#catalog',
+        sort_order: 1,
+        is_active: true,
+      }
+    );
+  }, [storeData.banners]);
+
+  const heroSlides = useMemo(() => getBannerSlideUrls(heroBanner), [heroBanner]);
+
+  const featureCards = useMemo(
+    () => parseStoreFeatureCards(storeData.settings.feature_cards_json),
+    [storeData.settings.feature_cards_json]
+  );
+
+  const subscriberDiscount = useMemo<StoreSubscriberDiscountConfig>(
+    () => parseSubscriberDiscount(storeData.settings.subscriber_discount_json),
+    [storeData.settings.subscriber_discount_json]
+  );
+
+  const orphanedProducts = useMemo(() => {
+    const validIds = new Set(storeData.categories.map((c) => c.id));
+    return storeData.products.filter((p) => !validIds.has(p.category_id));
+  }, [storeData.categories, storeData.products]);
+
+  // Silent live orders auto-sync every 25s while panel is open and tab is visible
+  useEffect(() => {
+    if (!webhookUrl || !webhookUrl.trim().startsWith('http')) return;
+    let active = true;
+
+    const silentSyncOrders = async () => {
+      if (!active || busyRef.current || document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetchStoreDataFromSheets(webhookUrl, true);
+        if (!active || !res.success || !res.data) return;
+        const cur = storeDataRef.current;
+        const sameOrders = JSON.stringify(cur.orders) === JSON.stringify(res.data.orders);
+        if (sameOrders) return;
+        onUpdateStoreData({
+          ...cur,
+          orders: res.data.orders,
+          products: cur.products.map((p) => {
+            const remote = res.data.products.find((rp) => rp.id === p.id);
+            return remote ? { ...p, stock: remote.stock } : p;
+          }),
+          coupons: cur.coupons.map((c) => {
+            const remote = res.data.coupons.find((rc) => rc.id === c.id);
+            return remote ? { ...c, used_count: remote.used_count } : c;
+          }),
+        });
+      } catch {
+        // non-fatal silent sync
+      }
+    };
+
+    const timer = window.setInterval(silentSyncOrders, 25000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [webhookUrl, onUpdateStoreData]);
 
   const copyText = (key: string, val: string) => {
     navigator.clipboard.writeText(val);
@@ -427,6 +543,22 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     await handleSaveStore(nextStore);
   };
 
+  const handleMoveProductOrder = async (productId: string, dir: -1 | 1) => {
+    const ordered = [...storeData.products].sort(
+      (a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999)
+    );
+    const idx = ordered.findIndex((p) => p.id === productId);
+    const swapIdx = idx + dir;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.length) return;
+    const tmp = ordered[idx];
+    ordered[idx] = ordered[swapIdx];
+    ordered[swapIdx] = tmp;
+    const reindexed = ordered.map((p, i) => ({ ...p, sort_order: i + 1 }));
+    const nextStore: StorePublicData = { ...storeData, products: reindexed };
+    onUpdateStoreData(nextStore);
+    await handleSaveStore(nextStore);
+  };
+
   const handleUpdateOrderStatus = async (orderId: string, nextStatus: StoreOrderStatus) => {
     const nextStore: StorePublicData = {
       ...storeData,
@@ -434,6 +566,18 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     };
     onUpdateStoreData(nextStore);
     const res = await updateStoreOrderStatusInSheets(webhookUrl, orderId, nextStatus);
+    setBanner({ success: res.success, text: res.message });
+  };
+
+  const handleToggleOrderVisibility = async (orderId: string, nextHidden: boolean) => {
+    const nextStore: StorePublicData = {
+      ...storeData,
+      orders: storeData.orders.map((o) =>
+        o.id === orderId ? { ...o, is_hidden: nextHidden } : o
+      ),
+    };
+    onUpdateStoreData(nextStore);
+    const res = await updateStoreOrderVisibilityInSheets(webhookUrl, orderId, nextHidden);
     setBanner({ success: res.success, text: res.message });
   };
 
@@ -446,6 +590,96 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     setConfirmDeleteOrdId(null);
     const res = await deleteStoreOrderInSheets(webhookUrl, orderId);
     setBanner({ success: res.success, text: res.message });
+  };
+
+  const updateHeroBanner = (patch: Partial<StoreBanner>) => {
+    const base = heroBanner;
+    const nextHero: StoreBanner = { ...base, ...patch };
+    const exists = storeData.banners.some((b) => b.id === base.id);
+    const nextBanners = exists
+      ? storeData.banners.map((b) => (b.id === base.id ? nextHero : b))
+      : [nextHero, ...storeData.banners];
+    onUpdateStoreData({ ...storeData, banners: nextBanners });
+  };
+
+  const updateFeatureCards = (nextCards: StoreFeatureCard[]) => {
+    const normalized = nextCards.map((c, idx) => ({ ...c, sort_order: idx + 1 }));
+    onUpdateStoreData({
+      ...storeData,
+      settings: {
+        ...storeData.settings,
+        feature_cards_json: JSON.stringify(normalized),
+      },
+    });
+  };
+
+  const updateSubscriberDiscount = (patch: Partial<StoreSubscriberDiscountConfig>) => {
+    const next: StoreSubscriberDiscountConfig = { ...subscriberDiscount, ...patch };
+    onUpdateStoreData({
+      ...storeData,
+      settings: {
+        ...storeData.settings,
+        subscriber_discount_json: JSON.stringify(next),
+      },
+    });
+  };
+
+  const handleAutoTranslateHeroAndFeatures = async () => {
+    const batch: { id: string; text: string }[] = [];
+    if (heroBanner.title?.trim()) batch.push({ id: 'hero::title', text: heroBanner.title.trim() });
+    if (heroBanner.subtitle?.trim())
+      batch.push({ id: 'hero::sub', text: heroBanner.subtitle.trim() });
+    if (heroBanner.primary_btn_label?.trim())
+      batch.push({ id: 'hero::btn1', text: heroBanner.primary_btn_label.trim() });
+    if (heroBanner.secondary_btn_label?.trim())
+      batch.push({ id: 'hero::btn2', text: heroBanner.secondary_btn_label.trim() });
+    featureCards.forEach((fc) => {
+      if (fc.title?.trim()) batch.push({ id: `fc::${fc.id}::title`, text: fc.title.trim() });
+      if (fc.description?.trim())
+        batch.push({ id: `fc::${fc.id}::desc`, text: fc.description.trim() });
+    });
+    if (batch.length === 0) return;
+    setTranslatingHero(true);
+    try {
+      const res = await translateBatchWithAI(batch, geminiApiKey);
+      const nextHero: StoreBanner = {
+        ...heroBanner,
+        title_th: res['hero::title']?.th || heroBanner.title_th,
+        title_en: res['hero::title']?.en || heroBanner.title_en,
+        subtitle_th: res['hero::sub']?.th || heroBanner.subtitle_th,
+        subtitle_en: res['hero::sub']?.en || heroBanner.subtitle_en,
+        primary_btn_label_th: res['hero::btn1']?.th || heroBanner.primary_btn_label_th,
+        primary_btn_label_en: res['hero::btn1']?.en || heroBanner.primary_btn_label_en,
+        secondary_btn_label_th: res['hero::btn2']?.th || heroBanner.secondary_btn_label_th,
+        secondary_btn_label_en: res['hero::btn2']?.en || heroBanner.secondary_btn_label_en,
+      };
+      const exists = storeData.banners.some((b) => b.id === heroBanner.id);
+      const nextBanners = exists
+        ? storeData.banners.map((b) => (b.id === heroBanner.id ? nextHero : b))
+        : [nextHero, ...storeData.banners];
+      const nextCards = featureCards.map((fc) => ({
+        ...fc,
+        title_th: res[`fc::${fc.id}::title`]?.th || fc.title_th,
+        title_en: res[`fc::${fc.id}::title`]?.en || fc.title_en,
+        description_th: res[`fc::${fc.id}::desc`]?.th || fc.description_th,
+        description_en: res[`fc::${fc.id}::desc`]?.en || fc.description_en,
+      }));
+      const nextStore: StorePublicData = {
+        ...storeData,
+        banners: nextBanners,
+        settings: {
+          ...storeData.settings,
+          feature_cards_json: JSON.stringify(nextCards),
+        },
+      };
+      onUpdateStoreData(nextStore);
+      setBanner({
+        success: true,
+        text: 'تمت ترجمة البطاقة الرئيسية وبطاقات المميزات للتايلاندية والإنجليزية بنجاح!',
+      });
+    } finally {
+      setTranslatingHero(false);
+    }
   };
 
   // Save unified program marketing + core fields directly to PortalPublicData (محتوى_البوابة_العامة)
@@ -870,6 +1104,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
   const tabs: { id: StoreAdminTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'overview', label: 'نظرة عامة', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
+    { id: 'hero', label: 'البطاقة الرئيسية والمميزات', icon: <ImageIcon className="w-3.5 h-3.5" /> },
     { id: 'products', label: 'المنتجات والمخزون', icon: <ShoppingCart className="w-3.5 h-3.5" />, badge: storeData.products.length },
     { id: 'programMarketing', label: 'إدارة البرامج والتسويق', icon: <GraduationCap className="w-3.5 h-3.5" />, badge: portalPrograms.length },
     { id: 'orders', label: 'الطلبات', icon: <Package className="w-3.5 h-3.5" />, badge: pendingOrdersCount || undefined },
@@ -1084,6 +1319,487 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         </div>
       )}
 
+      {/* TAB 1B: HERO SLIDESHOW & DYNAMIC FEATURE CARDS */}
+      {tab === 'hero' && (
+        <div className="space-y-5">
+          {/* Hero Slideshow & Copy Card */}
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  البطاقة الرئيسية للمتجر والسلايد شو (متجر_البانرات)
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  تحكم في صور العرض المتعدد، النصوص والأزرار بثلاث لغات (العربية والتايلاندية والإنجليزية).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={translatingHero}
+                  onClick={handleAutoTranslateHeroAndFeatures}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {translatingHero ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>ترجمة البطاقة والمميزات بالذكاء الاصطناعي</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleSaveStore()}
+                  className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>حفظ للشيت</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Slideshow Multi-Image Manager */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <label className="block text-xs font-extrabold text-slate-800">
+                صور السلايد شو للبطاقة الرئيسية ({heroSlides.length} صور)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  dir="ltr"
+                  value={heroSlideInput}
+                  onChange={(e) => setHeroSlideInput(e.target.value)}
+                  placeholder="أضف رابط صورة جديدة للسلايد شو (رابط مباشر أو Google Drive)..."
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = heroSlideInput.trim();
+                    if (!url) return;
+                    const nextSlides = [...heroSlides, url];
+                    updateHeroBanner({ slides: nextSlides, image_url: nextSlides[0] || '' });
+                    setHeroSlideInput('');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة صورة</span>
+                </button>
+              </div>
+              {heroSlides.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  {heroSlides.map((url, idx) => (
+                    <div
+                      key={`${url}-${idx}`}
+                      className="rounded-xl border border-slate-200 bg-white overflow-hidden space-y-1.5 p-1.5"
+                    >
+                      <StoreImage src={url} alt={`Slide ${idx + 1}`} aspectClass="aspect-[16/10]" />
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-slate-600 px-1">
+                        <span>#{idx + 1}</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => {
+                              const arr = [...heroSlides];
+                              const tmp = arr[idx - 1];
+                              arr[idx - 1] = arr[idx];
+                              arr[idx] = tmp;
+                              updateHeroBanner({ slides: arr, image_url: arr[0] || '' });
+                            }}
+                            className="p-1 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === heroSlides.length - 1}
+                            onClick={() => {
+                              const arr = [...heroSlides];
+                              const tmp = arr[idx + 1];
+                              arr[idx + 1] = arr[idx];
+                              arr[idx] = tmp;
+                              updateHeroBanner({ slides: arr, image_url: arr[0] || '' });
+                            }}
+                            className="p-1 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const arr = heroSlides.filter((_, i) => i !== idx);
+                              updateHeroBanner({ slides: arr, image_url: arr[0] || '' });
+                            }}
+                            className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Hero Copy & Button Labels (AR/TH/EN) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">العنوان الرئيسي (AR)</label>
+                <input
+                  value={heroBanner.title || ''}
+                  onChange={(e) => updateHeroBanner({ title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">العنوان (TH)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.title_th || ''}
+                  onChange={(e) => updateHeroBanner({ title_th: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">العنوان (EN)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.title_en || ''}
+                  onChange={(e) => updateHeroBanner({ title_en: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف الفرعي (AR)</label>
+                <input
+                  value={heroBanner.subtitle || ''}
+                  onChange={(e) => updateHeroBanner({ subtitle: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف الفرعي (TH)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.subtitle_th || ''}
+                  onChange={(e) => updateHeroBanner({ subtitle_th: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف الفرعي (EN)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.subtitle_en || ''}
+                  onChange={(e) => updateHeroBanner({ subtitle_en: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">نص الزر الأساسي (AR)</label>
+                <input
+                  value={heroBanner.primary_btn_label || ''}
+                  onChange={(e) => updateHeroBanner({ primary_btn_label: e.target.value })}
+                  placeholder="تصفح الأدوات والمنتجات"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الأساسي (TH)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.primary_btn_label_th || ''}
+                  onChange={(e) => updateHeroBanner({ primary_btn_label_th: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الأساسي (EN)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.primary_btn_label_en || ''}
+                  onChange={(e) => updateHeroBanner({ primary_btn_label_en: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">نص الزر الثانوي (AR)</label>
+                <input
+                  value={heroBanner.secondary_btn_label || ''}
+                  onChange={(e) => updateHeroBanner({ secondary_btn_label: e.target.value })}
+                  placeholder="البرامج التدريبية"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الثانوي (TH)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.secondary_btn_label_th || ''}
+                  onChange={(e) => updateHeroBanner({ secondary_btn_label_th: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الثانوي (EN)</label>
+                <input
+                  dir="ltr"
+                  value={heroBanner.secondary_btn_label_en || ''}
+                  onChange={(e) => updateHeroBanner({ secondary_btn_label_en: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Dynamic Service Feature Cards */}
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  بطاقات المميزات أسفل البطاقة الرئيسية ({featureCards.length})
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  يمكنك إضافة بطاقات بلا حدود، تعديل أيقوناتها ونصوصها، ترتيبها، أو إخفاؤها وحذفها.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => updateFeatureCards(DEFAULT_STORE_FEATURE_CARDS)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>استعادة الافتراضية</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input
+                value={newFeatTitle}
+                onChange={(e) => setNewFeatTitle(e.target.value)}
+                placeholder="عنوان البطاقة..."
+                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+              />
+              <input
+                value={newFeatDesc}
+                onChange={(e) => setNewFeatDesc(e.target.value)}
+                placeholder="الوصف المختصر..."
+                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+              />
+              <select
+                value={newFeatIcon}
+                onChange={(e) => setNewFeatIcon(e.target.value as StoreFeatureCardIcon)}
+                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+              >
+                <option value="truck">أيقونة شحن / توصيل</option>
+                <option value="graduation">أيقونة تعليم / منهج</option>
+                <option value="shield">أيقونة جودة / ضمان</option>
+                <option value="award">أيقونة شهادة / تميز</option>
+                <option value="sparkles">أيقونة عرض / نجمة</option>
+                <option value="package">أيقونة منتج / تغليف</option>
+                <option value="message">أيقونة تواصل / دعم</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newFeatTitle.trim()) return;
+                  const newCard: StoreFeatureCard = {
+                    id: `feat_${Date.now().toString().slice(-5)}`,
+                    icon: newFeatIcon,
+                    title: newFeatTitle.trim(),
+                    description: newFeatDesc.trim(),
+                    is_active: true,
+                  };
+                  updateFeatureCards([...featureCards, newCard]);
+                  setNewFeatTitle('');
+                  setNewFeatDesc('');
+                }}
+                className="px-3 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة بطاقة ميزة</span>
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {featureCards.map((fc, idx) => (
+                <div
+                  key={fc.id}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/80 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-extrabold text-slate-900">#{idx + 1}</span>
+                      <select
+                        value={fc.icon}
+                        onChange={(e) =>
+                          updateFeatureCards(
+                            featureCards.map((c) =>
+                              c.id === fc.id
+                                ? { ...c, icon: e.target.value as StoreFeatureCardIcon }
+                                : c
+                            )
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                      >
+                        <option value="truck">توصيل</option>
+                        <option value="graduation">تعليم</option>
+                        <option value="shield">جودة</option>
+                        <option value="award">تميز</option>
+                        <option value="sparkles">عرض</option>
+                        <option value="package">تغليف</option>
+                        <option value="message">تواصل</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => {
+                          const arr = [...featureCards];
+                          const t = arr[idx - 1];
+                          arr[idx - 1] = arr[idx];
+                          arr[idx] = t;
+                          updateFeatureCards(arr);
+                        }}
+                        className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === featureCards.length - 1}
+                        onClick={() => {
+                          const arr = [...featureCards];
+                          const t = arr[idx + 1];
+                          arr[idx + 1] = arr[idx];
+                          arr[idx] = t;
+                          updateFeatureCards(arr);
+                        }}
+                        className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateFeatureCards(
+                            featureCards.map((c) =>
+                              c.id === fc.id ? { ...c, is_active: !c.is_active } : c
+                            )
+                          )
+                        }
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          fc.is_active
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {fc.is_active ? 'ظاهرة' : 'مخفية'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateFeatureCards(featureCards.filter((c) => c.id !== fc.id))
+                        }
+                        className="p-1.5 rounded-lg bg-white border border-slate-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      value={fc.title}
+                      onChange={(e) =>
+                        updateFeatureCards(
+                          featureCards.map((c) =>
+                            c.id === fc.id ? { ...c, title: e.target.value } : c
+                          )
+                        )
+                      }
+                      placeholder="العنوان (AR)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                    />
+                    <input
+                      dir="ltr"
+                      value={fc.title_th || ''}
+                      onChange={(e) =>
+                        updateFeatureCards(
+                          featureCards.map((c) =>
+                            c.id === fc.id ? { ...c, title_th: e.target.value } : c
+                          )
+                        )
+                      }
+                      placeholder="Title (TH)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                    <input
+                      dir="ltr"
+                      value={fc.title_en || ''}
+                      onChange={(e) =>
+                        updateFeatureCards(
+                          featureCards.map((c) =>
+                            c.id === fc.id ? { ...c, title_en: e.target.value } : c
+                          )
+                        )
+                      }
+                      placeholder="Title (EN)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                    <input
+                      value={fc.description}
+                      onChange={(e) =>
+                        updateFeatureCards(
+                          featureCards.map((c) =>
+                            c.id === fc.id ? { ...c, description: e.target.value } : c
+                          )
+                        )
+                      }
+                      placeholder="الوصف (AR)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                    <input
+                      dir="ltr"
+                      value={fc.description_th || ''}
+                      onChange={(e) =>
+                        updateFeatureCards(
+                          featureCards.map((c) =>
+                            c.id === fc.id ? { ...c, description_th: e.target.value } : c
+                          )
+                        )
+                      }
+                      placeholder="Description (TH)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                    <input
+                      dir="ltr"
+                      value={fc.description_en || ''}
+                      onChange={(e) =>
+                        updateFeatureCards(
+                          featureCards.map((c) =>
+                            c.id === fc.id ? { ...c, description_en: e.target.value } : c
+                          )
+                        )
+                      }
+                      placeholder="Description (EN)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB 2: PRODUCTS */}
       {tab === 'products' && (
         <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
@@ -1108,23 +1824,46 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredProducts.map((p) => {
-              const catName = storeData.categories.find((c) => c.id === p.category_id)?.name || 'عام';
+            {filteredProducts.map((p, idx) => {
+              const catName =
+                storeData.categories.find((c) => c.id === p.category_id)?.name || '⚠️ قسم غير مربوط';
+              const eff = resolveEffectiveProductPricing(p);
+              const prodShareLink = buildStoreProductShareUrl(p.id);
+              const copiedThisLink = copiedKey === `prodLink_${p.id}`;
               return (
                 <div
                   key={p.id}
                   className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/50 flex items-center gap-3.5 justify-between"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shrink-0">
-                      <StoreImage src={p.image_url} alt={p.name} aspectClass="w-full h-full" />
+                    <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shrink-0 bg-white">
+                      <StoreImage
+                        src={p.image_url}
+                        alt={p.name}
+                        aspectClass="w-full h-full"
+                        fitMode="contain"
+                      />
                     </div>
                     <div className="min-w-0 space-y-0.5">
-                      <div className="text-xs font-extrabold text-slate-900 truncate">{p.name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-mono font-extrabold">
+                          #{p.sort_order ?? idx + 1}
+                        </span>
+                        <span className="text-xs font-extrabold text-slate-900 truncate">
+                          {p.name}
+                        </span>
+                      </div>
                       <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
                         <span>{catName}</span>
                         <span className="font-mono">{p.sku}</span>
-                        <span className="font-bold text-emerald-800 tabular-nums">{p.price} {currency}</span>
+                        <span className="font-bold text-emerald-800 tabular-nums">
+                          {eff.effectiveBasePrice} {currency}
+                        </span>
+                        {eff.isPromoActive && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">
+                            عرض مؤقت (-{eff.discountPercent}%)
+                          </span>
+                        )}
                         <span className={`font-bold tabular-nums ${p.stock <= 5 ? 'text-rose-700' : 'text-slate-600'}`}>
                           المخزون: {p.stock}
                         </span>
@@ -1141,7 +1880,45 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1 shrink-0">
+                    {!productQuery.trim() && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveProductOrder(p.id, -1)}
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                          title="رفع الترتيب"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === filteredProducts.length - 1}
+                          onClick={() => handleMoveProductOrder(p.id, 1)}
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                          title="خفض الترتيب"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => copyTextWithFeedback(`prodLink_${p.id}`, prodShareLink)}
+                      className={`p-1.5 rounded-lg border cursor-pointer ${
+                        copiedThisLink
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                      title="نسخ رابط المنتج المباشر"
+                    >
+                      {copiedThisLink ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Share2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={async () => {
@@ -2060,7 +2837,26 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       {tab === 'orders' && (
         <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h4 className="text-sm font-extrabold text-slate-900">سجل طلبات المتجر (متجر_الطلبات)</h4>
+            <div className="flex items-center gap-2">
+              <h4 className="text-sm font-extrabold text-slate-900">
+                سجل طلبات المتجر (متجر_الطلبات)
+              </h4>
+              <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold tabular-nums">
+                {filteredOrders.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOrdersSectionCollapsed((v) => !v)}
+                className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 cursor-pointer"
+                title={ordersSectionCollapsed ? 'إظهار قائمة الطلبات' : 'طيّ وإخفاء قائمة الطلبات'}
+              >
+                {ordersSectionCollapsed ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronUp className="w-4 h-4" />
+                )}
+              </button>
+            </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {quickFocusOrdersOnly && (
                 <button
@@ -2073,111 +2869,207 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   <span>تحديث الطلبات</span>
                 </button>
               )}
-              {(['all', 'pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const).map((st) => (
+              {(
+                [
+                  { id: 'visible', label: 'الظاهرة' },
+                  { id: 'hidden', label: 'المخفية' },
+                  { id: 'all', label: 'الكل' },
+                ] as const
+              ).map((vf) => (
                 <button
-                  key={st}
+                  key={vf.id}
                   type="button"
-                  onClick={() => setOrderStatusFilter(st)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                    orderStatusFilter === st
-                      ? 'bg-emerald-800 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  onClick={() => setOrderVisibilityFilter(vf.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    orderVisibilityFilter === vf.id
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  {st === 'all' ? 'الكل' : ORDER_STATUS_META[st].label}
+                  {vf.label}
                 </button>
               ))}
+              {(['all', 'pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const).map(
+                (st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                      orderStatusFilter === st
+                        ? 'bg-emerald-800 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {st === 'all' ? 'كل الحالات' : ORDER_STATUS_META[st].label}
+                  </button>
+                )
+              )}
             </div>
           </div>
 
-          {filteredOrders.length === 0 ? (
-            <p className="text-xs text-slate-500 py-8 text-center">لا توجد طلبات في هذا التصنيف.</p>
-          ) : (
-            <div className="space-y-3">
-              {filteredOrders.map((o) => (
-                <div key={o.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-extrabold text-sm text-slate-900">{o.id}</span>
-                        <span className="text-sm font-bold text-slate-800">{o.customer_name}</span>
-                        <span dir="ltr" className="text-xs font-mono text-slate-600">{o.customer_phone}</span>
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {o.customer_city} — {o.customer_address}
-                        {o.telegram_username ? ` · تيليغرام: ${o.telegram_username}` : ''}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={o.status}
-                        onChange={(e) => handleUpdateOrderStatus(o.id, e.target.value as StoreOrderStatus)}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                          ORDER_STATUS_META[o.status]?.cls || 'bg-white border-slate-300'
+          {!ordersSectionCollapsed && (
+            <>
+              {filteredOrders.length === 0 ? (
+                <p className="text-xs text-slate-500 py-8 text-center">
+                  لا توجد طلبات في هذا التصنيف.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {filteredOrders.map((o) => {
+                    const chEntries = Object.entries(o.contact_channels || {}).filter(([, v]) =>
+                      String(v || '').trim()
+                    );
+                    return (
+                      <div
+                        key={o.id}
+                        className={`p-4 rounded-2xl border space-y-3 ${
+                          o.is_hidden
+                            ? 'border-slate-300 bg-slate-100/70 opacity-85'
+                            : 'border-slate-200 bg-slate-50/60'
                         }`}
                       >
-                        <option value="pending">قيد المراجعة</option>
-                        <option value="confirmed">تم التأكيد</option>
-                        <option value="shipped">جاري التوصيل</option>
-                        <option value="delivered">تم التسليم</option>
-                        <option value="cancelled">ملغي</option>
-                      </select>
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-extrabold text-sm text-slate-900">
+                                {o.id}
+                              </span>
+                              <span className="text-sm font-bold text-slate-800">
+                                {o.customer_name}
+                              </span>
+                              <span dir="ltr" className="text-xs font-mono text-slate-600">
+                                {o.customer_phone}
+                              </span>
+                              {o.subscriber_id ? (
+                                <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
+                                  مشترك #{o.subscriber_id}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-bold">
+                                  مشتري عام
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+                              <span>
+                                {o.customer_city} — {o.customer_address}
+                              </span>
+                              {chEntries.length > 0
+                                ? chEntries.map(([k, v]) => (
+                                    <span
+                                      key={k}
+                                      className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-bold text-slate-700"
+                                      dir="ltr"
+                                    >
+                                      {k.toUpperCase()}: {v}
+                                    </span>
+                                  ))
+                                : o.telegram_username && (
+                                    <span>· تيليغرام: {o.telegram_username}</span>
+                                  )}
+                            </div>
+                          </div>
 
-                      {confirmDeleteOrdId === o.id ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteOrder(o.id)}
-                            className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
-                          >
-                            حذف
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteOrdId(null)}
-                            className="px-2 py-1 rounded bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
-                          >
-                            تراجع
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleOrderVisibility(o.id, !o.is_hidden)}
+                              className={`p-1.5 rounded-lg border bg-white cursor-pointer ${
+                                o.is_hidden
+                                  ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                                  : 'border-slate-200 text-slate-500 hover:bg-slate-100'
+                              }`}
+                              title={o.is_hidden ? 'إظهار الطلب' : 'إخفاء الطلب'}
+                            >
+                              {o.is_hidden ? (
+                                <Eye className="w-3.5 h-3.5" />
+                              ) : (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+
+                            <select
+                              value={o.status}
+                              onChange={(e) =>
+                                handleUpdateOrderStatus(o.id, e.target.value as StoreOrderStatus)
+                              }
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                                ORDER_STATUS_META[o.status]?.cls || 'bg-white border-slate-300'
+                              }`}
+                            >
+                              <option value="pending">قيد المراجعة</option>
+                              <option value="confirmed">تم التأكيد</option>
+                              <option value="shipped">جاري التوصيل</option>
+                              <option value="delivered">تم التسليم</option>
+                              <option value="cancelled">ملغي</option>
+                            </select>
+
+                            {confirmDeleteOrdId === o.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOrder(o.id)}
+                                  className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                                >
+                                  حذف
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteOrdId(null)}
+                                  className="px-2 py-1 rounded bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                                >
+                                  تراجع
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteOrdId(o.id)}
+                                className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteOrdId(o.id)}
-                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-700 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="space-y-1 text-xs">
-                    {o.items.map((it, idx) => (
-                      <div key={idx} className="flex justify-between text-slate-700">
-                        <span>
-                          {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
-                        </span>
-                        <span className="font-bold tabular-nums">{it.line_total} {currency}</span>
+                        <div className="space-y-1 text-xs">
+                          {o.items.map((it, idx) => (
+                            <div key={idx} className="flex justify-between text-slate-700">
+                              <span>
+                                {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                              </span>
+                              <span className="font-bold tabular-nums">
+                                {it.line_total} {currency}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5 text-xs">
+                          <span className="text-slate-600">
+                            {o.payment_method === 'bank_transfer'
+                              ? 'تحويل بنكي'
+                              : o.payment_method === 'cod'
+                              ? 'الدفع عند الاستلام'
+                              : 'تواصل مباشر مع الإدارة'}
+                            {o.coupon_code ? ` · كوبون ${o.coupon_code} (-${o.discount_amount})` : ''}
+                            {(o.subscriber_discount || 0) > 0
+                              ? ` · خصم مشترك (-${o.subscriber_discount})`
+                              : ''}
+                            {` · التوصيل: ${o.delivery_fee} ${currency}`}
+                          </span>
+                          <span className="text-sm font-extrabold text-emerald-900 tabular-nums">
+                            الإجمالي: {o.total} {currency}
+                          </span>
+                        </div>
                       </div>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5 text-xs">
-                    <span className="text-slate-600">
-                      {o.payment_method === 'bank_transfer' ? 'تحويل بنكي' : 'الدفع عند الاستلام'}
-                      {o.bank_reference ? ` · مرجع: ${o.bank_reference}` : ''}
-                      {o.coupon_code ? ` · كوبون ${o.coupon_code} (-${o.discount_amount})` : ''}
-                      {` · التوصيل: ${o.delivery_fee} ${currency}`}
-                    </span>
-                    <span className="text-sm font-extrabold text-emerald-900 tabular-nums">
-                      الإجمالي: {o.total} {currency}
-                    </span>
-                  </div>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -2188,6 +3080,14 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           {/* Categories */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
             <h4 className="text-sm font-extrabold text-slate-900">الأقسام (متجر_الأقسام)</h4>
+            {orphanedProducts.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  يوجد {orphanedProducts.length} منتج(ات) مربوطة بأقسام محذوفة أو غير مطابقة — راجعها من تبويب المنتجات.
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 value={catName}
@@ -2227,25 +3127,38 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               </button>
             </div>
             <div className="space-y-2">
-              {storeData.categories.map((cat) => (
-                <div key={cat.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-slate-900">{cat.name}</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const nextStore = {
-                        ...storeData,
-                        categories: storeData.categories.filter((c) => c.id !== cat.id),
-                      };
-                      onUpdateStoreData(nextStore);
-                      await handleSaveStore(nextStore);
-                    }}
-                    className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
+              {storeData.categories.map((cat) => {
+                const countInCat = storeData.products.filter(
+                  (p) => p.category_id === cat.id
+                ).length;
+                return (
+                  <div
+                    key={cat.id}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900">{cat.name}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[10px] font-bold tabular-nums">
+                        {countInCat} منتج
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextStore = {
+                          ...storeData,
+                          categories: storeData.categories.filter((c) => c.id !== cat.id),
+                        };
+                        onUpdateStoreData(nextStore);
+                        await handleSaveStore(nextStore);
+                      }}
+                      className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -2348,123 +3261,316 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         </div>
       )}
 
-      {/* TAB 6: COUPONS & DELIVERY CITIES */}
+      {/* TAB 6: COUPONS, SUBSCRIBER DISCOUNT & DELIVERY ZONES */}
       {tab === 'marketing' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {/* Coupons */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
-            <h4 className="text-sm font-extrabold text-slate-900">كوبونات الخصم (متجر_الكوبونات)</h4>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <input
-                value={coupCode}
-                onChange={(e) => setCoupCode(e.target.value.toUpperCase())}
-                placeholder="كود الخصم (FASEEH10)"
-                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs uppercase font-mono"
-              />
-              <select
-                value={coupType}
-                onChange={(e) => setCoupType(e.target.value as 'percent' | 'fixed')}
-                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-              >
-                <option value="percent">نسبة مئوية %</option>
-                <option value="fixed">مبلغ ثابت</option>
-              </select>
-              <input
-                type="number"
-                value={coupVal}
-                onChange={(e) => setCoupVal(e.target.value)}
-                placeholder="قيمة الخصم"
-                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
-              />
-              <input
-                type="number"
-                value={coupMin}
-                onChange={(e) => setCoupMin(e.target.value)}
-                placeholder="الحد الأدنى"
-                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
-              />
-              <input
-                type="number"
-                value={coupMaxUses}
-                onChange={(e) => setCoupMaxUses(e.target.value)}
-                placeholder="أقصى استخدامات"
-                className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!coupCode.trim()) return;
-                  const newCoup: StoreCoupon = {
-                    id: `coup_${Date.now().toString().slice(-5)}`,
-                    code: coupCode.trim().toUpperCase(),
-                    discount_type: coupType,
-                    discount_value: Math.max(0, Number(coupVal) || 0),
-                    min_order: Math.max(0, Number(coupMin) || 0),
-                    max_uses: Math.max(0, Number(coupMaxUses) || 0),
-                    used_count: 0,
-                    expires_at: coupExpires,
-                    is_active: true,
-                  };
-                  const nextStore = { ...storeData, coupons: [newCoup, ...storeData.coupons] };
-                  onUpdateStoreData(nextStore);
-                  setCoupCode('');
-                  await handleSaveStore(nextStore);
-                }}
-                className="px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>إضافة كوبون</span>
-              </button>
-            </div>
-            <div className="space-y-2">
-              {storeData.coupons.map((c) => (
-                <div key={c.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="font-mono font-extrabold text-slate-900">{c.code}</span>{' '}
-                    <span className="text-emerald-800 font-bold">
-                      ({c.discount_type === 'percent' ? `${c.discount_value}%` : `${c.discount_value} ${currency}`})
-                    </span>
-                    <div className="text-[11px] text-slate-500">
-                      حد أدنى: {c.min_order} · الاستخدام: {c.used_count}/{c.max_uses || '∞'}
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Coupons */}
+            <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
+              <h4 className="text-sm font-extrabold text-slate-900">كوبونات الخصم (متجر_الكوبونات)</h4>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <input
+                  value={coupCode}
+                  onChange={(e) => setCoupCode(e.target.value.toUpperCase())}
+                  placeholder="كود الخصم (FASEEH10)"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs uppercase font-mono"
+                />
+                <select
+                  value={coupType}
+                  onChange={(e) => setCoupType(e.target.value as 'percent' | 'fixed')}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                >
+                  <option value="percent">نسبة مئوية %</option>
+                  <option value="fixed">مبلغ ثابت ({currency})</option>
+                </select>
+                <input
+                  type="number"
+                  value={coupVal}
+                  onChange={(e) => setCoupVal(e.target.value)}
+                  placeholder="قيمة الخصم"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  value={coupMin}
+                  onChange={(e) => setCoupMin(e.target.value)}
+                  placeholder="السعر الأدنى للطلب"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  value={coupMaxUses}
+                  onChange={(e) => setCoupMaxUses(e.target.value)}
+                  placeholder="عدد الاستخدام"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                />
+                <input
+                  type="date"
+                  dir="ltr"
+                  value={coupExpires}
+                  onChange={(e) => setCoupExpires(e.target.value)}
+                  title="تاريخ انتهاء العرض"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!coupCode.trim()) return;
+                    const newCoup: StoreCoupon = {
+                      id: `coup_${Date.now().toString().slice(-5)}`,
+                      code: coupCode.trim().toUpperCase(),
+                      discount_type: coupType,
+                      discount_value: Math.max(0, Number(coupVal) || 0),
+                      min_order: Math.max(0, Number(coupMin) || 0),
+                      max_uses: Math.max(0, Number(coupMaxUses) || 0),
+                      used_count: 0,
+                      expires_at: coupExpires,
+                      is_active: true,
+                    };
+                    const nextStore = { ...storeData, coupons: [newCoup, ...storeData.coupons] };
+                    onUpdateStoreData(nextStore);
+                    setCoupCode('');
+                    await handleSaveStore(nextStore);
+                  }}
+                  className="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة كوبون خصم</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {storeData.coupons.map((c) => (
+                  <div
+                    key={c.id}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs gap-2"
+                  >
+                    <div>
+                      <span className="font-mono font-extrabold text-slate-900">{c.code}</span>{' '}
+                      <span className="text-emerald-800 font-bold">
+                        (
+                        {c.discount_type === 'percent'
+                          ? `${c.discount_value}%`
+                          : `${c.discount_value} ${currency}`}
+                        )
+                      </span>
+                      <div className="text-[11px] text-slate-500">
+                        حد أدنى: {c.min_order} · الاستخدام: {c.used_count}/{c.max_uses || '∞'}
+                        {c.expires_at ? ` · ينتهي: ${c.expires_at}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nextStore = {
+                            ...storeData,
+                            coupons: storeData.coupons.map((x) =>
+                              x.id === c.id ? { ...x, is_active: !x.is_active } : x
+                            ),
+                          };
+                          onUpdateStoreData(nextStore);
+                          await handleSaveStore(nextStore);
+                        }}
+                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                          c.is_active
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {c.is_active ? 'فعّال' : 'معطّل'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nextStore = {
+                            ...storeData,
+                            coupons: storeData.coupons.filter((x) => x.id !== c.id),
+                          };
+                          onUpdateStoreData(nextStore);
+                          await handleSaveStore(nextStore);
+                        }}
+                        className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const nextStore = {
-                        ...storeData,
-                        coupons: storeData.coupons.filter((x) => x.id !== c.id),
-                      };
-                      onUpdateStoreData(nextStore);
-                      await handleSaveStore(nextStore);
-                    }}
-                    className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Dedicated Subscriber Discount Card */}
+            <div className="bg-white rounded-2xl p-5 border border-emerald-200 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BadgeCheck className="w-4 h-4 text-emerald-700" />
+                  <h4 className="text-sm font-extrabold text-slate-900">
+                    خصم المشتركين (بالرقم الشخصي ID)
+                  </h4>
                 </div>
-              ))}
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-emerald-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={subscriberDiscount.enabled}
+                    onChange={(e) => updateSubscriberDiscount({ enabled: e.target.checked })}
+                    className="h-4 w-4 rounded accent-emerald-700"
+                  />
+                  <span>{subscriberDiscount.enabled ? 'مفعّل' : 'معطّل'}</span>
+                </label>
+              </div>
+              <p className="text-xs text-slate-500">
+                يُطبق تلقائياً عند تحقق المشتري من رقم مشتركه الفعّال في أوراق التسجيل داخل سلة المشتريات.
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                    نوع الخصم
+                  </label>
+                  <select
+                    value={subscriberDiscount.discount_type}
+                    onChange={(e) =>
+                      updateSubscriberDiscount({
+                        discount_type: e.target.value as 'percent' | 'fixed',
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                  >
+                    <option value="percent">نسبة مئوية (%)</option>
+                    <option value="fixed">مبلغ ثابت ({currency})</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                    {subscriberDiscount.discount_type === 'percent'
+                      ? 'قيمة النسبة (%)'
+                      : `المبلغ (${currency})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={subscriberDiscount.discount_value}
+                    onChange={(e) =>
+                      updateSubscriberDiscount({
+                        discount_value: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                    السعر الأدنى للطلب ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={subscriberDiscount.min_order}
+                    onChange={(e) =>
+                      updateSubscriberDiscount({
+                        min_order: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                    عدد الاستخدامات الأقصى (0 = بلا حد)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={subscriberDiscount.max_uses}
+                    onChange={(e) =>
+                      updateSubscriberDiscount({
+                        max_uses: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                    تاريخ انتهاء العرض
+                  </label>
+                  <input
+                    type="date"
+                    dir="ltr"
+                    value={subscriberDiscount.expires_at || ''}
+                    onChange={(e) => updateSubscriberDiscount({ expires_at: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                  />
+                </div>
+                <div className="flex flex-col justify-end">
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900 flex items-center justify-between">
+                    <span>الاستخدام: {subscriberDiscount.used_count}</span>
+                    {subscriberDiscount.used_count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => updateSubscriberDiscount({ used_count: 0 })}
+                        className="underline text-rose-700 cursor-pointer"
+                      >
+                        تصفير
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => updateSubscriberDiscount(DEFAULT_SUBSCRIBER_DISCOUNT)}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  استعادة الافتراضي
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleSaveStore()}
+                  className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>حفظ خصم المشتركين</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Cities */}
+          {/* Delivery Cities */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
-            <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-              <MapPin className="w-4 h-4 text-emerald-700" />
-              <span>مدن وأسعار التوصيل (متجر_المدن_والشحن)</span>
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                <MapPin className="w-4 h-4 text-emerald-700" />
+                <span>مناطق وأسعار التوصيل (متجر_المدن_والشحن)</span>
+              </h4>
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextStore = { ...storeData, cities: DEFAULT_STORE_CITIES };
+                  onUpdateStoreData(nextStore);
+                  await handleSaveStore(nextStore);
+                }}
+                className="px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>استعادة مناطق تايلاند الافتراضية ({currency})</span>
+              </button>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <input
                 value={cityName}
                 onChange={(e) => setCityName(e.target.value)}
-                placeholder="اسم المدينة..."
+                placeholder="اسم المنطقة / المدينة..."
                 className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
               />
               <input
                 type="number"
                 value={cityFee}
                 onChange={(e) => setCityFee(e.target.value)}
-                placeholder="الرسوم"
+                placeholder={`الرسوم (${currency})`}
                 className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
               />
               <input
@@ -2493,7 +3599,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 className="px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>إضافة مدينة</span>
+                <span>إضافة منطقة</span>
               </button>
             </div>
             <div className="space-y-2">
@@ -2544,7 +3650,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">العملة</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">العملة (الافتراضي ฿)</label>
               <input
                 value={storeData.settings.currency}
                 onChange={(e) =>
@@ -2553,19 +3659,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     settings: { ...storeData.settings, currency: e.target.value },
                   })
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-bold text-slate-700">الشعار التعريفي للمتجر</label>
-              <input
-                value={storeData.settings.store_tagline}
-                onChange={(e) =>
-                  onUpdateStoreData({
-                    ...storeData,
-                    settings: { ...storeData.settings, store_tagline: e.target.value },
-                  })
-                }
+                placeholder="฿"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm"
               />
             </div>
@@ -2583,7 +3677,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">رسوم التوصيل الافتراضية</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                رسوم التوصيل الافتراضية ({currency})
+              </label>
               <input
                 type="number"
                 value={storeData.settings.default_delivery_fee}
@@ -2600,7 +3696,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">الحد الأدنى للشحن المجاني</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                الحد الأدنى للشحن المجاني ({currency})
+              </label>
               <input
                 type="number"
                 value={storeData.settings.free_shipping_min}
@@ -2617,47 +3715,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">اسم البنك للتحويلات</label>
-              <input
-                value={storeData.settings.bank_name}
-                onChange={(e) =>
-                  onUpdateStoreData({
-                    ...storeData,
-                    settings: { ...storeData.settings, bank_name: e.target.value },
-                  })
-                }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">اسم المستفيد</label>
-              <input
-                value={storeData.settings.bank_account_name}
-                onChange={(e) =>
-                  onUpdateStoreData({
-                    ...storeData,
-                    settings: { ...storeData.settings, bank_account_name: e.target.value },
-                  })
-                }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">رقم الآيبان (IBAN)</label>
-              <input
-                dir="ltr"
-                value={storeData.settings.bank_iban}
-                onChange={(e) =>
-                  onUpdateStoreData({
-                    ...storeData,
-                    settings: { ...storeData.settings, bank_iban: e.target.value },
-                  })
-                }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">معرف حساب الدعم في تيليجرام</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                معرف حساب الدعم في تيليجرام (Admin Telegram)
+              </label>
               <input
                 dir="ltr"
                 value={storeData.settings.telegram_username}
@@ -2667,39 +3727,30 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     settings: { ...storeData.settings, telegram_username: e.target.value },
                   })
                 }
-                placeholder="username (اختياري)"
+                placeholder="username"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                رابط أو معرف لاين (LINE) الإدارة
+              </label>
+              <input
+                dir="ltr"
+                value={storeData.settings.line_url || ''}
+                onChange={(e) =>
+                  onUpdateStoreData({
+                    ...storeData,
+                    settings: { ...storeData.settings, line_url: e.target.value },
+                  })
+                }
+                placeholder="https://line.me/ti/p/~... أو @line_id"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs"
               />
             </div>
           </div>
 
           <div className="flex flex-wrap gap-6 pt-2 border-t border-slate-100">
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={storeData.settings.cod_enabled}
-                onChange={(e) =>
-                  onUpdateStoreData({
-                    ...storeData,
-                    settings: { ...storeData.settings, cod_enabled: e.target.checked },
-                  })
-                }
-              />
-              <span>تفعيل الدفع عند الاستلام</span>
-            </label>
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={storeData.settings.bank_transfer_enabled}
-                onChange={(e) =>
-                  onUpdateStoreData({
-                    ...storeData,
-                    settings: { ...storeData.settings, bank_transfer_enabled: e.target.checked },
-                  })
-                }
-              />
-              <span>تفعيل التحويل البنكي المباشر</span>
-            </label>
             <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
@@ -2797,6 +3848,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           product={editingProduct}
           categories={storeData.categories}
           currency={currency}
+          geminiApiKey={geminiApiKey}
           onSave={handleSaveProduct}
           onClose={() => setEditingProduct(undefined)}
         />

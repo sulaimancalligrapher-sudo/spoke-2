@@ -12,6 +12,7 @@ import {
   getAiUsageReport,
   isModelIn429Cooldown,
   recordAiCall,
+  resolveRequestWebhookUrl,
   resolveWebhookUrl,
   transcribeAudioWithGroqWhisper,
   updateAiUsageSettings,
@@ -371,7 +372,7 @@ app.post('/api/evaluate', async (req, res) => {
       }
     });
 
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.json({
       success: true,
@@ -393,7 +394,7 @@ app.post('/api/evaluate', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Error in /api/evaluate:', err);
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
     return res.status(500).json({
       success: false,
       error: 'فشل في تقييم النطق عبر الذكاء الاصطناعي: ' + (err?.message || 'خطأ غير متوقع'),
@@ -481,7 +482,7 @@ app.post('/api/tts', async (req, res) => {
         statusCode: 500,
         errorMessage: 'لم يتم توليد الصوت',
       });
-      await flushAiUsageBestEffort();
+      await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
       return res.status(500).json({ error: 'لم يتم توليد الصوت' });
     }
 
@@ -494,7 +495,7 @@ app.post('/api/tts', async (req, res) => {
       candidatesTokens: Number(usage.candidatesTokenCount) || 0,
       totalTokens: Number(usage.totalTokenCount) || 0,
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.json({
       success: true,
@@ -511,7 +512,7 @@ app.post('/api/tts', async (req, res) => {
       statusCode,
       errorMessage: err?.message || 'خطأ',
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
     return res.status(statusCode === 429 ? 429 : 500).json({
       success: false,
       error: 'تعذر توليد الصوت بالذكاء الاصطناعي: ' + (err?.message || 'خطأ'),
@@ -1183,7 +1184,7 @@ ${JSON.stringify(items)}`;
 
             const parsed = JSON.parse(response.text || '{}');
             if (Array.isArray(parsed.translations) && parsed.translations.length > 0) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res.json({ success: true, translations: parsed.translations });
             }
           } catch (geminiErr: any) {
@@ -1218,7 +1219,7 @@ ${JSON.stringify(items)}`;
           try {
             const parsed = JSON.parse(groqRes.text);
             if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res.json({ success: true, translations: parsed.translations });
             }
           } catch {}
@@ -1235,7 +1236,7 @@ ${JSON.stringify(items)}`;
           en: trans.en,
         });
       }
-      await flushAiUsageBestEffort();
+      await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
       return res.json({ success: true, translations: fallbackList });
     }
 
@@ -1293,7 +1294,7 @@ Return JSON: { "th": "...", "en": "..." }`;
 
             const parsed = JSON.parse(response.text || '{}');
             if (parsed && (parsed.th || parsed.en)) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res.json({ success: true, th: parsed.th || '', en: parsed.en || '' });
             }
           } catch (geminiErr: any) {
@@ -1327,7 +1328,7 @@ Return JSON: { "th": "...", "en": "..." }`;
           try {
             const parsed = JSON.parse(groqRes.text);
             if (parsed && (parsed.th || parsed.en)) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res.json({ success: true, th: parsed.th || '', en: parsed.en || '' });
             }
           } catch {}
@@ -1336,14 +1337,14 @@ Return JSON: { "th": "...", "en": "..." }`;
 
       // Fallback for single text
       const fallback = await translateWithGoogleFallback(cleanText);
-      await flushAiUsageBestEffort();
+      await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
       return res.json({ success: true, th: fallback.th || '', en: fallback.en || '' });
     }
 
     return res.status(400).json({ success: false, error: 'لم يتم توفير أي نص للترجمة.' });
   } catch (err: any) {
     console.error('Error in /api/translate:', err);
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
     return res.status(500).json({ success: false, error: err.message || 'فشلت الترجمة' });
   }
 });
@@ -1354,7 +1355,7 @@ Return JSON: { "th": "...", "en": "..." }`;
 app.all('/api/ai-usage', async (req, res) => {
   try {
     if (req.method === 'GET') {
-      const webhookUrl = typeof req.query?.webhookUrl === 'string' ? req.query.webhookUrl : undefined;
+      const webhookUrl = resolveRequestWebhookUrl(req);
       const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
       const report = await getAiUsageReport(webhookUrl, forceRefresh);
       return res.json({ success: true, ...report });
@@ -1366,7 +1367,7 @@ app.all('/api/ai-usage', async (req, res) => {
         dailyLimits: body.dailyLimits && typeof body.dailyLimits === 'object' ? body.dailyLimits : undefined,
         resetToday: body.resetToday === true,
         syncAction: body.syncAction === 'pull' || body.syncAction === 'push' ? body.syncAction : undefined,
-        webhookUrl: typeof body.webhookUrl === 'string' ? body.webhookUrl : undefined,
+        webhookUrl: resolveRequestWebhookUrl(req),
       });
       return res.json({ success: true, ...report });
     }
@@ -1380,7 +1381,7 @@ app.all('/api/ai-usage', async (req, res) => {
 /**
  * API: Diagnostic AI Status check
  */
-app.get('/api/ai-status', async (_req, res) => {
+app.get('/api/ai-status', async (req, res) => {
   const hasKey = !!process.env.GEMINI_API_KEY;
   const groqKey = String(process.env.GROQ_API_KEY || '').trim();
 
@@ -1433,7 +1434,7 @@ app.get('/api/ai-status', async (_req, res) => {
       candidatesTokens: Number(usage.candidatesTokenCount) || 0,
       totalTokens: Number(usage.totalTokenCount) || 0,
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.json({
       configured: true,
@@ -1454,7 +1455,7 @@ app.get('/api/ai-status', async (_req, res) => {
       statusCode,
       errorMessage: err?.message || 'فشل الاتصال',
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.json({
       configured: true,

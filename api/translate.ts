@@ -5,6 +5,7 @@ import {
   flushAiUsageBestEffort,
   isModelIn429Cooldown,
   recordAiCall,
+  resolveRequestWebhookUrl,
 } from './_aiUsage.js';
 
 declare const process: any;
@@ -69,7 +70,7 @@ function parseJsonBody(req: any): Record<string, any> {
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key, x-sheets-webhook');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -149,7 +150,7 @@ ${JSON.stringify(items)}`;
 
             const parsed = JSON.parse(response.text || '{}');
             if (Array.isArray(parsed.translations) && parsed.translations.length > 0) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res.status(200).json({ success: true, translations: parsed.translations });
             }
           } catch (geminiErr: any) {
@@ -188,7 +189,7 @@ ${JSON.stringify(items)}`;
           try {
             const parsed = JSON.parse(groqRes.text);
             if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res.status(200).json({ success: true, translations: parsed.translations });
             }
           } catch {}
@@ -204,7 +205,7 @@ ${JSON.stringify(items)}`;
           en: trans.en,
         });
       }
-      await flushAiUsageBestEffort();
+      await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
       return res.status(200).json({ success: true, translations: fallbackList });
     }
 
@@ -258,7 +259,7 @@ Return JSON: { "th": "...", "en": "..." }`;
 
             const parsed = JSON.parse(response.text || '{}');
             if (parsed && (parsed.th || parsed.en)) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res
                 .status(200)
                 .json({ success: true, th: parsed.th || '', en: parsed.en || '' });
@@ -298,7 +299,7 @@ Return JSON: { "th": "...", "en": "..." }`;
           try {
             const parsed = JSON.parse(groqRes.text);
             if (parsed && (parsed.th || parsed.en)) {
-              await flushAiUsageBestEffort();
+              await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
               return res
                 .status(200)
                 .json({ success: true, th: parsed.th || '', en: parsed.en || '' });
@@ -308,7 +309,7 @@ Return JSON: { "th": "...", "en": "..." }`;
       }
 
       const fallback = await translateWithGoogleFallback(cleanText);
-      await flushAiUsageBestEffort();
+      await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
       return res
         .status(200)
         .json({ success: true, th: fallback.th || '', en: fallback.en || '' });
@@ -317,7 +318,7 @@ Return JSON: { "th": "...", "en": "..." }`;
     return res.status(400).json({ success: false, error: 'لم يتم توفير أي نص للترجمة.' });
   } catch (err: any) {
     console.error('Error in Vercel /api/translate:', err);
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
     return res.status(500).json({ success: false, error: err?.message || 'فشلت الترجمة' });
   }
 }

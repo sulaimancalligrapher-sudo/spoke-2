@@ -132,6 +132,7 @@ import {
   STUDENT_AUDIO_DRIVE_FOLDER_ID,
   fetchAllSubmissionsFromSheet,
   HomeUiTextsMap,
+  getActiveSheetsWebhookUrl,
 } from '../utils/googleSheets';
 import { speakArabicBrowser, playUniversalArabicStream, playCustomAudio, stopAllAudio, blobToBase64 } from '../utils/arabicAudio';
 import { normalizeMediaUrl, getDirectImageUrl, getDirectAudioUrl } from '../utils/mediaUrl';
@@ -1210,7 +1211,9 @@ export const ALL_CURRICULUM: WordItem[] = ${JSON.stringify(curriculum, null, 2)}
   const handleCheckAIStatus = async () => {
     setAiDiagnostic({ checked: true, loading: true });
     try {
-      const res = await fetch('/api/ai-status');
+      const res = await fetch('/api/ai-status', {
+        headers: { 'x-sheets-webhook': getActiveSheetsWebhookUrl() },
+      });
       const data = await res.json();
       setAiDiagnostic({
         checked: true,

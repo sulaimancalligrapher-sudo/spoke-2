@@ -13,6 +13,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import { getActiveSheetsWebhookUrl } from '../utils/googleSheets';
 
 interface AiModelCounters {
   requests: number;
@@ -303,7 +304,9 @@ export const AiUsageMonitorPanel: React.FC<AiUsageMonitorPanelProps> = ({ webhoo
   const handleTestLiveConnections = async () => {
     setDiagResult({ loading: true });
     try {
-      const res = await fetch('/api/ai-status');
+      const res = await fetch('/api/ai-status', {
+        headers: { 'x-sheets-webhook': getActiveSheetsWebhookUrl() },
+      });
       const data = await res.json();
       setDiagResult({
         loading: false,

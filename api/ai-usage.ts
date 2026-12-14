@@ -1,4 +1,4 @@
-import { getAiUsageReport, updateAiUsageSettings } from './_aiUsage.js';
+import { getAiUsageReport, resolveRequestWebhookUrl, updateAiUsageSettings } from './_aiUsage.js';
 
 function parseJsonBody(req: any): Record<string, any> {
   if (!req || req.body === undefined || req.body === null) return {};
@@ -15,7 +15,7 @@ function parseJsonBody(req: any): Record<string, any> {
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-sheets-webhook');
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') {
@@ -24,7 +24,7 @@ export default async function handler(req: any, res: any) {
 
   try {
     if (req.method === 'GET') {
-      const webhookUrl = typeof req.query?.webhookUrl === 'string' ? req.query.webhookUrl : undefined;
+      const webhookUrl = resolveRequestWebhookUrl(req);
       const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
       const report = await getAiUsageReport(webhookUrl, forceRefresh);
       return res.status(200).json({ success: true, ...report });
@@ -37,7 +37,7 @@ export default async function handler(req: any, res: any) {
         dailyLimits: body.dailyLimits && typeof body.dailyLimits === 'object' ? body.dailyLimits : undefined,
         resetToday: body.resetToday === true,
         syncAction: body.syncAction === 'pull' || body.syncAction === 'push' ? body.syncAction : undefined,
-        webhookUrl: typeof body.webhookUrl === 'string' ? body.webhookUrl : undefined,
+        webhookUrl: resolveRequestWebhookUrl(req),
       });
       return res.status(200).json({ success: true, ...report });
     }

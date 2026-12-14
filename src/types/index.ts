@@ -914,9 +914,44 @@ export interface ProgramRequestRecord {
 // =========================================================================
 
 export type StoreOrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
-export type StorePaymentMethod = 'cod' | 'bank_transfer';
+export type StorePaymentMethod = 'direct_contact' | 'cod' | 'bank_transfer';
 export type StoreCouponDiscountType = 'percent' | 'fixed';
 export type StoreTrainingFormat = 'online_live' | 'in_person' | 'recorded';
+
+export type StoreOrderContactChannelType = 'line' | 'whatsapp' | 'telegram' | 'facebook';
+export type StoreFeatureCardIcon =
+  | 'truck'
+  | 'graduation'
+  | 'message'
+  | 'sparkles'
+  | 'shield'
+  | 'award'
+  | 'clock'
+  | 'package'
+  | 'star'
+  | 'globe';
+
+export interface StoreFeatureCard {
+  id: string;
+  icon: StoreFeatureCardIcon;
+  title: string;
+  title_th?: string;
+  title_en?: string;
+  description: string;
+  description_th?: string;
+  description_en?: string;
+  is_active?: boolean;
+}
+
+export interface StoreSubscriberDiscountConfig {
+  enabled: boolean;
+  discount_type: StoreCouponDiscountType;
+  discount_value: number;
+  min_order: number;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+}
 
 export interface StoreProductVariantOption {
   label: string;
@@ -929,7 +964,7 @@ export interface StoreSettings {
   store_name: string;
   store_name_th?: string;
   store_name_en?: string;
-  store_tagline: string;
+  store_tagline?: string;
   store_tagline_th?: string;
   store_tagline_en?: string;
   currency: string;
@@ -937,6 +972,7 @@ export interface StoreSettings {
   free_shipping_min: number;
   whatsapp: string;
   telegram_username: string;
+  line_url?: string;
   bank_name: string;
   bank_account_name: string;
   bank_iban: string;
@@ -946,6 +982,8 @@ export interface StoreSettings {
   announcement_text_th?: string;
   announcement_text_en?: string;
   ui_translations_json?: string;
+  feature_cards_json?: string;
+  subscriber_discount_json?: string;
   notify_telegram_on_order: boolean;
   show_in_public_portal?: boolean;
 }
@@ -977,6 +1015,15 @@ export interface StoreProduct {
   image_url: string;
   gallery_urls: string[];
   variants: StoreProductVariantOption[];
+  sort_order?: number;
+  promo_enabled?: boolean;
+  promo_price?: number | null;
+  promo_starts_at?: string;
+  promo_ends_at?: string;
+  promo_show_countdown?: boolean;
+  promo_label?: string;
+  promo_label_th?: string;
+  promo_label_en?: string;
   is_featured: boolean;
   show_on_home?: boolean;
   is_active: boolean;
@@ -992,6 +1039,13 @@ export interface StoreBanner {
   subtitle_th?: string;
   subtitle_en?: string;
   image_url: string;
+  slides?: string[];
+  primary_btn_label?: string;
+  primary_btn_label_th?: string;
+  primary_btn_label_en?: string;
+  secondary_btn_label?: string;
+  secondary_btn_label_th?: string;
+  secondary_btn_label_en?: string;
   link_url: string;
   sort_order: number;
   is_active: boolean;
@@ -1044,6 +1098,10 @@ export interface StoreOrder {
   bank_reference: string;
   coupon_code: string;
   discount_amount: number;
+  subscriber_id?: string;
+  subscriber_discount?: number;
+  contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
+  is_hidden?: boolean;
   items: StoreOrderItem[];
   subtotal: number;
   delivery_fee: number;

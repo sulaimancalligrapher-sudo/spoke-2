@@ -3,6 +3,7 @@ import {
   extractGeminiHttpStatus,
   flushAiUsageBestEffort,
   recordAiCall,
+  resolveRequestWebhookUrl,
 } from './_aiUsage.js';
 
 declare const process: any;
@@ -10,7 +11,7 @@ declare const process: any;
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key, x-sheets-webhook');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -81,7 +82,7 @@ export default async function handler(req: any, res: any) {
       candidatesTokens: Number(usage.candidatesTokenCount) || 0,
       totalTokens: Number(usage.totalTokenCount) || 0,
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.status(200).json({
       configured: true,
@@ -103,7 +104,7 @@ export default async function handler(req: any, res: any) {
       statusCode,
       errorMessage: err?.message || 'خطأ أثناء الاتصال بالنموذج',
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.status(200).json({
       configured: true,

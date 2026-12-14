@@ -4,6 +4,7 @@ import {
   flushAiUsageBestEffort,
   isModelIn429Cooldown,
   recordAiCall,
+  resolveRequestWebhookUrl,
 } from './_aiUsage.js';
 
 declare const process: any;
@@ -23,7 +24,7 @@ function parseJsonBody(req: any): Record<string, any> {
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key, x-sheets-webhook');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -110,7 +111,7 @@ export default async function handler(req: any, res: any) {
         statusCode: 500,
         errorMessage: 'لم يتم توليد الصوت',
       });
-      await flushAiUsageBestEffort();
+      await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
       return res.status(500).json({ error: 'لم يتم توليد الصوت' });
     }
 
@@ -123,7 +124,7 @@ export default async function handler(req: any, res: any) {
       candidatesTokens: Number(usage.candidatesTokenCount) || 0,
       totalTokens: Number(usage.totalTokenCount) || 0,
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.status(200).json({
       success: true,
@@ -140,7 +141,7 @@ export default async function handler(req: any, res: any) {
       statusCode,
       errorMessage: err?.message || 'خطأ',
     });
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
     return res.status(statusCode === 429 ? 429 : 500).json({
       success: false,
       error: 'تعذر توليد الصوت بالذكاء الاصطناعي: ' + (err?.message || 'خطأ'),

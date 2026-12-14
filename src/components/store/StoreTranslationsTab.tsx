@@ -58,7 +58,6 @@ export function countMissingStoreTranslations(
   let count = 0;
   const s = storeData.settings;
   if (s.store_name?.trim() && (!s.store_name_th?.trim() || !s.store_name_en?.trim())) count++;
-  if (s.store_tagline?.trim() && (!s.store_tagline_th?.trim() || !s.store_tagline_en?.trim())) count++;
   if (s.announcement_text?.trim() && (!s.announcement_text_th?.trim() || !s.announcement_text_en?.trim())) count++;
 
   storeData.categories.forEach((c) => {
@@ -145,9 +144,6 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
       | 'store_name'
       | 'store_name_th'
       | 'store_name_en'
-      | 'store_tagline'
-      | 'store_tagline_th'
-      | 'store_tagline_en'
       | 'announcement_text'
       | 'announcement_text_th'
       | 'announcement_text_en',
@@ -287,9 +283,6 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
     if (s.store_name?.trim() && (!s.store_name_th?.trim() || !s.store_name_en?.trim())) {
       queue.push({ id: 'set::store_name', text: s.store_name.trim() });
     }
-    if (s.store_tagline?.trim() && (!s.store_tagline_th?.trim() || !s.store_tagline_en?.trim())) {
-      queue.push({ id: 'set::store_tagline', text: s.store_tagline.trim() });
-    }
     if (s.announcement_text?.trim() && (!s.announcement_text_th?.trim() || !s.announcement_text_en?.trim())) {
       queue.push({ id: 'set::announcement_text', text: s.announcement_text.trim() });
     }
@@ -401,8 +394,6 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
           ...s,
           store_name_th: s.store_name_th?.trim() || results['set::store_name']?.th || '',
           store_name_en: s.store_name_en?.trim() || results['set::store_name']?.en || '',
-          store_tagline_th: s.store_tagline_th?.trim() || results['set::store_tagline']?.th || '',
-          store_tagline_en: s.store_tagline_en?.trim() || results['set::store_tagline']?.en || '',
           announcement_text_th:
             s.announcement_text_th?.trim() || results['set::announcement_text']?.th || '',
           announcement_text_en:
@@ -731,16 +722,6 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
             thKey: 'store_name_th' as const,
             enKey: 'store_name_en' as const,
             arKey: 'store_name' as const,
-          },
-          {
-            key: 'store_tagline',
-            label: 'الشعار التعريفي للمتجر',
-            ar: s.store_tagline || '',
-            th: s.store_tagline_th || '',
-            en: s.store_tagline_en || '',
-            thKey: 'store_tagline_th' as const,
-            enKey: 'store_tagline_en' as const,
-            arKey: 'store_tagline' as const,
           },
           {
             key: 'announcement_text',

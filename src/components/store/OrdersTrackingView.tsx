@@ -128,8 +128,15 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
           <span className="text-xs text-slate-500">
-            {order.payment_method === 'bank_transfer' ? tUi('bank_transfer_title') : tUi('cod_label')}
+            {order.payment_method === 'bank_transfer'
+              ? tUi('bank_transfer_title')
+              : order.payment_method === 'cod'
+              ? tUi('cod_label')
+              : tUi('direct_contact_payment_label')}
             {order.coupon_code ? ` · ${order.coupon_code}` : ''}
+            {order.subscriber_id && (order.subscriber_discount || 0) > 0
+              ? ` · #${order.subscriber_id} (-${order.subscriber_discount} ${settings.currency})`
+              : ''}
           </span>
           <span className="font-extrabold text-emerald-900 tabular-nums">
             {tUi('total_label')} {order.total} {settings.currency}

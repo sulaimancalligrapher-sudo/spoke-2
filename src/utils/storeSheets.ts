@@ -6,13 +6,16 @@ import type {
   StoreCategory,
   StoreCityZone,
   StoreCoupon,
+  StoreFeatureCard,
   StoreOrder,
+  StoreOrderContactChannelType,
   StoreOrderStatus,
   StorePaymentMethod,
   StoreProduct,
   StoreProductVariantOption,
   StorePublicData,
   StoreSettings,
+  StoreSubscriberDiscountConfig,
   StudentRegistrant,
 } from '../types';
 import {
@@ -22,8 +25,10 @@ import {
 } from './googleSheets';
 import {
   DEFAULT_STORE_DATA,
+  DEFAULT_STORE_FEATURE_CARDS,
   DEFAULT_STORE_HERO_IMAGE,
   DEFAULT_STORE_SETTINGS,
+  DEFAULT_SUBSCRIBER_DISCOUNT,
 } from './storeSeed';
 export { DEFAULT_STORE_SETTINGS };
 import {
@@ -38,8 +43,213 @@ const STORAGE_KEY_STORE_FAVORITES = 'faseeh_store_favorites_v1';
 const STORAGE_KEY_STORE_SAVED_ORDERS = 'faseeh_store_orders_v1';
 
 // =========================================================================
-// Variant & Price Helpers (Single Source of Variant Pricing)
+// Feature Cards & Subscriber Discount Parsers
 // =========================================================================
+
+export function parseStoreFeatureCards(rawJson?: string): StoreFeatureCard[] {
+  if (rawJson === undefined || rawJson === null || rawJson.trim() === '') {
+    return DEFAULT_STORE_FEATURE_CARDS.map((c) => ({ ...c }));
+  }
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (Array.isArray(parsed)) {
+      return parsed.map((c, idx) => ({
+        id: String(c?.id || `feat_${idx + 1}`),
+        icon: c?.icon || 'sparkles',
+        title: String(c?.title || '').trim(),
+        title_th: c?.title_th ? String(c.title_th).trim() : '',
+        title_en: c?.title_en ? String(c.title_en).trim() : '',
+        description: String(c?.description || '').trim(),
+        description_th: c?.description_th ? String(c.description_th).trim() : '',
+        description_en: c?.description_en ? String(c.description_en).trim() : '',
+        is_active: c?.is_active !== false,
+      }));
+    }
+  } catch {}
+  return DEFAULT_STORE_FEATURE_CARDS.map((c) => ({ ...c }));
+}
+
+export function parseSubscriberDiscount(rawJson?: string): StoreSubscriberDiscountConfig {
+  if (!rawJson || !rawJson.trim()) {
+    return { ...DEFAULT_SUBSCRIBER_DISCOUNT };
+  }
+  try {
+    const p = JSON.parse(rawJson);
+    if (p && typeof p === 'object') {
+      return {
+        enabled: Boolean(p.enabled),
+        discount_type: p.discount_type === 'fixed' ? 'fixed' : 'percent',
+        discount_value: Math.max(0, Number(p.discount_value) || 0),
+        min_order: Math.max(0, Number(p.min_order) || 0),
+        max_uses: Math.max(0, Number(p.max_uses) || 0),
+        used_count: Math.max(0, Number(p.used_count) || 0),
+        expires_at: String(p.expires_at || ''),
+      };
+    }
+  } catch {}
+  return { ...DEFAULT_SUBSCRIBER_DISCOUNT };
+}
+
+export function evaluateSubscriberDiscount(
+  config: StoreSubscriberDiscountConfig,
+  subtotal: number,
+  currency: string,
+  isVerifiedSubscriber: boolean
+): { valid: boolean; discount: number; message: string } {
+  if (!isVerifiedSubscriber) {
+    return { valid: false, discount: 0, message: 'يرجى التحقق من رقم المشترك أولاً.' };
+  }
+  if (!config.enabled) {
+    return {
+      valid: false,
+      discount: 0,
+      message: 'تم التحقق من رقم المشترك، ولكن خصم المشتركين غير مفعّل حالياً في المتجر.',
+    };
+  }
+  if (config.expires_at) {
+    const expTime = parseEndDateMs(config.expires_at);
+    if (expTime !== null && Date.now() > expTime) {
+      return { valid: false, discount: 0, message: 'انتهت مدة عرض خصم المشتركين.' };
+    }
+  }
+  if (config.max_uses > 0 && config.used_count >= config.max_uses) {
+    return { valid: false, discount: 0, message: 'تم استنفاد الحد الأقصى لاستخدامات خصم المشتركين.' };
+  }
+  if (subtotal < config.min_order) {
+    return {
+      valid: false,
+      discount: 0,
+      message: `تم التحقق من اشتراكك! الحد الأدنى لتطبيق خصم المشتركين هو ${config.min_order} ${currency}.`,
+    };
+  }
+  const rawDiscount =
+    config.discount_type === 'percent'
+      ? Math.round((subtotal * config.discount_value) / 100)
+      : config.discount_value;
+  const discount = Math.min(subtotal, Math.max(0, rawDiscount));
+  return {
+    valid: true,
+    discount,
+    message: `تم التحقق من الاشتراك وتطبيق خصم المشتركين (${discount} ${currency}).`,
+  };
+}
+
+// =========================================================================
+// Timed Promotional Pricing & Variant Helpers
+// =========================================================================
+
+function parseStartDateMs(raw?: string): number | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const parsed = new Date(s.length === 10 ? `${s}T00:00:00` : s).getTime();
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function parseEndDateMs(raw?: string): number | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const parsed = new Date(s.length === 10 ? `${s}T23:59:59` : s).getTime();
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+export interface EffectiveProductPricing {
+  isPromoActive: boolean;
+  effectiveBasePrice: number;
+  regularBasePrice: number;
+  crossedOutPrice: number | null;
+  discountPercent: number;
+  startsAtMs: number | null;
+  endsAtMs: number | null;
+  showCountdown: boolean;
+}
+
+export function resolveEffectiveProductPricing(
+  product: Pick<
+    StoreProduct,
+    | 'price'
+    | 'compare_at_price'
+    | 'promo_enabled'
+    | 'promo_price'
+    | 'promo_starts_at'
+    | 'promo_ends_at'
+    | 'promo_show_countdown'
+  >,
+  nowMs = Date.now()
+): EffectiveProductPricing {
+  const regularBasePrice = Math.max(0, Number(product.price) || 0);
+  const startsAtMs = parseStartDateMs(product.promo_starts_at);
+  const endsAtMs = parseEndDateMs(product.promo_ends_at);
+  const showCountdown = product.promo_show_countdown !== false;
+
+  const promoPriceRaw =
+    product.promo_price !== null && product.promo_price !== undefined
+      ? Number(product.promo_price)
+      : NaN;
+
+  const withinStart = startsAtMs === null || nowMs >= startsAtMs;
+  const withinEnd = endsAtMs === null || nowMs <= endsAtMs;
+  const validPromoAmount =
+    !Number.isNaN(promoPriceRaw) && promoPriceRaw >= 0 && promoPriceRaw < regularBasePrice;
+
+  const isPromoActive = Boolean(product.promo_enabled) && validPromoAmount && withinStart && withinEnd;
+
+  if (isPromoActive) {
+    const discountPercent =
+      regularBasePrice > 0
+        ? Math.max(1, Math.round(((regularBasePrice - promoPriceRaw) / regularBasePrice) * 100))
+        : 0;
+    return {
+      isPromoActive: true,
+      effectiveBasePrice: promoPriceRaw,
+      regularBasePrice,
+      crossedOutPrice: regularBasePrice,
+      discountPercent,
+      startsAtMs,
+      endsAtMs,
+      showCountdown,
+    };
+  }
+
+  const comparePrice =
+    product.compare_at_price && product.compare_at_price > regularBasePrice
+      ? product.compare_at_price
+      : null;
+
+  return {
+    isPromoActive: false,
+    effectiveBasePrice: regularBasePrice,
+    regularBasePrice,
+    crossedOutPrice: comparePrice,
+    discountPercent: 0,
+    startsAtMs,
+    endsAtMs,
+    showCountdown,
+  };
+}
+
+export function formatCountdownParts(endsAtMs: number | null, nowMs = Date.now()): {
+  active: boolean;
+  days: number;
+  hours: string;
+  minutes: string;
+  seconds: string;
+} {
+  if (endsAtMs === null || endsAtMs <= nowMs) {
+    return { active: false, days: 0, hours: '00', minutes: '00', seconds: '00' };
+  }
+  const diffSec = Math.max(0, Math.floor((endsAtMs - nowMs) / 1000));
+  const days = Math.floor(diffSec / 86400);
+  const hrs = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  return {
+    active: diffSec > 0,
+    days,
+    hours: String(hrs).padStart(2, '0'),
+    minutes: String(mins).padStart(2, '0'),
+    seconds: String(secs).padStart(2, '0'),
+  };
+}
 
 export function parseProductVariants(raw: unknown): StoreProductVariantOption[] {
   if (!raw) return [];
@@ -104,40 +314,76 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
 }
 
 export function resolveVariantUnitPrice(
-  product: Pick<StoreProduct, 'price' | 'variants'>,
-  variantLabel: string
+  product: Pick<
+    StoreProduct,
+    | 'price'
+    | 'compare_at_price'
+    | 'variants'
+    | 'promo_enabled'
+    | 'promo_price'
+    | 'promo_starts_at'
+    | 'promo_ends_at'
+    | 'promo_show_countdown'
+  >,
+  variantLabel: string,
+  nowMs = Date.now()
 ): number {
-  const basePrice = Math.max(0, Number(product.price) || 0);
-  if (!variantLabel || !Array.isArray(product.variants)) return basePrice;
+  const pricing = resolveEffectiveProductPricing(product, nowMs);
+  const ratio =
+    pricing.isPromoActive && pricing.regularBasePrice > 0
+      ? pricing.effectiveBasePrice / pricing.regularBasePrice
+      : 1;
+
+  if (!variantLabel || !Array.isArray(product.variants)) {
+    return pricing.effectiveBasePrice;
+  }
   const matched = product.variants.find((v) => v.label.trim() === variantLabel.trim());
   if (matched && matched.price !== null && matched.price !== undefined && !Number.isNaN(Number(matched.price))) {
-    return Math.max(0, Number(matched.price));
+    const rawVarPrice = Math.max(0, Number(matched.price));
+    return pricing.isPromoActive ? Math.max(0, Math.round(rawVarPrice * ratio)) : rawVarPrice;
   }
-  return basePrice;
+  return pricing.effectiveBasePrice;
 }
 
-export function getProductPriceSummary(product: Pick<StoreProduct, 'price' | 'variants'>): {
+export function getProductPriceSummary(
+  product: Pick<
+    StoreProduct,
+    | 'price'
+    | 'compare_at_price'
+    | 'variants'
+    | 'promo_enabled'
+    | 'promo_price'
+    | 'promo_starts_at'
+    | 'promo_ends_at'
+    | 'promo_show_countdown'
+  >,
+  nowMs = Date.now()
+): {
   defaultPrice: number;
   minPrice: number;
   maxPrice: number;
   hasRange: boolean;
+  pricing: EffectiveProductPricing;
 } {
-  const basePrice = Math.max(0, Number(product.price) || 0);
+  const pricing = resolveEffectiveProductPricing(product, nowMs);
   if (!Array.isArray(product.variants) || product.variants.length === 0) {
-    return { defaultPrice: basePrice, minPrice: basePrice, maxPrice: basePrice, hasRange: false };
+    return {
+      defaultPrice: pricing.effectiveBasePrice,
+      minPrice: pricing.effectiveBasePrice,
+      maxPrice: pricing.effectiveBasePrice,
+      hasRange: false,
+      pricing,
+    };
   }
-  const prices = product.variants.map((v) =>
-    v.price !== null && v.price !== undefined && !Number.isNaN(Number(v.price))
-      ? Math.max(0, Number(v.price))
-      : basePrice
-  );
+  const prices = product.variants.map((v) => resolveVariantUnitPrice(product, v.label, nowMs));
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
   return {
-    defaultPrice: prices[0] ?? basePrice,
+    defaultPrice: prices[0] ?? pricing.effectiveBasePrice,
     minPrice,
     maxPrice,
     hasRange: minPrice !== maxPrice,
+    pricing,
   };
 }
 
@@ -145,6 +391,38 @@ export function resolveStoreImageUrl(raw?: string): string {
   const s = (raw || '').trim();
   if (!s) return DEFAULT_STORE_HERO_IMAGE;
   return getDirectImageUrl(s) || DEFAULT_STORE_HERO_IMAGE;
+}
+
+export function getBannerSlideUrls(banner?: StoreBanner | null): string[] {
+  if (!banner) return [DEFAULT_STORE_HERO_IMAGE];
+  const list = [
+    ...(Array.isArray(banner.slides) ? banner.slides : []),
+    banner.image_url || '',
+  ]
+    .map((u) => String(u || '').trim())
+    .filter(Boolean);
+  const deduped = Array.from(new Set(list));
+  return deduped.length > 0 ? deduped : [DEFAULT_STORE_HERO_IMAGE];
+}
+
+export function buildStoreProductShareUrl(productId: string): string {
+  if (typeof window === 'undefined') return `?product=${encodeURIComponent(productId)}#store`;
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.searchParams.set('product', productId);
+  url.hash = '#store';
+  return url.toString();
+}
+
+export function buildLineContactUrl(rawLine?: string): string {
+  const s = String(rawLine || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  const cleaned = s.replace(/^line\s*:\s*/i, '').trim();
+  if (cleaned.startsWith('@')) {
+    return `https://line.me/R/ti/p/${encodeURIComponent(cleaned)}`;
+  }
+  return `https://line.me/ti/p/~${encodeURIComponent(cleaned)}`;
 }
 
 // =========================================================================
@@ -158,12 +436,18 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     ...s,
     default_delivery_fee: Math.max(0, Number(s.default_delivery_fee ?? DEFAULT_STORE_SETTINGS.default_delivery_fee) || 0),
     free_shipping_min: Math.max(0, Number(s.free_shipping_min ?? DEFAULT_STORE_SETTINGS.free_shipping_min) || 0),
-    cod_enabled: s.cod_enabled !== undefined ? Boolean(s.cod_enabled) : true,
-    bank_transfer_enabled: s.bank_transfer_enabled !== undefined ? Boolean(s.bank_transfer_enabled) : true,
+    cod_enabled: s.cod_enabled !== undefined ? Boolean(s.cod_enabled) : false,
+    bank_transfer_enabled: s.bank_transfer_enabled !== undefined ? Boolean(s.bank_transfer_enabled) : false,
     notify_telegram_on_order:
       s.notify_telegram_on_order !== undefined ? Boolean(s.notify_telegram_on_order) : true,
     show_in_public_portal:
       s.show_in_public_portal !== undefined ? Boolean(s.show_in_public_portal) : true,
+    feature_cards_json:
+      s.feature_cards_json !== undefined ? String(s.feature_cards_json) : DEFAULT_STORE_SETTINGS.feature_cards_json,
+    subscriber_discount_json:
+      s.subscriber_discount_json !== undefined
+        ? String(s.subscriber_discount_json)
+        : DEFAULT_STORE_SETTINGS.subscriber_discount_json,
   };
 
   const categories: StoreCategory[] = (
@@ -204,6 +488,18 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     image_url: String(p.image_url || '').trim(),
     gallery_urls: Array.isArray(p.gallery_urls) ? p.gallery_urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
     variants: parseProductVariants(p.variants),
+    sort_order: Number(p.sort_order) || idx + 1,
+    promo_enabled: Boolean(p.promo_enabled),
+    promo_price:
+      p.promo_price !== null && p.promo_price !== undefined && String(p.promo_price) !== ''
+        ? Math.max(0, Number(p.promo_price))
+        : null,
+    promo_starts_at: String(p.promo_starts_at || ''),
+    promo_ends_at: String(p.promo_ends_at || ''),
+    promo_show_countdown: p.promo_show_countdown !== undefined ? Boolean(p.promo_show_countdown) : true,
+    promo_label: String(p.promo_label || ''),
+    promo_label_th: String(p.promo_label_th || ''),
+    promo_label_en: String(p.promo_label_en || ''),
     is_featured: Boolean(p.is_featured),
     show_on_home: p.show_on_home !== undefined ? Boolean(p.show_on_home) : idx < 3,
     is_active: p.is_active !== false,
@@ -214,19 +510,31 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     Array.isArray(raw?.banners) && raw.banners.length > 0
       ? raw.banners
       : DEFAULT_STORE_DATA.banners
-  ).map((b, idx) => ({
-    id: String(b.id || `ban_${idx + 1}`),
-    title: String(b.title || ''),
-    title_th: b.title_th ? String(b.title_th).trim() : '',
-    title_en: b.title_en ? String(b.title_en).trim() : '',
-    subtitle: String(b.subtitle || ''),
-    subtitle_th: b.subtitle_th ? String(b.subtitle_th).trim() : '',
-    subtitle_en: b.subtitle_en ? String(b.subtitle_en).trim() : '',
-    image_url: String(b.image_url || ''),
-    link_url: String(b.link_url || '#catalog'),
-    sort_order: Number(b.sort_order) || idx + 1,
-    is_active: b.is_active !== false,
-  }));
+  ).map((b, idx) => {
+    const rawSlides = Array.isArray(b.slides) ? b.slides.map((u) => String(u || '').trim()).filter(Boolean) : [];
+    const fallbackSlide = String(b.image_url || '').trim();
+    const slides = rawSlides.length > 0 ? rawSlides : (fallbackSlide ? [fallbackSlide] : []);
+    return {
+      id: String(b.id || `ban_${idx + 1}`),
+      title: String(b.title || ''),
+      title_th: b.title_th ? String(b.title_th).trim() : '',
+      title_en: b.title_en ? String(b.title_en).trim() : '',
+      subtitle: String(b.subtitle || ''),
+      subtitle_th: b.subtitle_th ? String(b.subtitle_th).trim() : '',
+      subtitle_en: b.subtitle_en ? String(b.subtitle_en).trim() : '',
+      image_url: fallbackSlide || slides[0] || '',
+      slides,
+      primary_btn_label: b.primary_btn_label ? String(b.primary_btn_label).trim() : '',
+      primary_btn_label_th: b.primary_btn_label_th ? String(b.primary_btn_label_th).trim() : '',
+      primary_btn_label_en: b.primary_btn_label_en ? String(b.primary_btn_label_en).trim() : '',
+      secondary_btn_label: b.secondary_btn_label ? String(b.secondary_btn_label).trim() : '',
+      secondary_btn_label_th: b.secondary_btn_label_th ? String(b.secondary_btn_label_th).trim() : '',
+      secondary_btn_label_en: b.secondary_btn_label_en ? String(b.secondary_btn_label_en).trim() : '',
+      link_url: String(b.link_url || '#catalog'),
+      sort_order: Number(b.sort_order) || idx + 1,
+      is_active: b.is_active !== false,
+    };
+  });
 
   const cities: StoreCityZone[] = (
     Array.isArray(raw?.cities) && raw.cities.length > 0
@@ -261,7 +569,13 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     is_active: c.is_active !== false,
   }));
 
-  const orders: StoreOrder[] = Array.isArray(raw?.orders) ? raw.orders : [];
+  const orders: StoreOrder[] = (Array.isArray(raw?.orders) ? raw.orders : []).map((o) => ({
+    ...o,
+    is_hidden: Boolean(o.is_hidden),
+    subscriber_id: o.subscriber_id ? String(o.subscriber_id).trim() : '',
+    subscriber_discount: Number(o.subscriber_discount) || 0,
+    contact_channels: o.contact_channels && typeof o.contact_channels === 'object' ? o.contact_channels : {},
+  }));
 
   return { settings, categories, products, banners, cities, coupons, orders };
 }
@@ -350,8 +664,8 @@ export function evaluateStoreCoupon(
     return { valid: false, discount: 0, normalizedCode: cleanCode, message: 'كود الخصم غير صالح أو متوقف.' };
   }
   if (coupon.expires_at) {
-    const expTime = new Date(coupon.expires_at).getTime();
-    if (!Number.isNaN(expTime) && Date.now() > expTime + 86400000) {
+    const expTime = parseEndDateMs(coupon.expires_at);
+    if (expTime !== null && Date.now() > expTime) {
       return { valid: false, discount: 0, normalizedCode: cleanCode, message: 'انتهت صلاحية هذا الكوبون.' };
     }
   }
@@ -376,6 +690,101 @@ export function evaluateStoreCoupon(
     discount,
     normalizedCode: cleanCode,
     message: `تم تطبيق خصم ${discount} ${currency}`,
+  };
+}
+
+// =========================================================================
+// Subscriber Verification Endpoint (Single Record Lookup)
+// =========================================================================
+
+export interface VerifySubscriberResult {
+  found: boolean;
+  valid: boolean;
+  studentId: string;
+  studentName: string;
+  phone: string;
+  telegramUsername: string;
+  lineId: string;
+  message: string;
+}
+
+export async function verifyStoreSubscriberInSheets(
+  webhookUrl: string,
+  rawStudentId: string,
+  localRegistrants?: StudentRegistrant[]
+): Promise<VerifySubscriberResult> {
+  const cleanId = normalizeDigits(rawStudentId.trim()).replace(/[^0-9A-Za-z_-]/g, '');
+  if (!cleanId) {
+    return {
+      found: false,
+      valid: false,
+      studentId: '',
+      studentName: '',
+      phone: '',
+      telegramUsername: '',
+      lineId: '',
+      message: 'يرجى إدخال رقم المشترك أولاً.',
+    };
+  }
+
+  const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  if (url.startsWith('http')) {
+    try {
+      const res = await callGoogleSheetsPost(url, {
+        action: 'verify_store_subscriber',
+        studentId: cleanId,
+      });
+      if (res.success && res.data?.storeHandled) {
+        return {
+          found: Boolean(res.data.found),
+          valid: Boolean(res.data.valid),
+          studentId: String(res.data.studentId || cleanId),
+          studentName: String(res.data.studentName || ''),
+          phone: String(res.data.phone || ''),
+          telegramUsername: String(res.data.telegramUsername || ''),
+          lineId: String(res.data.lineId || ''),
+          message: String(
+            res.data.message ||
+              (res.data.valid
+                ? 'تم التحقق من رقم المشترك بنجاح.'
+                : 'لم يتم العثور على هذا الرقم في سجلات المشتركين.')
+          ),
+        };
+      }
+    } catch {}
+  }
+
+  if (Array.isArray(localRegistrants) && localRegistrants.length > 0) {
+    const matched = localRegistrants.find(
+      (r) => normalizeDigits(String(r.id || '')).trim() === cleanId
+    );
+    if (matched) {
+      const stLow = String(matched.status || '').trim().toLowerCase();
+      const disabled = ['معطل', 'معطّل', 'لا', 'no', 'false', 'disabled', '0'].includes(stLow);
+      return {
+        found: true,
+        valid: !disabled,
+        studentId: String(matched.id),
+        studentName: String(matched.name || ''),
+        phone: '',
+        telegramUsername: '',
+        lineId: '',
+        message: disabled
+          ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
+          : `مرحباً ${matched.name} — تم التحقق من رقمك بنجاح.`,
+      };
+    }
+  }
+
+  return {
+    found: false,
+    valid: false,
+    studentId: cleanId,
+    studentName: '',
+    phone: '',
+    telegramUsername: '',
+    lineId: '',
+    message: 'رقم المشترك غير موجود في سجلات البرامج التدريبية.',
   };
 }
 
@@ -475,9 +884,12 @@ export async function createStoreOrderInSheets(
     customer_city: string;
     customer_address: string;
     telegram_username?: string;
-    payment_method: StorePaymentMethod;
+    payment_method?: StorePaymentMethod;
     bank_reference?: string;
     coupon_code?: string;
+    subscriber_id?: string;
+    subscriber_verified?: boolean;
+    contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
     notes?: string;
     items: { product_id: string; variant: string; qty: number }[];
     storeData: StorePublicData;
@@ -490,11 +902,12 @@ export async function createStoreOrderInSheets(
   error?: string;
 }> {
   const { storeData } = payload;
+  const nowMs = Date.now();
   const orderItems = payload.items
     .map((entry) => {
       const prod = storeData.products.find((p) => p.id === entry.product_id);
       if (!prod) return null;
-      const unitPrice = resolveVariantUnitPrice(prod, entry.variant);
+      const unitPrice = resolveVariantUnitPrice(prod, entry.variant, nowMs);
       const qty = Math.max(1, Math.floor(Number(entry.qty) || 1));
       return {
         product_id: prod.id,
@@ -517,6 +930,14 @@ export async function createStoreOrderInSheets(
     ? evaluateStoreCoupon(storeData.coupons, payload.coupon_code, subtotal, storeData.settings.currency)
     : { valid: false, discount: 0, normalizedCode: '', message: '' };
 
+  const subDiscCfg = parseSubscriberDiscount(storeData.settings.subscriber_discount_json);
+  const subDiscRes =
+    payload.subscriber_id && payload.subscriber_verified
+      ? evaluateSubscriberDiscount(subDiscCfg, subtotal, storeData.settings.currency, true)
+      : { valid: false, discount: 0, message: '' };
+
+  const totalDiscount = Math.min(subtotal, couponRes.discount + subDiscRes.discount);
+
   const selectedCity = storeData.cities.find((c) => c.name === payload.customer_city && c.is_active);
   const cityFee = selectedCity ? selectedCity.delivery_fee : storeData.settings.default_delivery_fee;
   const freeMin =
@@ -524,7 +945,11 @@ export async function createStoreOrderInSheets(
       ? selectedCity.free_shipping_min
       : storeData.settings.free_shipping_min;
   const deliveryFee = freeMin > 0 && subtotal >= freeMin ? 0 : cityFee;
-  const total = Math.max(0, subtotal - couponRes.discount + deliveryFee);
+  const total = Math.max(0, subtotal - totalDiscount + deliveryFee);
+
+  const channelsObj = payload.contact_channels || {};
+  const tgHandleFromChannels =
+    (payload.telegram_username || channelsObj.telegram || '').trim();
 
   const localOrder: StoreOrder = {
     id: `ORD-${Date.now().toString().slice(-5)}`,
@@ -533,11 +958,15 @@ export async function createStoreOrderInSheets(
     customer_phone: normalizeDigits(payload.customer_phone.trim()),
     customer_city: payload.customer_city.trim(),
     customer_address: payload.customer_address.trim(),
-    telegram_username: (payload.telegram_username || '').trim(),
-    payment_method: payload.payment_method,
+    telegram_username: tgHandleFromChannels,
+    payment_method: payload.payment_method || 'direct_contact',
     bank_reference: (payload.bank_reference || '').trim(),
     coupon_code: couponRes.valid ? couponRes.normalizedCode : '',
     discount_amount: couponRes.discount,
+    subscriber_id: payload.subscriber_id?.trim() || '',
+    subscriber_discount: subDiscRes.discount,
+    contact_channels: channelsObj,
+    is_hidden: false,
     items: orderItems,
     subtotal,
     delivery_fee: deliveryFee,
@@ -575,8 +1004,21 @@ export async function createStoreOrderInSheets(
             )
           : storeData.coupons;
 
+        let nextSettings = storeData.settings;
+        if (confirmedOrder.subscriber_id && (confirmedOrder.subscriber_discount || 0) > 0) {
+          const curSub = parseSubscriberDiscount(storeData.settings.subscriber_discount_json);
+          nextSettings = {
+            ...storeData.settings,
+            subscriber_discount_json: JSON.stringify({
+              ...curSub,
+              used_count: (curSub.used_count || 0) + 1,
+            }),
+          };
+        }
+
         const nextStoreData: StorePublicData = {
           ...storeData,
+          settings: nextSettings,
           products: nextProducts,
           coupons: nextCoupons,
           orders: [confirmedOrder, ...storeData.orders],
@@ -638,6 +1080,38 @@ export async function updateStoreOrderStatusInSheets(
   return {
     success: res.success,
     message: res.message || (res.success ? 'تم تحديث حالة الطلب في ورقة متجر_الطلبات.' : res.error || 'تعذر التحديث.'),
+  };
+}
+
+export async function updateStoreOrderVisibilityInSheets(
+  webhookUrl: string,
+  orderId: string,
+  isHidden: boolean
+): Promise<{ success: boolean; message: string }> {
+  const local = getLocalStoreData();
+  const nextOrders = local.orders.map((o) =>
+    o.id === orderId ? { ...o, is_hidden: isHidden } : o
+  );
+  saveLocalStoreData({ ...local, orders: nextOrders });
+
+  const url = (webhookUrl || '').trim();
+  if (!url.startsWith('http')) {
+    return { success: true, message: isHidden ? 'تم إخفاء الطلب محلياً.' : 'تم إظهار الطلب محلياً.' };
+  }
+  const res = await callGoogleSheetsPost(url, {
+    action: 'update_store_order_visibility',
+    orderId,
+    isHidden,
+  });
+  return {
+    success: res.success,
+    message:
+      res.message ||
+      (res.success
+        ? isHidden
+          ? 'تم إخفاء الطلب.'
+          : 'تم إظهار الطلب.'
+        : res.error || 'تعذر تحديث حالة إظهار الطلب.'),
   };
 }
 

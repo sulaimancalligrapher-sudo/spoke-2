@@ -63,6 +63,7 @@ import {
   recordStudentRetryAttempt,
   resolveEffectiveMaxRetries,
 } from '../utils/retryLimit';
+import { getActiveSheetsWebhookUrl } from '../utils/googleSheets';
 
 interface PracticeCardProps {
   wordItem: WordItem;
@@ -835,7 +836,10 @@ export const PracticeCard: React.FC<PracticeCardProps> = ({
         }
 
         try {
-          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            'x-sheets-webhook': getActiveSheetsWebhookUrl(),
+          };
           if (settings.geminiApiKey) {
             headers['x-gemini-key'] = settings.geminiApiKey;
           }

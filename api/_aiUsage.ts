@@ -427,6 +427,21 @@ export function resolveWebhookUrl(overrideUrl?: string): string {
   return DEFAULT_MONITOR_WEBHOOK_URL;
 }
 
+export function resolveRequestWebhookUrl(req: any): string | undefined {
+  if (!req) return undefined;
+  const headerVal = req.headers?.['x-sheets-webhook'];
+  const rawHeader = Array.isArray(headerVal) ? headerVal[0] : headerVal;
+  const bodyVal = typeof req.body === 'object' && req.body ? req.body.webhookUrl : undefined;
+  const queryVal = typeof req.query?.webhookUrl === 'string' ? req.query.webhookUrl : undefined;
+  for (const candidate of [rawHeader, bodyVal, queryVal]) {
+    const clean = String(candidate || '').trim();
+    if (clean && clean.startsWith('http')) {
+      return clean;
+    }
+  }
+  return undefined;
+}
+
 function normalizeSheetConfig(rawCfg: any): AiUsageConfig {
   const tier: AiPlanTier = rawCfg?.planTier === 'paid' ? 'paid' : 'free';
   const baseLimits = tier === 'paid' ? { ...DEFAULT_PAID_MODEL_LIMITS } : { ...DEFAULT_FREE_MODEL_LIMITS };

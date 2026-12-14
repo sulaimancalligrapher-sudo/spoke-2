@@ -4,6 +4,7 @@ import {
   flushAiUsageBestEffort,
   isModelIn429Cooldown,
   recordAiCall,
+  resolveRequestWebhookUrl,
   transcribeAudioWithGroqWhisper,
 } from './_aiUsage.js';
 
@@ -14,7 +15,7 @@ export const maxDuration = 60;
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-gemini-key, x-sheets-webhook');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -347,7 +348,7 @@ export default async function handler(req: any, res: any) {
       }
     });
 
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
 
     return res.status(200).json({
       success: true,
@@ -369,7 +370,7 @@ export default async function handler(req: any, res: any) {
     });
   } catch (err: any) {
     console.error('Error in Vercel /api/evaluate:', err);
-    await flushAiUsageBestEffort();
+    await flushAiUsageBestEffort(resolveRequestWebhookUrl(req));
     return res.status(500).json({
       success: false,
       error: 'فشل في التعرف على الصوت عبر الذكاء الاصطناعي: ' + (err?.message || 'خطأ'),

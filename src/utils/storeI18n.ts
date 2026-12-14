@@ -148,8 +148,19 @@ export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
   { key: 'bank_transfer_sub', group: 'سلة التسوق وإتمام الطلب' },
   { key: 'order_tg_notified', group: 'سلة التسوق وإتمام الطلب', multiline: true },
   { key: 'order_saved_note', group: 'سلة التسوق وإتمام الطلب', multiline: true },
+  { key: 'order_direct_confirm_msg', group: 'سلة التسوق وإتمام الطلب', multiline: true },
   { key: 'tg_follow_order_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'line_follow_order_btn', group: 'سلة التسوق وإتمام الطلب' },
   { key: 'continue_shopping_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'subscriber_question', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'subscriber_id_placeholder', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'subscriber_verify_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'subscriber_discount_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'contact_channels_title', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'contact_channels_hint', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'direct_contact_payment_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'promo_ends_in', group: 'الكتالوج والمنتجات' },
+  { key: 'share_product_btn', group: 'الكتالوج والمنتجات' },
   { key: 'copy_btn', group: 'سلة التسوق وإتمام الطلب' },
   { key: 'copied_btn', group: 'سلة التسوق وإتمام الطلب' },
 
@@ -294,8 +305,19 @@ export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
   bank_transfer_sub: { ar: 'تحويل بنكي', th: 'โอนเงินผ่านธนาคาร', en: 'Bank Transfer' },
   order_tg_notified: { ar: 'تم إرسال إشعار فوري للإدارة عبر تيليجرام، ويمكنك متابعة حالة الشحن من تبويب «تتبع الطلبات» في أي وقت.', th: 'ส่งการแจ้งเตือนถึงผู้ดูแลผ่าน Telegram แล้ว คุณสามารถติดตามสถานะการจัดส่งได้ที่หน้า «ติดตามคำสั่งซื้อ»', en: 'Admin has been notified on Telegram. Track your shipment anytime under Track Orders.' },
   order_saved_note: { ar: 'تم حفظ الطلب في سجل طلباتك، ويمكنك متابعة حالته في أي وقت عبر رقم الطلب ورقم الجوال.', th: 'บันทึกคำสั่งซื้อเรียบร้อยแล้ว สามารถติดตามสถานะได้ทุกเมื่อด้วยเลขคำสั่งซื้อและเบอร์โทร', en: 'Order saved! You can track it anytime using your Order ID and phone number.' },
-  tg_follow_order_btn: { ar: 'تأكيد ومتابعة الطلب عبر تيليجرام', th: 'ยืนยันและติดตามคำสั่งซื้อผ่าน Telegram', en: 'Confirm & Track on Telegram' },
+  order_direct_confirm_msg: { ar: 'تم إرسال إشعار فوري للإدارة ونشكرك على ثقتك في منتجاتنا وسوف نتواصل معك إن شاء الله، ويمكنك متابعة حالة الشحن من تبويب «تتبع الطلبات» في أي وقت.', th: 'ส่งการแจ้งเตือนไปยังผู้ดูแลเรียบร้อยแล้ว ขอขอบคุณที่ไว้วางใจในสินค้าของเรา ทีมงานจะติดต่อกลับหาคุณโดยเร็ว และคุณสามารถติดตามสถานะการจัดส่งได้จากแท็บ «ติดตามคำสั่งซื้อ» ได้ตลอดเวลา', en: 'An instant notification has been sent to our team. Thank you for trusting our products — we will contact you soon, and you can track your shipment anytime from the Track Orders tab.' },
+  tg_follow_order_btn: { ar: 'تواصل تيليغرام الإدارة', th: 'ติดต่อแอดมินทาง Telegram', en: 'Contact Admin on Telegram' },
+  line_follow_order_btn: { ar: 'تواصل لاين (LINE) الإدارة', th: 'ติดต่อแอดมินทาง LINE', en: 'Contact Admin on LINE' },
   continue_shopping_btn: { ar: 'متابعة التسوق', th: 'เลือกซื้อสินค้าต่อ', en: 'Continue Shopping' },
+  subscriber_question: { ar: 'هل أنت مشترك في برامجنا التدريبية؟ سجل رقمك هنا', th: 'คุณเป็นนักเรียนในหลักสูตรของเราหรือไม่? ใส่รหัสสมาชิกที่นี่', en: 'Enrolled in our training programs? Enter your ID here' },
+  subscriber_id_placeholder: { ar: 'رقم المشترك (مثال: 1001234)', th: 'รหัสผู้เรียน (เช่น 1001234)', en: 'Student ID (e.g. 1001234)' },
+  subscriber_verify_btn: { ar: 'تحقق', th: 'ตรวจสอบ', en: 'Verify' },
+  subscriber_discount_label: { ar: 'خصم المشتركين', th: 'ส่วนลดสำหรับสมาชิก', en: 'Subscriber Discount' },
+  contact_channels_title: { ar: 'قنوات التواصل لاستلام التأكيد وترتيب السداد *', th: 'ช่องทางติดต่อเพื่อยืนยันและนัดชำระเงิน *', en: 'Contact Channels for Confirmation & Payment *' },
+  contact_channels_hint: { ar: 'اختر قناة تواصل واحدة على الأقل (LINE أو واتساب أو تيليغرام أو فيسبوك) وسجل المعرف بشكل صحيح.', th: 'เลือกอย่างน้อย 1 ช่องทางติดต่อ (LINE, WhatsApp, Telegram หรือ Facebook) และกรอกข้อมูลให้ถูกต้อง', en: 'Select at least one contact channel (LINE, WhatsApp, Telegram, or Facebook) and enter a valid handle.' },
+  direct_contact_payment_label: { ar: 'ترتيب السداد عبر التواصل المباشر مع الإدارة', th: 'นัดชำระเงินโดยตรงกับแอดมิน', en: 'Direct Payment Coordination with Admin' },
+  promo_ends_in: { ar: 'ينتهي العرض خلال', th: 'โปรโมชันสิ้นสุดใน', en: 'Offer ends in' },
+  share_product_btn: { ar: 'نسخ رابط المنتج', th: 'คัดลอกลิงก์สินค้า', en: 'Copy Product Link' },
   copy_btn: { ar: 'نسخ', th: 'คัดลอก', en: 'Copy' },
   copied_btn: { ar: 'تم النسخ', th: 'คัดลอกแล้ว', en: 'Copied' },
 
@@ -416,6 +438,32 @@ export function getLocalizedStoreBannerSubtitle(banner: StoreBanner, lang: Suppo
   if (lang === 'th') return (banner.subtitle_th || '').trim() || banner.subtitle;
   if (lang === 'en') return (banner.subtitle_en || '').trim() || banner.subtitle;
   return banner.subtitle;
+}
+
+export function getLocalizedStoreBannerPrimaryBtn(
+  banner: StoreBanner | undefined,
+  settings: StoreSettings,
+  lang: SupportedLang
+): string {
+  if (banner) {
+    if (lang === 'th' && banner.primary_btn_label_th?.trim()) return banner.primary_btn_label_th.trim();
+    if (lang === 'en' && banner.primary_btn_label_en?.trim()) return banner.primary_btn_label_en.trim();
+    if (banner.primary_btn_label?.trim()) return banner.primary_btn_label.trim();
+  }
+  return getStoreUiText(settings, 'browse_products_btn', lang);
+}
+
+export function getLocalizedStoreBannerSecondaryBtn(
+  banner: StoreBanner | undefined,
+  settings: StoreSettings,
+  lang: SupportedLang
+): string {
+  if (banner) {
+    if (lang === 'th' && banner.secondary_btn_label_th?.trim()) return banner.secondary_btn_label_th.trim();
+    if (lang === 'en' && banner.secondary_btn_label_en?.trim()) return banner.secondary_btn_label_en.trim();
+    if (banner.secondary_btn_label?.trim()) return banner.secondary_btn_label.trim();
+  }
+  return getStoreUiText(settings, 'training_programs_btn', lang);
 }
 
 export function getLocalizedStoreCityName(city: StoreCityZone, lang: SupportedLang): string {

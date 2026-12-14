@@ -17,6 +17,7 @@ import type {
   StoreOrder,
   StoreProduct,
   StorePublicData,
+  StudentRegistrant,
 } from '../../types';
 import {
   getLocalSavedStoreOrders,
@@ -46,9 +47,12 @@ interface StorePortalShellProps {
   portalData: PortalPublicData;
   onUpdatePortalData?: (next: PortalPublicData) => void;
   initialView?: 'store' | 'orders';
+  initialProductId?: string | null;
+  onClearInitialProductId?: () => void;
   initialToast?: string | null;
   onClearInitialToast?: () => void;
   webhookUrl: string;
+  registrants?: StudentRegistrant[];
   lang?: SupportedLang;
   onSelectLang?: (lang: SupportedLang) => void;
   onBackToPortal: () => void;
@@ -62,9 +66,12 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   portalData,
   onUpdatePortalData,
   initialView = 'store',
+  initialProductId,
+  onClearInitialProductId,
   initialToast,
   onClearInitialToast,
   webhookUrl,
+  registrants,
   lang,
   onSelectLang,
   onBackToPortal,
@@ -91,11 +98,25 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
+  const handledProductIdRef = useRef<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(initialToast || null);
 
   useEffect(() => {
     setCart(getLocalStoreCart());
   }, []);
+
+  useEffect(() => {
+    const cleanTargetId = (initialProductId || '').trim();
+    if (!cleanTargetId || handledProductIdRef.current === cleanTargetId) return;
+    const match = storeData.products.find(
+      (p) => p.id === cleanTargetId || p.sku === cleanTargetId
+    );
+    if (match) {
+      handledProductIdRef.current = cleanTargetId;
+      setActiveView('store');
+      setSelectedProduct(match);
+    }
+  }, [initialProductId, storeData.products]);
 
   useEffect(() => {
     if (!langMenuOpen) return;
@@ -504,7 +525,10 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           lang={activeLang}
           isFavorite={favorites.includes(selectedProduct.id)}
           onToggleFavorite={handleToggleFavorite}
-          onClose={() => setSelectedProduct(null)}
+          onClose={() => {
+            setSelectedProduct(null);
+            onClearInitialProductId?.();
+          }}
           onAddToCart={(prod, variant, qty) => handleAddToCart(prod, variant, qty)}
         />
       )}
@@ -532,6 +556,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
         storeData={storeData}
         webhookUrl={webhookUrl}
         botUsername={botUsername}
+        registrants={registrants}
         lang={activeLang}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateQty}

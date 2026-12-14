@@ -52,7 +52,25 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbxiXmAdNRBMnESH-2bez02OPWAUK8LhMZDjqtLS494BV3mo4GrhpMdFL0PQ_qtBOfmZQQ/exec';
+  'https://script.google.com/macros/s/AKfycby8YypXXaJFxExNoWiNNbRrJHbPxovPcNDu31LOqpcHjPTcsAX6HgZCpvmKDzGOT7K3NQ/exec';
+
+export function getActiveSheetsWebhookUrl(): string {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem('faseeh_sheets_config_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const url = typeof parsed?.webhookUrl === 'string' ? parsed.webhookUrl.trim() : '';
+        if (url && url.startsWith('http')) {
+          return url;
+        }
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return DEFAULT_WEBHOOK_URL;
+}
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -5334,7 +5352,7 @@ var DEFAULT_TG_TEMPLATES_GS = {
   student_pdf_issued: "🎉 <b>مبارك للطالب/ة: {studentName}</b> (ID: <code>{studentId}</code>)\\nتم إصدار <b>{docType}</b> في برنامج «{programName}» ({classroomName}).\\nالتقدير: <b>{grade}</b> — النسبة العامة: <b>{overallPct}</b>.\\nتاريخ الإصدار: {issuedDate}.",
   admin_new_registration: "<b>طلب تسجيل مشترك جديد (المرحلة 1)</b>\\nالاسم: <b>{studentName}</b>\\nرقم التسجيل (ID): <code>{studentId}</code>\\nالقسم المبدئي: {programName}\\nالهاتف: {phone}\\nالبريد: {email}\\nتيليغرام: {telegramUsername}\\n{answersSummary}",
   admin_program_request: "<b>طلب التحاق ببرنامج تدريبي</b>\\nالمشترك: <b>{studentName}</b>\\nرقم المشترك (ID): <code>{studentId}</code>\\nالبرنامج المطلوب: <b>{programName}</b>\\nالهاتف: {phone}\\nتيليغرام: {telegramUsername}\\nالبريد: {email}\\nملاحظة: {notes}",
-  admin_store_order: "<b>طلب جديد في المتجر ({orderId})</b>\\nالعميل: <b>{customerName}</b>\\nالجوال: <code>{phone}</code>\\nالمدينة: {city}\\nالدفع: {paymentMethod}\\n<b>المنتجات:</b>\\n{itemsSummary}\\nالإجمالي النهائي: <b>{total} {currency}</b>",
+  admin_store_order: "<b>🛒 طلب جديد في المتجر ({orderId})</b>\\nنوع المشتري: <b>{subscriberStatus}</b>\\nالعميل: <b>{customerName}</b>\\nالجوال: <code>{phone}</code>\\nقنوات التواصل: {contactChannels}\\nالمنطقة: {city}\\nالعنوان: {address}\\nالتنسيق: {paymentMethod}\\n<b>المنتجات:</b>\\n{itemsSummary}\\n{discountSummary}الإجمالي النهائي: <b>{total} {currency}</b>",
   admin_store_program_enroll: "<b>طلب التحاق ببرنامج من المتجر ({requestId})</b>\\nالبرنامج: <b>{programName}</b>\\nالمتدرب: <b>{studentName}</b> ({studentId})\\nالجوال: <code>{phone}</code>\\nالرسوم: {priceLabel}\\nملاحظة: {notes}",
   admin_homework_submitted: "📝 <b>تسليم واجب جديد</b>\\nالطالب: <b>{studentName}</b> (ID: <code>{studentId}</code>)\\nالدرس: {lessonTitle}\\nالنوع: {actionLabel}",
   admin_attendance_checkin: "📌 <b>تسجيل حضور حصة ({statusLabel})</b>\\nالطالب: <b>{studentName}</b> (ID: <code>{studentId}</code>)\\nالتاريخ: {date} — وقت الدخول: {time} (الموعد: {scheduledTime})\\nالحصة: {sessionTitle}\\nالموقع: {location}",
@@ -10155,7 +10173,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
       if (!sk) continue;
       var sv = stRows[si][1];
       if (sk === "cod_enabled" || sk === "bank_transfer_enabled" || sk === "notify_telegram_on_order" || sk === "show_in_public_portal") {
-        settingsObj[sk] = storeBoolGS(sv, true);
+        settingsObj[sk] = storeBoolGS(sv, sk === "notify_telegram_on_order" || sk === "show_in_public_portal");
       } else if (sk === "default_delivery_fee" || sk === "free_shipping_min") {
         settingsObj[sk] = Number(sv) || 0;
       } else {
@@ -10180,6 +10198,13 @@ function readStoreDataGS(ss, includeAdminOrders) {
 
   var banObjs = storeSheetToObjectsGS(ss.getSheetByName(STORE_BANNERS_SHEET));
   var banners = banObjs.map(function(r, idx) {
+    var parsedSlides = [];
+    try {
+      if (r.slides) {
+        var ps = JSON.parse(String(r.slides));
+        if (Array.isArray(ps)) parsedSlides = ps;
+      }
+    } catch (e) {}
     return {
       id: String(r.id || ("ban_" + (idx + 1))).trim(),
       title: String(r.title || ""),
@@ -10189,6 +10214,13 @@ function readStoreDataGS(ss, includeAdminOrders) {
       subtitle_th: String(r.subtitle_th || ""),
       subtitle_en: String(r.subtitle_en || ""),
       image_url: String(r.image_url || ""),
+      slides: parsedSlides,
+      primary_btn_label: String(r.primary_btn_label || ""),
+      primary_btn_label_th: String(r.primary_btn_label_th || ""),
+      primary_btn_label_en: String(r.primary_btn_label_en || ""),
+      secondary_btn_label: String(r.secondary_btn_label || ""),
+      secondary_btn_label_th: String(r.secondary_btn_label_th || ""),
+      secondary_btn_label_en: String(r.secondary_btn_label_en || ""),
       link_url: String(r.link_url || "#catalog"),
       sort_order: Number(r.sort_order) || (idx + 1),
       is_active: storeBoolGS(r.is_active, true)
@@ -10227,6 +10259,15 @@ function readStoreDataGS(ss, includeAdminOrders) {
       image_url: String(r.image_url || "").trim(),
       gallery_urls: gal,
       variants: vars,
+      sort_order: Number(r.sort_order) || (idx + 1),
+      promo_enabled: storeBoolGS(r.promo_enabled, false),
+      promo_price: r.promo_price !== "" && r.promo_price !== null && r.promo_price !== undefined ? Number(r.promo_price) : null,
+      promo_starts_at: String(r.promo_starts_at || ""),
+      promo_ends_at: String(r.promo_ends_at || ""),
+      promo_show_countdown: (r.promo_show_countdown !== undefined && r.promo_show_countdown !== "") ? storeBoolGS(r.promo_show_countdown, true) : true,
+      promo_label: String(r.promo_label || ""),
+      promo_label_th: String(r.promo_label_th || ""),
+      promo_label_en: String(r.promo_label_en || ""),
       is_featured: storeBoolGS(r.is_featured, false),
       show_on_home: (r.show_on_home !== undefined && r.show_on_home !== "") ? storeBoolGS(r.show_on_home, false) : (idx < 3),
       is_active: storeBoolGS(r.is_active, true),
@@ -10271,6 +10312,12 @@ function readStoreDataGS(ss, includeAdminOrders) {
     orders = ordObjs.map(function(r) {
       var parsedItems = [];
       try { parsedItems = JSON.parse(String(r.items_json || "[]")); } catch (e) {}
+      var parsedChannels = {};
+      try {
+        if (r.contact_channels_json) parsedChannels = JSON.parse(String(r.contact_channels_json)) || {};
+      } catch (e) {}
+      var pmRaw = String(r.payment_method || "direct_contact").trim();
+      var pmFinal = (pmRaw === "bank_transfer" || pmRaw === "cod") ? pmRaw : "direct_contact";
       return {
         id: String(r.id || "").trim(),
         created_at: String(r.created_at || ""),
@@ -10279,10 +10326,14 @@ function readStoreDataGS(ss, includeAdminOrders) {
         customer_city: String(r.customer_city || ""),
         customer_address: String(r.customer_address || ""),
         telegram_username: String(r.telegram_username || ""),
-        payment_method: String(r.payment_method || "cod") === "bank_transfer" ? "bank_transfer" : "cod",
+        payment_method: pmFinal,
         bank_reference: String(r.bank_reference || ""),
         coupon_code: String(r.coupon_code || ""),
         discount_amount: Number(r.discount_amount) || 0,
+        subscriber_id: String(r.subscriber_id || ""),
+        subscriber_discount: Number(r.subscriber_discount) || 0,
+        contact_channels: parsedChannels,
+        is_hidden: storeBoolGS(r.is_hidden, false),
         items: Array.isArray(parsedItems) ? parsedItems : [],
         subtotal: Number(r.subtotal) || 0,
         delivery_fee: Number(r.delivery_fee) || 0,
@@ -10312,7 +10363,12 @@ function writeStoreDataGS(ss, storeData) {
     if (stSheet.getLastRow() > 1) stSheet.getRange(2, 1, stSheet.getLastRow() - 1, Math.max(2, stSheet.getLastColumn())).clearContent();
     var keys = Object.keys(storeData.settings);
     if (keys.length > 0) {
-      var stRows = keys.map(function(k) { return [k, String(storeData.settings[k] === undefined ? "" : storeData.settings[k])]; });
+      var stRows = keys.map(function(k) {
+        var val = storeData.settings[k];
+        var strVal = val === undefined || val === null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
+        return [k, strVal];
+      });
+      stSheet.getRange(2, 2, stRows.length, 1).setNumberFormat("@");
       stSheet.getRange(2, 1, stRows.length, 2).setValues(stRows);
     }
   }
@@ -10333,7 +10389,12 @@ function writeStoreDataGS(ss, storeData) {
   }
 
   if (Array.isArray(storeData.banners)) {
-    var banHeaders = ["id", "title", "subtitle", "image_url", "link_url", "sort_order", "is_active", "title_th", "title_en", "subtitle_th", "subtitle_en"];
+    var banHeaders = [
+      "id", "title", "subtitle", "image_url", "link_url", "sort_order", "is_active",
+      "title_th", "title_en", "subtitle_th", "subtitle_en",
+      "slides", "primary_btn_label", "primary_btn_label_th", "primary_btn_label_en",
+      "secondary_btn_label", "secondary_btn_label_th", "secondary_btn_label_en"
+    ];
     var banSheet = ensureStoreSheetGS(ss, STORE_BANNERS_SHEET, banHeaders, "#0f766e");
     if (banSheet.getLastColumn() < banHeaders.length) {
       banSheet.getRange(1, 1, 1, banHeaders.length).setValues([banHeaders]).setBackground("#0f766e").setFontColor("#ffffff").setFontWeight("bold");
@@ -10341,14 +10402,28 @@ function writeStoreDataGS(ss, storeData) {
     if (banSheet.getLastRow() > 1) banSheet.getRange(2, 1, banSheet.getLastRow() - 1, Math.max(banHeaders.length, banSheet.getLastColumn())).clearContent();
     if (storeData.banners.length > 0) {
       var banRows = storeData.banners.map(function(b, i) {
-        return [String(b.id || ("ban_" + (i + 1))), String(b.title || ""), String(b.subtitle || ""), String(b.image_url || ""), String(b.link_url || ""), Number(b.sort_order) || (i + 1), b.is_active === false ? "false" : "true", String(b.title_th || ""), String(b.title_en || ""), String(b.subtitle_th || ""), String(b.subtitle_en || "")];
+        return [
+          String(b.id || ("ban_" + (i + 1))), String(b.title || ""), String(b.subtitle || ""),
+          String(b.image_url || ""), String(b.link_url || ""), Number(b.sort_order) || (i + 1),
+          b.is_active === false ? "false" : "true", String(b.title_th || ""), String(b.title_en || ""),
+          String(b.subtitle_th || ""), String(b.subtitle_en || ""),
+          JSON.stringify(Array.isArray(b.slides) ? b.slides : []),
+          String(b.primary_btn_label || ""), String(b.primary_btn_label_th || ""), String(b.primary_btn_label_en || ""),
+          String(b.secondary_btn_label || ""), String(b.secondary_btn_label_th || ""), String(b.secondary_btn_label_en || "")
+        ];
       });
       banSheet.getRange(2, 1, banRows.length, banHeaders.length).setValues(banRows);
     }
   }
 
   if (Array.isArray(storeData.products)) {
-    var prodHeaders = ["id", "category_id", "name", "sku", "description", "price", "compare_at_price", "stock", "image_url", "gallery_urls", "variants", "is_featured", "show_on_home", "is_active", "created_at", "name_th", "name_en", "description_th", "description_en"];
+    var prodHeaders = [
+      "id", "category_id", "name", "sku", "description", "price", "compare_at_price", "stock",
+      "image_url", "gallery_urls", "variants", "is_featured", "show_on_home", "is_active", "created_at",
+      "name_th", "name_en", "description_th", "description_en",
+      "sort_order", "promo_enabled", "promo_price", "promo_starts_at", "promo_ends_at",
+      "promo_show_countdown", "promo_label", "promo_label_th", "promo_label_en"
+    ];
     var prodSheet = ensureStoreSheetGS(ss, STORE_PRODUCTS_SHEET, prodHeaders, "#115e59");
     if (prodSheet.getLastColumn() < prodHeaders.length) {
       prodSheet.getRange(1, 1, 1, prodHeaders.length).setValues([prodHeaders]).setBackground("#115e59").setFontColor("#ffffff").setFontWeight("bold");
@@ -10375,7 +10450,16 @@ function writeStoreDataGS(ss, storeData) {
           String(p.name_th || ""),
           String(p.name_en || ""),
           String(p.description_th || ""),
-          String(p.description_en || "")
+          String(p.description_en || ""),
+          Number(p.sort_order) || (i + 1),
+          p.promo_enabled ? "true" : "false",
+          p.promo_price !== null && p.promo_price !== undefined && p.promo_price !== "" ? Number(p.promo_price) : "",
+          String(p.promo_starts_at || ""),
+          String(p.promo_ends_at || ""),
+          p.promo_show_countdown === false ? "false" : "true",
+          String(p.promo_label || ""),
+          String(p.promo_label_th || ""),
+          String(p.promo_label_en || "")
         ];
       });
       prodSheet.getRange(2, 1, prodRows.length, prodHeaders.length).setValues(prodRows);
@@ -10421,12 +10505,18 @@ function writeStoreDataGS(ss, storeData) {
 }
 
 function getStoreOrdersSheetGS(ss) {
-  return ensureStoreSheetGS(ss, STORE_ORDERS_SHEET, [
+  var ordHeaders = [
     "id", "created_at", "customer_name", "customer_phone", "customer_city",
     "customer_address", "telegram_username", "payment_method", "bank_reference",
     "coupon_code", "discount_amount", "items_json", "subtotal",
-    "delivery_fee", "total", "status", "notes"
-  ], "#065f46");
+    "delivery_fee", "total", "status", "notes",
+    "is_hidden", "subscriber_id", "subscriber_discount", "contact_channels_json"
+  ];
+  var sheet = ensureStoreSheetGS(ss, STORE_ORDERS_SHEET, ordHeaders, "#065f46");
+  if (sheet.getLastColumn() < ordHeaders.length) {
+    sheet.getRange(1, 1, 1, ordHeaders.length).setValues([ordHeaders]).setBackground("#065f46").setFontColor("#ffffff").setFontWeight("bold");
+  }
+  return sheet;
 }
 
 function getStoreOrderItemsSheetGS(ss) {
@@ -14571,6 +14661,82 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (data.action === "verify_store_subscriber") {
+      var vIdRaw = normRegDigitsGS(data.studentId || "");
+      if (!vIdRaw) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          storeHandled: true,
+          found: false,
+          valid: false,
+          message: "يرجى إدخال رقم المشترك أولاً."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var vSheet = getIDRegistrantsSheet(ss);
+      var vFound = false;
+      var vValid = false;
+      var vName = "";
+      if (vSheet && vSheet.getLastRow() >= 2) {
+        var vRows = vSheet.getRange(2, 1, vSheet.getLastRow() - 1, 3).getValues();
+        for (var vi = 0; vi < vRows.length; vi++) {
+          var rowId = normRegDigitsGS(vRows[vi][0]);
+          if (rowId === vIdRaw) {
+            vFound = true;
+            vName = String(vRows[vi][1] || "").trim();
+            var stRawV = String(vRows[vi][2] || "مفعّل").trim().toLowerCase();
+            vValid = !(stRawV === "معطل" || stRawV === "معطّل" || stRawV === "لا" || stRawV === "no" || stRawV === "false" || stRawV === "disabled" || stRawV === "0");
+            break;
+          }
+        }
+      }
+      var vPhone = "";
+      var vTg = "";
+      var vLine = "";
+      if (vFound && vValid) {
+        try {
+          var subSheetV = getRegistrationSubmissionsSheetGS(ss);
+          if (subSheetV && subSheetV.getLastRow() >= 2) {
+            var sRowsV = subSheetV.getRange(2, 1, subSheetV.getLastRow() - 1, 10).getValues();
+            for (var siV = sRowsV.length - 1; siV >= 0; siV--) {
+              if (normRegDigitsGS(sRowsV[siV][1]) === vIdRaw) {
+                vTg = String(sRowsV[siV][6] || "").trim();
+                vPhone = String(sRowsV[siV][8] || "").trim();
+                try {
+                  var ansV = JSON.parse(String(sRowsV[siV][9] || "{}"));
+                  if (ansV && typeof ansV === "object") {
+                    var akList = Object.keys(ansV);
+                    for (var aki = 0; aki < akList.length; aki++) {
+                      var valStr = String(ansV[akList[aki]] || "").trim();
+                      if (!vLine && (akList[aki].toLowerCase().indexOf("line") > -1 || valStr.toLowerCase().indexOf("line:") === 0)) {
+                        vLine = valStr.replace(new RegExp("^line\\\\s*:\\\\s*", "i"), "").trim();
+                      }
+                    }
+                  }
+                } catch (ae) {}
+                break;
+              }
+            }
+          }
+        } catch (se) {}
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        storeHandled: true,
+        found: vFound,
+        valid: vValid,
+        studentId: vIdRaw,
+        studentName: vName,
+        phone: vPhone,
+        telegramUsername: vTg,
+        lineId: vLine,
+        message: !vFound
+          ? "رقم المشترك غير موجود في سجلات البرامج التدريبية."
+          : !vValid
+          ? "حساب المشترك معطّل حالياً."
+          : ("مرحباً " + vName + " — تم التحقق من اشتراكك بنجاح.")
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (data.action === "create_store_order") {
       var ordIn = data.order || {};
       var curStore = readStoreDataGS(ss, false);
@@ -14616,22 +14782,51 @@ function doPost(e) {
         }
       }
 
+      // تحديث عداد استخدام خصم المشتركين إن وُجد
+      var ordSubId = normRegDigitsGS(ordIn.subscriber_id || "");
+      var ordSubDiscount = Math.max(0, Number(ordIn.subscriber_discount) || 0);
+      if (ordSubId && ordSubDiscount > 0) {
+        try {
+          var stSheetSub = ss.getSheetByName(STORE_SETTINGS_SHEET);
+          if (stSheetSub && stSheetSub.getLastRow() >= 2) {
+            var stRowsSub = stSheetSub.getRange(2, 1, stSheetSub.getLastRow() - 1, 2).getValues();
+            for (var sbi = 0; sbi < stRowsSub.length; sbi++) {
+              if (String(stRowsSub[sbi][0] || "").trim() === "subscriber_discount_json") {
+                var parsedSubCfg = JSON.parse(String(stRowsSub[sbi][1] || "{}"));
+                parsedSubCfg.used_count = (Number(parsedSubCfg.used_count) || 0) + 1;
+                stSheetSub.getRange(sbi + 2, 2).setNumberFormat("@").setValue(JSON.stringify(parsedSubCfg));
+                break;
+              }
+            }
+          }
+        } catch (sbe) {}
+      }
+
       var ordSheet = getStoreOrdersSheetGS(ss);
       var ordItemsSheet = getStoreOrderItemsSheetGS(ss);
       var finalOrderId = "ORD-" + (1000 + ordSheet.getLastRow() + 1);
       var createdIso = String(ordIn.created_at || new Date().toISOString());
+      var pmInRaw = String(ordIn.payment_method || "direct_contact").trim();
+      var pmFinalOrd = (pmInRaw === "bank_transfer" || pmInRaw === "cod") ? pmInRaw : "direct_contact";
+      var contactChannelsObj = (ordIn.contact_channels && typeof ordIn.contact_channels === "object") ? ordIn.contact_channels : {};
+      var cleanPhoneOrd = String(ordIn.customer_phone || "").trim();
+
       var finalOrder = {
         id: finalOrderId,
         created_at: createdIso,
         customer_name: String(ordIn.customer_name || "").trim(),
-        customer_phone: String(ordIn.customer_phone || "").trim(),
+        customer_phone: cleanPhoneOrd,
         customer_city: String(ordIn.customer_city || "").trim(),
         customer_address: String(ordIn.customer_address || "").trim(),
-        telegram_username: String(ordIn.telegram_username || "").trim(),
-        payment_method: String(ordIn.payment_method || "cod") === "bank_transfer" ? "bank_transfer" : "cod",
+        telegram_username: String(ordIn.telegram_username || contactChannelsObj.telegram || "").trim(),
+        payment_method: pmFinalOrd,
         bank_reference: String(ordIn.bank_reference || "").trim(),
         coupon_code: usedCouponCode,
         discount_amount: Number(ordIn.discount_amount) || 0,
+        subscriber_id: ordSubId,
+        subscriber_discount: ordSubDiscount,
+        contact_channels: contactChannelsObj,
+        is_hidden: false,
         items: itemsIn,
         subtotal: Number(ordIn.subtotal) || 0,
         delivery_fee: Number(ordIn.delivery_fee) || 0,
@@ -14641,12 +14836,20 @@ function doPost(e) {
       };
 
       ordSheet.appendRow([
-        finalOrder.id, finalOrder.created_at, finalOrder.customer_name, finalOrder.customer_phone,
+        finalOrder.id, finalOrder.created_at, finalOrder.customer_name, "",
         finalOrder.customer_city, finalOrder.customer_address, finalOrder.telegram_username,
         finalOrder.payment_method, finalOrder.bank_reference, finalOrder.coupon_code,
         finalOrder.discount_amount, JSON.stringify(finalOrder.items), finalOrder.subtotal,
-        finalOrder.delivery_fee, finalOrder.total, finalOrder.status, finalOrder.notes
+        finalOrder.delivery_fee, finalOrder.total, finalOrder.status, finalOrder.notes,
+        "false", finalOrder.subscriber_id, finalOrder.subscriber_discount, JSON.stringify(contactChannelsObj)
       ]);
+      try {
+        var newOrdRow = ordSheet.getLastRow();
+        ordSheet.getRange(newOrdRow, 4).setNumberFormat("@").setValue(cleanPhoneOrd);
+        if (finalOrder.subscriber_id) {
+          ordSheet.getRange(newOrdRow, 19).setNumberFormat("@").setValue(finalOrder.subscriber_id);
+        }
+      } catch (ordFmtErr) {}
 
       var itemRowsO = finalOrder.items.map(function(it) {
         return [
@@ -14661,21 +14864,39 @@ function doPost(e) {
       var tgNotifiedOrder = false;
       var tgCfgO = readTelegramConfigGS(ss);
       if (data.notifyTelegram !== false && tgCfgO.botToken && tgCfgO.adminChatId) {
-        var curCode = String(data.currency || "ر.س");
+        var curCode = String(data.currency || "฿");
         var itemsLines = [];
         for (var k = 0; k < finalOrder.items.length; k++) {
           var oi2 = finalOrder.items[k];
           itemsLines.push("• " + oi2.name + (oi2.variant ? " (" + oi2.variant + ")" : "") + " × " + oi2.qty + " = " + oi2.line_total + " " + curCode);
         }
-        var payTxtOrd = (finalOrder.payment_method === "bank_transfer" ? "تحويل بنكي" : "الدفع عند الاستلام")
-          + (finalOrder.bank_reference ? (" — مرجع: " + finalOrder.bank_reference) : "");
+        var chParts = [];
+        if (contactChannelsObj.line) chParts.push("LINE: " + contactChannelsObj.line);
+        if (contactChannelsObj.whatsapp) chParts.push("WhatsApp: " + contactChannelsObj.whatsapp);
+        if (contactChannelsObj.telegram) chParts.push("Telegram: " + contactChannelsObj.telegram);
+        if (contactChannelsObj.facebook) chParts.push("Facebook: " + contactChannelsObj.facebook);
+        var contactChannelsSummary = chParts.length > 0 ? chParts.join(" | ") : (finalOrder.telegram_username ? ("Telegram: " + finalOrder.telegram_username) : "غير محدد");
+        var subStatusLabel = finalOrder.subscriber_id ? ("مشترك في البرنامج (#" + finalOrder.subscriber_id + ")") : "مشتري عام (زائر)";
+        var discLines = [];
+        if (finalOrder.coupon_code && finalOrder.discount_amount > 0) discLines.push("خصم كوبون " + finalOrder.coupon_code + ": -" + finalOrder.discount_amount + " " + curCode);
+        if (finalOrder.subscriber_discount > 0) discLines.push("خصم المشتركين: -" + finalOrder.subscriber_discount + " " + curCode);
+        var discountSummary = discLines.length > 0 ? (discLines.join("\\n") + "\\n") : "";
+        var payTxtOrd = finalOrder.payment_method === "bank_transfer"
+          ? ("تحويل بنكي" + (finalOrder.bank_reference ? (" — مرجع: " + finalOrder.bank_reference) : ""))
+          : finalOrder.payment_method === "cod"
+          ? "الدفع عند الاستلام"
+          : "تنسيق السداد عبر التواصل المباشر";
         var ordAdmObj = renderTelegramTemplateGS(ss, tgCfgO, "admin_store_order", {
           orderId: finalOrder.id,
+          subscriberStatus: subStatusLabel,
           customerName: finalOrder.customer_name,
           phone: finalOrder.customer_phone,
+          contactChannels: contactChannelsSummary,
           city: finalOrder.customer_city || "—",
+          address: finalOrder.customer_address || "—",
           paymentMethod: payTxtOrd,
           itemsSummary: itemsLines.join("\\n"),
+          discountSummary: discountSummary,
           total: finalOrder.total,
           currency: curCode
         });
@@ -14738,6 +14959,26 @@ function doPost(e) {
         success: true,
         storeHandled: true,
         message: "تم تحديث حالة الطلب بنجاح."
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "update_store_order_visibility") {
+      var vOrdId = String(data.orderId || "").trim();
+      var vHidden = Boolean(data.isHidden);
+      var ordSheetV = getStoreOrdersSheetGS(ss);
+      if (ordSheetV.getLastRow() >= 2) {
+        var oRowsV = ordSheetV.getRange(2, 1, ordSheetV.getLastRow() - 1, 1).getValues();
+        for (var oiV = 0; oiV < oRowsV.length; oiV++) {
+          if (String(oRowsV[oiV][0] || "").trim() === vOrdId) {
+            ordSheetV.getRange(oiV + 2, 18).setValue(vHidden ? "true" : "false");
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        storeHandled: true,
+        message: vHidden ? "تم إخفاء الطلب." : "تم إظهار الطلب."
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
