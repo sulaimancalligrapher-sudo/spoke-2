@@ -2,12 +2,18 @@ import React, { useState } from 'react';
 import { ShieldCheck, Lock, User, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
 
 import { AdminUserRecord } from '../types';
+import {
+  findMatchingAdminUser,
+  normalizeAdminAccessLevel,
+  saveAdminSession,
+} from '../utils/adminAuth';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onLoginSuccess: (adminName: string) => void;
+  onLoginSuccess: (adminName: string, accessLevel: 1 | 2) => void;
   adminUsers?: AdminUserRecord[];
+  requiredAccessLevel?: 1 | 2;
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
@@ -15,6 +21,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   onClose,
   onLoginSuccess,
   adminUsers = [],
+  requiredAccessLevel = 1,
 }) => {
   const [adminName, setAdminName] = useState('');
   const [adminPin, setAdminPin] = useState('');
@@ -48,31 +55,30 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
 
       // 1. التحقق من قائمة الإداريين المسجلين في ورقة "الرئيسية" D2:F31
       if (adminUsers && adminUsers.length > 0) {
-        // البحث عن الإداري بمطابقة الاسم ورقم الدخول PIN
-        const matched = adminUsers.find((u) => {
-          const nameMatches =
-            u.name.toLowerCase() === cleanName.toLowerCase() ||
-            u.name.replace(/\s+/g, '') === cleanName.replace(/\s+/g, '');
-          const pinMatches = u.pin === cleanPin;
-          return nameMatches && pinMatches;
-        }) || adminUsers.find((u) => u.pin === cleanPin);
+        const matched = findMatchingAdminUser(adminUsers, cleanName, cleanPin);
 
         if (matched) {
+          const level = normalizeAdminAccessLevel(matched.accessLevel, matched.blocked);
           // فحص حالة منع الدخول F2:F31 (إذا كانت القيمة "لا" يمنع فوراً)
-          if (matched.blocked) {
+          if (level === 0) {
             setErrorMsg('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
             return;
           }
+          // فحص صلاحية الغرفة: الرقم 1 مسموح لشاشة التحكم السريع فقط
+          if (requiredAccessLevel === 2 && level < 2) {
+            setErrorMsg(
+              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+            );
+            return;
+          }
 
+          const grantedLevel: 1 | 2 = level === 1 ? 1 : 2;
           setSuccessMsg(`تم التحقق الإداري بنجاح! مرحباً بك يا ${matched.name}.`);
-          try {
-            sessionStorage.setItem('faseeh_admin_auth', 'true');
-            sessionStorage.setItem('faseeh_admin_name', matched.name);
-          } catch {}
+          saveAdminSession(matched.name, grantedLevel);
           setTimeout(() => {
-            onLoginSuccess(matched.name);
+            onLoginSuccess(matched.name, grantedLevel);
             onClose();
-          }, 500);
+          }, 450);
           return;
         }
       }
@@ -84,14 +90,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       if (isDefaultAdmin) {
         const activeName = cleanName || 'عزام';
         setSuccessMsg(`تم الدخول بنجاح! مرحباً بك يا ${activeName}.`);
-        try {
-          sessionStorage.setItem('faseeh_admin_auth', 'true');
-          sessionStorage.setItem('faseeh_admin_name', activeName);
-        } catch {}
+        saveAdminSession(activeName, 2);
         setTimeout(() => {
-          onLoginSuccess(activeName);
+          onLoginSuccess(activeName, 2);
           onClose();
-        }, 500);
+        }, 450);
         return;
       }
 
@@ -121,7 +124,9 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               تسجيل دخول المشرف / المعلم
             </h3>
             <p className="text-xs text-slate-500">
-              الوصول المحمي إلى لوحة إدارة الدروس والمناهج
+              {requiredAccessLevel === 2
+                ? 'الوصول المحمي إلى لوحة الإدارة الكاملة'
+                : 'الوصول المحمي إلى شاشة التحكم السريع اليومي'}
             </p>
           </div>
         </div>
@@ -194,7 +199,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         </form>
 
         <p className="text-[10px] text-slate-400 text-center mt-4">
-          🔐 يتم التحقق تلقائياً من قائمة الإداريين وأكواد الدخول المسجلة في ورقة "الرئيسية" (الخلايا D2:F31).
+          🔐 يتم التحقق تلقائياً من قائمة الإداريين وصلاحيات الغرف في ورقة "الرئيسية" (D2:F31).
         </p>
       </div>
     </div>

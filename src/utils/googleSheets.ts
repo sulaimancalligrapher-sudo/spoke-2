@@ -27,6 +27,7 @@ import {
   CatchExerciseHistoryEntry,
 } from '../types';
 import { removeTashkeel } from './arabicMatcher';
+import { normalizeAdminAccessLevel } from './adminAuth';
 import { INITIAL_MATCHING_SUBJECTS } from '../data/matchingCurriculum';
 import { INITIAL_DICTATION_SUBJECTS } from '../data/dictationCurriculum';
 import { INITIAL_CATCH_SUBJECTS } from '../data/catchCurriculum';
@@ -51,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbzlMmu6QdC3K3EOSe982ac9Uic1PGvySD_sbD4CxXRwQ7wP96aRDZnW72fPAFQJupdlWQ/exec';
+  'https://script.google.com/macros/s/AKfycbxiXmAdNRBMnESH-2bez02OPWAUK8LhMZDjqtLS494BV3mo4GrhpMdFL0PQ_qtBOfmZQQ/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -1360,7 +1361,20 @@ export async function fetchHomeConfigFromSheets(webhookUrl: string): Promise<Hom
         ? data.homeConfig.socialLinks.filter((s: any) => s.url && s.iconKey)
         : [],
       card: cardConfig,
-      adminUsers: Array.isArray(data.homeConfig.adminUsers) ? data.homeConfig.adminUsers : [],
+      adminUsers: Array.isArray(data.homeConfig.adminUsers)
+        ? data.homeConfig.adminUsers.map((u: any) => {
+            const level = normalizeAdminAccessLevel(
+              u?.accessLevel !== undefined ? u.accessLevel : u?.role,
+              Boolean(u?.blocked)
+            );
+            return {
+              name: String(u?.name || '').trim(),
+              pin: String(u?.pin || '').trim(),
+              blocked: Boolean(u?.blocked) || level === 0,
+              accessLevel: level,
+            };
+          })
+        : [],
       contentBlocks: normalizedBlocks,
     };
 
@@ -4047,20 +4061,29 @@ function readHomeConfig(ss) {
       extraText3: extraText3
     };
 
-    // D2:F31: مخصص لأسماء الإداريين وأرقام الدخول وحالة منع الدخول (إذا كانت "لا" يمنع الدخول فوراً)
+    // D2:F31: أسماء الإداريين وأرقام الدخول وصلاحية الغرف (1 = التحكم السريع ?live=control فقط، 2 = الإدارة الكاملة والتحكم السريع، "لا" = منع الدخول فوراً)
     var adminUsers = [];
     try {
       var adminValues = hSheet.getRange(2, 4, 30, 3).getValues(); // Cols D, E, F (Rows 2 to 31)
       for (var a = 0; a < adminValues.length; a++) {
         var aName = String(adminValues[a][0] || "").trim();
         var aPin = String(adminValues[a][1] || "").trim();
-        var aBlock = String(adminValues[a][2] || "").trim();
-        var isBlocked = (aBlock === "لا" || aBlock.toLowerCase() === "no" || aBlock === "ممنوع" || aBlock === "نعم منع");
+        var aRoleRaw = String(adminValues[a][2] || "").trim()
+          .replace(/[٠-٩]/g, function(d) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); });
+        var isBlocked = (
+          aRoleRaw === "لا" ||
+          aRoleRaw.toLowerCase() === "no" ||
+          aRoleRaw === "ممنوع" ||
+          aRoleRaw === "نعم منع" ||
+          aRoleRaw === "0"
+        );
+        var accessLevel = isBlocked ? 0 : (aRoleRaw === "1" ? 1 : 2);
         if (aName && aPin) {
           adminUsers.push({
             name: aName,
             pin: aPin,
-            blocked: isBlocked
+            blocked: isBlocked,
+            accessLevel: accessLevel
           });
         }
       }

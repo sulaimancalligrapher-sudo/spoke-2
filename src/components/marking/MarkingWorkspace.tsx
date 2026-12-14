@@ -75,6 +75,12 @@ import {
   combineImagesToSingleBase64,
 } from '../../utils/markingCanvasUtils';
 import { dedupeMediaUrls, getAlternativeAudioUrls, getDirectImageUrl } from '../../utils/mediaUrl';
+import {
+  clearAdminSession,
+  findMatchingAdminUser,
+  normalizeAdminAccessLevel,
+  saveAdminSession,
+} from '../../utils/adminAuth';
 import { MarkingBlackboard, MarkingBlackboardHandle } from './MarkingBlackboard';
 import { MarkingAudioStudio } from './MarkingAudioStudio';
 import { MarkingPhotoCapture } from './MarkingPhotoCapture';
@@ -300,19 +306,12 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
     };
   }, [dropdownOpen]);
 
-  // Check if a logged-in teacher was blocked in Sheet "الرئيسية"
+  // Check if a logged-in teacher was blocked ("لا") in Sheet "الرئيسية" (levels 1 and 2 are both allowed in ?page=marking)
   useEffect(() => {
     if (!isTeacherAuthed || !adminUsers || adminUsers.length === 0) return;
-    const blocked = adminUsers.find(
-      (u) =>
-        (u.name.toLowerCase() === teacherName.toLowerCase() || teacherName.includes(u.name)) &&
-        u.blocked
-    );
-    if (blocked) {
-      try {
-        sessionStorage.removeItem('faseeh_admin_auth');
-        sessionStorage.removeItem('faseeh_admin_name');
-      } catch {}
+    const matched = findMatchingAdminUser(adminUsers, teacherName);
+    if (matched && normalizeAdminAccessLevel(matched.accessLevel, matched.blocked) === 0) {
+      clearAdminSession();
       setIsTeacherAuthed(false);
       setLoginError('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
     }
@@ -758,23 +757,15 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
       setLoginBusy(false);
 
       if (adminUsers && adminUsers.length > 0) {
-        const matched =
-          adminUsers.find((u) => {
-            const nameMatches =
-              u.name.toLowerCase() === cleanName.toLowerCase() ||
-              u.name.replace(/\s+/g, '') === cleanName.replace(/\s+/g, '');
-            return nameMatches && u.pin === cleanPin;
-          }) || adminUsers.find((u) => u.pin === cleanPin);
+        const matched = findMatchingAdminUser(adminUsers, cleanName, cleanPin);
 
         if (matched) {
-          if (matched.blocked) {
+          const level = normalizeAdminAccessLevel(matched.accessLevel, matched.blocked);
+          if (level === 0) {
             setLoginError('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
             return;
           }
-          try {
-            sessionStorage.setItem('faseeh_admin_auth', 'true');
-            sessionStorage.setItem('faseeh_admin_name', matched.name);
-          } catch {}
+          saveAdminSession(matched.name, level === 1 ? 1 : 2);
           setTeacherName(matched.name);
           setIsTeacherAuthed(true);
           return;
@@ -785,10 +776,7 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
         (cleanName === 'عزام' && cleanPin === '2026115') || cleanPin === '2026115';
       if (isDefaultAdmin) {
         const finalName = cleanName || 'عزام';
-        try {
-          sessionStorage.setItem('faseeh_admin_auth', 'true');
-          sessionStorage.setItem('faseeh_admin_name', finalName);
-        } catch {}
+        saveAdminSession(finalName, 2);
         setTeacherName(finalName);
         setIsTeacherAuthed(true);
         return;
@@ -799,10 +787,7 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
   };
 
   const handleTeacherLogout = () => {
-    try {
-      sessionStorage.removeItem('faseeh_admin_auth');
-      sessionStorage.removeItem('faseeh_admin_name');
-    } catch {}
+    clearAdminSession();
     setIsTeacherAuthed(false);
     setLoginPin('');
   };

@@ -204,6 +204,13 @@ import {
   syncStudentRetriesFromSheets,
 } from './utils/retryLimit';
 import {
+  clearAdminSession,
+  findMatchingAdminUser,
+  getStoredAdminSession,
+  normalizeAdminAccessLevel,
+  saveAdminSession,
+} from './utils/adminAuth';
+import {
   Sparkles,
   ChevronRight,
   ChevronLeft,
@@ -238,6 +245,8 @@ import {
   ClipboardCheck,
   LayoutGrid,
   ShieldCheck,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 
 const STORAGE_KEY_HISTORY = 'faseeh_pronunciation_history_v1';
@@ -273,12 +282,12 @@ export default function App() {
   const [isLiveQuickControlView, setIsLiveQuickControlView] = useState(false);
   const pendingAdminDestRef = useRef<'full' | 'live'>('full');
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('faseeh_admin_auth') === 'true';
-    } catch {
-      return false;
-    }
+    return getStoredAdminSession().authed;
   });
+  const [adminAccessLevel, setAdminAccessLevel] = useState<1 | 2>(() => {
+    return getStoredAdminSession().level;
+  });
+  const [adminAuthNotice, setAdminAuthNotice] = useState<string | null>(null);
   const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
 
   // Student View: Active Lesson Subject
@@ -1172,10 +1181,20 @@ export default function App() {
 
       if (isControlRoute) {
         setStoreRouteMode('none');
-        const authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
-        if (authed) {
-          setIsAdminView(true);
-          setIsPortalPreview(false);
+        const session = getStoredAdminSession();
+        if (session.authed) {
+          setIsAdminAuthenticated(true);
+          setAdminAccessLevel(session.level);
+          if (session.level < 2) {
+            pendingAdminDestRef.current = 'full';
+            setIsAdminView(false);
+            setAdminAuthNotice(
+              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول الإدارة الكاملة.'
+            );
+          } else {
+            setIsAdminView(true);
+            setIsPortalPreview(false);
+          }
         } else {
           pendingAdminDestRef.current = 'full';
           setIsAdminView(false);
@@ -1427,22 +1446,6 @@ export default function App() {
                   return item;
                 });
               });
-
-              if (sessionStorage.getItem('faseeh_admin_auth') === 'true') {
-                const currentAdminName = sessionStorage.getItem('faseeh_admin_name') || '';
-                if (cfg.adminUsers && cfg.adminUsers.length > 0) {
-                  const blockedRecord = cfg.adminUsers.find(
-                    (u) =>
-                      (u.name.toLowerCase() === currentAdminName.toLowerCase() ||
-                        currentAdminName.includes(u.name)) &&
-                      u.blocked
-                  );
-                  if (blockedRecord) {
-                    handleAdminLogout();
-                    alert('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
-                  }
-                }
-              }
             }
           })
           .catch(() => {});
@@ -2952,11 +2955,14 @@ export default function App() {
   ) => {
     pendingAdminDestRef.current = 'full';
     setAdminInitialTab(targetTab);
-    let sessionAuthed = false;
-    try {
-      sessionAuthed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
-    } catch {}
-    if (isAdminAuthenticated || sessionAuthed) {
+    const session = getStoredAdminSession();
+    if (isAdminAuthenticated || session.authed) {
+      if (session.level < 2 || adminAccessLevel < 2) {
+        setAdminAuthNotice(
+          'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+        );
+        return;
+      }
       if (!isAdminAuthenticated) setIsAdminAuthenticated(true);
       setStoreRouteMode('none');
       setIsLiveQuickControlView(false);
@@ -2967,11 +2973,10 @@ export default function App() {
     }
   };
 
-  const handleAdminLoginSuccess = () => {
+  const handleAdminLoginSuccess = (_adminName?: string, accessLevel: 1 | 2 = 2) => {
     setIsAdminAuthenticated(true);
-    try {
-      sessionStorage.setItem('faseeh_admin_auth', 'true');
-    } catch {}
+    setAdminAccessLevel(accessLevel);
+    setAdminAuthNotice(null);
     setShowAdminLoginModal(false);
     setStoreRouteMode('none');
     setIsPortalPreview(false);
@@ -2979,20 +2984,66 @@ export default function App() {
       pendingAdminDestRef.current = 'full';
       setIsLiveQuickControlView(true);
       setIsAdminView(false);
-    } else {
+    } else if (accessLevel >= 2) {
       setIsLiveQuickControlView(false);
       setIsAdminView(true);
+    } else {
+      setIsAdminView(false);
+      setAdminAuthNotice('صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط.');
     }
   };
 
   const handleAdminLogout = () => {
     setIsAdminAuthenticated(false);
-    try {
-      sessionStorage.removeItem('faseeh_admin_auth');
-    } catch {}
+    setAdminAccessLevel(2);
+    clearAdminSession();
     setIsLiveQuickControlView(false);
     setIsAdminView(false);
   };
+
+  // Enforce F2:F31 admin roles & auto-evict immediately if changed to "لا" or downgraded from 2 to 1
+  useEffect(() => {
+    if (!isAdminAuthenticated || !homeConfig?.adminUsers || homeConfig.adminUsers.length === 0) {
+      return;
+    }
+    const currentAdminName = getStoredAdminSession().name;
+    if (!currentAdminName) return;
+    const matched = findMatchingAdminUser(homeConfig.adminUsers, currentAdminName);
+    if (!matched) return;
+    const nextLevel = normalizeAdminAccessLevel(matched.accessLevel, matched.blocked);
+    if (nextLevel === 0) {
+      clearAdminSession();
+      setIsAdminAuthenticated(false);
+      setAdminAccessLevel(2);
+      setIsLiveQuickControlView(false);
+      setIsAdminView(false);
+      setAdminAuthNotice('تم إغلاق الجلسة تلقائياً: تم إيقاف صلاحية الدخول من ورقة الرئيسية.');
+      return;
+    }
+    setAdminAccessLevel(nextLevel);
+    saveAdminSession(matched.name, nextLevel);
+    if (nextLevel === 1 && isAdminView) {
+      setIsAdminView(false);
+      setAdminAuthNotice('تم تحديث صلاحيتك في ورقة الرئيسية إلى شاشة التحكم السريع اليومي فقط.');
+    }
+  }, [homeConfig?.adminUsers, isAdminAuthenticated, isAdminView, isLiveQuickControlView]);
+
+  // Background check every 45s while an admin/marking panel is open to force-evict immediately on Sheet changes
+  useEffect(() => {
+    if (!sheetsConfig.webhookUrl) return;
+    if (!(markingRouteMode || (isAdminAuthenticated && (isAdminView || isLiveQuickControlView)))) {
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetchHomeConfigFromSheets(sheetsConfig.webhookUrl)
+        .then((cfg) => {
+          if (cfg) setHomeConfig(cfg);
+        })
+        .catch(() => {});
+    }, 45000);
+    return () => window.clearInterval(intervalId);
+  }, [sheetsConfig.webhookUrl, isAdminAuthenticated, isAdminView, isLiveQuickControlView, markingRouteMode]);
 
   const handleBackToStudent = () => {
     setIsLiveQuickControlView(false);
@@ -3197,17 +3248,20 @@ export default function App() {
 
       setIsLiveQuickControlView(false);
       if (snap.screen === 'admin') {
-        let authed = isAdminAuthenticated;
-        if (!authed) {
-          try {
-            authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
-          } catch {}
-        }
+        const session = getStoredAdminSession();
+        const authed = isAdminAuthenticated || session.authed;
         if (authed) {
-          setAdminInitialTab(snap.adminTab || 'lessons');
-          setStoreRouteMode('none');
-          setIsAdminView(true);
-          setIsPortalPreview(false);
+          if (session.level < 2 || adminAccessLevel < 2) {
+            setIsAdminView(false);
+            setAdminAuthNotice(
+              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+            );
+          } else {
+            setAdminInitialTab(snap.adminTab || 'lessons');
+            setStoreRouteMode('none');
+            setIsAdminView(true);
+            setIsPortalPreview(false);
+          }
         } else {
           pendingAdminDestRef.current = 'full';
           setIsAdminView(false);
@@ -3272,6 +3326,13 @@ export default function App() {
           setMarkingSubKey(undefined);
         }}
         onOpenAdminMarkingSettings={() => {
+          const session = getStoredAdminSession();
+          if (session.authed && (session.level < 2 || adminAccessLevel < 2)) {
+            setAdminAuthNotice(
+              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي والتصحيح فقط — لا يمكنك دخول الإدارة الكاملة.'
+            );
+            return;
+          }
           setMarkingRouteMode(false);
           setMarkingSubKey(undefined);
           handleOpenAdmin('marking');
@@ -3289,9 +3350,17 @@ export default function App() {
           className="min-h-screen bg-slate-50 text-slate-900 font-cairo flex flex-col items-center justify-center p-6"
         >
           <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 sm:p-8 text-center space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
+            {homeConfig?.logoUrl ? (
+              <img
+                src={homeConfig.logoUrl}
+                alt={homeConfig.title || 'شعار المنصة'}
+                className="w-12 h-12 rounded-2xl object-cover shadow-md border border-slate-200 mx-auto"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+            )}
             <div className="space-y-1">
               <h1 className="text-lg font-extrabold text-slate-900">
                 شاشة التحكم السريع اليومي
@@ -3300,6 +3369,12 @@ export default function App() {
                 يرجى تسجيل الدخول ببيانات الإدارة المعتمدة من ورقة «الرئيسية» للمتابعة.
               </p>
             </div>
+            {adminAuthNotice && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{adminAuthNotice}</span>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <button
                 type="button"
@@ -3327,6 +3402,7 @@ export default function App() {
             onClose={() => setShowAdminLoginModal(false)}
             onLoginSuccess={handleAdminLoginSuccess}
             adminUsers={homeConfig?.adminUsers}
+            requiredAccessLevel={1}
           />
         </div>
       );
@@ -3338,6 +3414,12 @@ export default function App() {
         onRefreshFromSheets={handleRefreshAllFromSheets}
         onBackToApp={handleBackToStudent}
         onSwitchToFullAdmin={() => {
+          if (adminAccessLevel < 2) {
+            setAdminAuthNotice(
+              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+            );
+            return;
+          }
           setIsLiveQuickControlView(false);
           handleOpenAdmin('lessons');
         }}
@@ -3387,12 +3469,53 @@ export default function App() {
         platformTitle={homeConfig?.title}
         homeLogoUrl={homeConfig?.logoUrl}
         geminiApiKey={settings.geminiApiKey}
+        canAccessFullAdmin={adminAccessLevel >= 2}
       />
     );
   }
 
-  // IF ADMIN VIEW IS ACTIVE: Render Revamped Admin Section
+  // IF ADMIN VIEW IS ACTIVE: Render Revamped Admin Section (only for level 2)
   if (isAdminView) {
+    if (adminAccessLevel < 2) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-screen bg-slate-50 text-slate-900 font-cairo flex flex-col items-center justify-center p-6"
+        >
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 sm:p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-extrabold text-slate-900">صلاحية غير متاحة لهذه الغرفة</h1>
+              <p className="text-xs text-slate-500">
+                حسابك مخصص لصلاحية شاشة التحكم السريع اليومي (رقم 1) فقط ولا يشمل لوحة الإدارة الكاملة.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAdminView(false);
+                  setIsLiveQuickControlView(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>الانتقال إلى التحكم السريع</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAdminView(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                العودة للموقع
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <>
         <AdminPanel
@@ -3607,6 +3730,25 @@ export default function App() {
     );
     return (
       <>
+        {adminAuthNotice && (
+          <div
+            dir="rtl"
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-[80] max-w-md w-[92%] bg-rose-700 text-white px-4 py-3 rounded-2xl shadow-2xl border border-rose-500 flex items-center justify-between gap-3 text-xs font-bold font-cairo"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-200" />
+              <span>{adminAuthNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAdminAuthNotice(null)}
+              className="p-1 rounded-lg hover:bg-rose-600 cursor-pointer shrink-0"
+              title="إغلاق"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {storeRouteMode !== 'none' ? (
           <StorePortalShell
             key={storeRouteMode}
@@ -3854,6 +3996,7 @@ export default function App() {
           onClose={() => setShowAdminLoginModal(false)}
           onLoginSuccess={handleAdminLoginSuccess}
           adminUsers={homeConfig?.adminUsers}
+          requiredAccessLevel={pendingAdminDestRef.current === 'live' ? 1 : 2}
         />
       </>
     );
@@ -3862,6 +4005,25 @@ export default function App() {
   // STANDARD STUDENT PRACTICE VIEW
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-cairo text-slate-800 relative">
+      {adminAuthNotice && (
+        <div
+          dir="rtl"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[80] max-w-md w-[92%] bg-rose-700 text-white px-4 py-3 rounded-2xl shadow-2xl border border-rose-500 flex items-center justify-between gap-3 text-xs font-bold font-cairo"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-200" />
+            <span>{adminAuthNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAdminAuthNotice(null)}
+            className="p-1 rounded-lg hover:bg-rose-600 cursor-pointer shrink-0"
+            title="إغلاق"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* Device Sync Celebratory Notification */}
       {syncNotice && (
         <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl border border-emerald-400 flex items-center gap-2.5 text-xs sm:text-sm font-bold animate-in fade-in slide-in-from-top-4 duration-300">
@@ -5779,6 +5941,7 @@ export default function App() {
         onClose={() => setShowAdminLoginModal(false)}
         onLoginSuccess={handleAdminLoginSuccess}
         adminUsers={homeConfig?.adminUsers}
+        requiredAccessLevel={pendingAdminDestRef.current === 'live' ? 1 : 2}
       />
     </div>
   );

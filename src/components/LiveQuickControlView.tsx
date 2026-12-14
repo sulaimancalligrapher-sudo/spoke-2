@@ -72,65 +72,65 @@ const QUICK_CARD_DEFS: QuickControlCardDef[] = [
     id: 'subscribers',
     label: 'المشتركون والتشابه',
     subtitle: 'قائمة المشتركين والأجهزة والموقع الجغرافي وكشف تشابه البيانات والمنع',
-    icon: <Users className="w-4 h-4" />,
+    icon: <Users className="w-5 h-5" />,
     accentClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    activeBtnClass: 'bg-emerald-700 text-white border-emerald-700',
+    activeBtnClass: 'bg-emerald-700 text-white border-emerald-700 shadow-xs',
   },
   {
     id: 'programRequests',
     label: 'طلبات البرامج',
     subtitle: 'متابعة واعتماد طلبات الالتحاق بالبرامج التدريبية (طلبات_البرامج)',
-    icon: <ClipboardCheck className="w-4 h-4" />,
+    icon: <ClipboardCheck className="w-5 h-5" />,
     accentClass: 'bg-teal-50 text-teal-800 border-teal-200',
-    activeBtnClass: 'bg-teal-700 text-white border-teal-700',
+    activeBtnClass: 'bg-teal-700 text-white border-teal-700 shadow-xs',
   },
   {
     id: 'submissions',
     label: 'طلبات التسجيل والمرحلة',
     subtitle: 'مراجعة المتقدمين الجدد وترقيتهم من المرحلة 1 إلى المرحلة 2',
-    icon: <UserCheck className="w-4 h-4" />,
+    icon: <UserCheck className="w-5 h-5" />,
     accentClass: 'bg-sky-50 text-sky-800 border-sky-200',
-    activeBtnClass: 'bg-sky-700 text-white border-sky-700',
+    activeBtnClass: 'bg-sky-700 text-white border-sky-700 shadow-xs',
   },
   {
     id: 'schedule',
     label: 'الجدول كاملاً',
     subtitle: 'إدارة البرامج والفصول والمجموعات والجدول اليومي وسجل الحضور والخاص',
-    icon: <Calendar className="w-4 h-4" />,
+    icon: <Calendar className="w-5 h-5" />,
     accentClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-    activeBtnClass: 'bg-indigo-700 text-white border-indigo-700',
+    activeBtnClass: 'bg-indigo-700 text-white border-indigo-700 shadow-xs',
   },
   {
     id: 'calendar',
     label: 'التقويم الشامل',
     subtitle: 'التقويم الإداري الشامل لجميع البرامج والفصول والجداول الخاصة وتداخلاتها',
-    icon: <CalendarDays className="w-4 h-4" />,
+    icon: <CalendarDays className="w-5 h-5" />,
     accentClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-    activeBtnClass: 'bg-cyan-700 text-white border-cyan-700',
+    activeBtnClass: 'bg-cyan-700 text-white border-cyan-700 shadow-xs',
   },
   {
     id: 'marking',
     label: 'التصحيح كاملاً',
     subtitle: 'استوديو التصحيح المباشر لواجبات الفيديو والكتابة والصوت وملفات Drive',
-    icon: <PenTool className="w-4 h-4" />,
+    icon: <PenTool className="w-5 h-5" />,
     accentClass: 'bg-slate-100 text-slate-900 border-slate-300',
-    activeBtnClass: 'bg-slate-900 text-white border-slate-900',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs',
   },
   {
     id: 'storeOrders',
     label: 'طلبات المتجر',
     subtitle: 'متابعة وتحديث حالات طلبات المتجر الإلكتروني (متجر_الطلبات)',
-    icon: <ShoppingCart className="w-4 h-4" />,
+    icon: <ShoppingCart className="w-5 h-5" />,
     accentClass: 'bg-amber-50 text-amber-900 border-amber-200',
-    activeBtnClass: 'bg-amber-600 text-white border-amber-600',
+    activeBtnClass: 'bg-amber-600 text-white border-amber-600 shadow-xs',
   },
   {
     id: 'certificates',
     label: 'الشهادات',
     subtitle: 'إصدار ومعاينة وإرسال الشهادات والتقارير للفصول أو لمتدرب محدد',
-    icon: <Award className="w-4 h-4" />,
+    icon: <Award className="w-5 h-5" />,
     accentClass: 'bg-purple-50 text-purple-800 border-purple-200',
-    activeBtnClass: 'bg-purple-700 text-white border-purple-700',
+    activeBtnClass: 'bg-purple-700 text-white border-purple-700 shadow-xs',
   },
 ];
 
@@ -164,6 +164,7 @@ interface LiveQuickControlViewProps {
   platformTitle?: string;
   homeLogoUrl?: string;
   geminiApiKey?: string;
+  canAccessFullAdmin?: boolean;
 }
 
 export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
@@ -196,11 +197,13 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
   platformTitle,
   homeLogoUrl,
   geminiApiKey,
+  canAccessFullAdmin = true,
 }) => {
   const [openCards, setOpenCards] = useState<QuickControlCardId[]>([]);
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
+  const [logoFailed, setLogoFailed] = useState(false);
   const [localStoreFallback, setLocalStoreFallback] = useState<StorePublicData>(() =>
     getLocalStoreData()
   );
@@ -439,21 +442,22 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
       <header className="sticky top-0 z-40 bg-slate-900 text-white border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0">
-              <LayoutGrid className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-sm sm:text-base font-extrabold text-white truncate">
-                  شاشة التحكم السريع اليومي
-                </h1>
-                <span
-                  dir="ltr"
-                  className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-emerald-300 font-mono text-[11px]"
-                >
-                  ?live=control
-                </span>
+            {homeLogoUrl && !logoFailed ? (
+              <img
+                src={homeLogoUrl}
+                alt={platformTitle || 'شعار المنصة'}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl object-cover shadow-md shadow-emerald-500/20 border border-slate-700 bg-white shrink-0"
+                onError={() => setLogoFailed(true)}
+              />
+            ) : (
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0">
+                <LayoutGrid className="w-5 h-5" />
               </div>
+            )}
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-extrabold text-white truncate">
+                شاشة التحكم السريع اليومي
+              </h1>
               <p className="text-[11px] text-slate-400 hidden sm:block">
                 متابعة المهام اليومية مباشرة في بطاقات مستقلة قابلة للفتح والطي والتكديس
               </p>
@@ -477,14 +481,16 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
                 <span>تحديث</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onSwitchToFullAdmin}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden sm:inline">الإدارة الكاملة</span>
-            </button>
+            {canAccessFullAdmin !== false && (
+              <button
+                type="button"
+                onClick={onSwitchToFullAdmin}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden sm:inline">الإدارة الكاملة</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onBackToApp}
@@ -504,10 +510,10 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
           </div>
         </div>
 
-        {/* Quick-Control Bar (8 Daily Operational Buttons) */}
+        {/* Quick-Control Bar (8 Daily Operational Icon Buttons + Same-Row Open Controls) */}
         <div className="bg-white text-slate-800 border-t border-slate-200">
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1.5 shrink-0">
               {QUICK_CARD_DEFS.map((card) => {
                 const isOpen = openCards.includes(card.id);
                 return (
@@ -515,39 +521,47 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
                     key={card.id}
                     type="button"
                     onClick={() => handleOpenOrFocusCard(card.id)}
-                    className={`px-3 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    title={card.label}
+                    aria-label={card.label}
+                    aria-pressed={isOpen}
+                    className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl border inline-flex items-center justify-center transition-all shrink-0 cursor-pointer ${
                       isOpen
                         ? card.activeBtnClass
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300 hover:text-slate-900'
                     }`}
                   >
                     {card.icon}
-                    <span>{card.label}</span>
                   </button>
                 );
               })}
             </div>
 
             {openCards.length > 0 && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-[11px] font-bold text-slate-500 tabular-nums px-1">
-                  مفتوح: {openCards.length}
+              <div className="flex items-center gap-1.5 shrink-0 pr-2 border-r border-slate-200">
+                <span
+                  title={`عدد التبويبات المفتوحة: ${openCards.length}`}
+                  aria-label={`عدد التبويبات المفتوحة: ${openCards.length}`}
+                  className="inline-flex items-center justify-center min-w-[28px] h-9 sm:h-10 px-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold tabular-nums shrink-0"
+                >
+                  {openCards.length}
                 </span>
                 <button
                   type="button"
                   onClick={handleToggleCollapseAll}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  title={allCollapsed ? 'توسيع الكل' : 'طي الكل'}
+                  aria-label={allCollapsed ? 'توسيع الكل' : 'طي الكل'}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>{allCollapsed ? 'توسيع الكل' : 'طي الكل'}</span>
+                  <Layers className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setOpenCards([])}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  title="إغلاق الكل"
+                  aria-label="إغلاق الكل"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 inline-flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>إغلاق الكل</span>
+                  <X className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
               </div>
             )}
