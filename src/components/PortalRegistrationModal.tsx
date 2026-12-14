@@ -481,38 +481,13 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   const ui = REG_UI[currentLang] || REG_UI.ar;
   const dir = currentLang === 'ar' ? 'rtl' : 'ltr';
 
-  const activeQuestions = React.useMemo(() => {
-    const enabledList = questions
-      .filter((q) => q.enabled !== false)
-      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-    const hasExplicitSocialInConfig = questions.some((q) => q.type === 'social_channels');
-    if (hasExplicitSocialInConfig) {
-      return enabledList;
-    }
-    // Auto-inject smart Thailand social channels block after phone field when older Sheets config lacks it,
-    // and replace standalone optional q_telegram so the user isn't asked Telegram twice.
-    const defaultSocialQuestion: RegistrationQuestion = {
-      id: 'q_social_channels',
-      label: 'قنوات التواصل المتاحة (LINE / Facebook وغيرها)',
-      labelEn: 'Available Contact Channels (LINE / Facebook & others)',
-      labelTh: 'ช่องทางติดต่อที่มี (LINE / Facebook และอื่นๆ)',
-      description: 'سجّل حسابك في لاين أو فيسبوك (أو اضغط «لا يوجد» لإظهار القنوات البديلة)',
-      descriptionEn: 'Enter your LINE or Facebook ID (or tap "Don\'t have" to reveal alternative channels)',
-      descriptionTh: 'กรอกบัญชี LINE หรือ Facebook ของคุณ (หรือกด "ไม่มี" เพื่อแสดงช่องทางอื่น)',
-      type: 'social_channels',
-      required: true,
-      enabled: true,
-      sortOrder: 4,
-    };
-    const filtered = enabledList.filter((q) => q.id !== 'q_telegram');
-    const phoneIdx = filtered.findIndex((q) => q.type === 'phone' || q.id === 'q_phone');
-    if (phoneIdx >= 0) {
-      const next = [...filtered];
-      next.splice(phoneIdx + 1, 0, defaultSocialQuestion);
-      return next;
-    }
-    return [...filtered, defaultSocialQuestion];
-  }, [questions]);
+  const activeQuestions = React.useMemo(
+    () =>
+      questions
+        .filter((q) => q.enabled !== false)
+        .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
+    [questions]
+  );
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [socialState, setSocialState] = useState<SocialChannelsState>(INITIAL_SOCIAL_STATE);
@@ -895,7 +870,10 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
 
     const formattedAnswers: Record<string, string> = {};
     const attachments: RegistrationAttachment[] = [];
-    let resolvedPrimarySocial = tgQ ? answers[tgQ.id]?.trim() : '';
+    const socialSummaryParts: string[] = [];
+    if (tgQ && answers[tgQ.id]?.trim()) {
+      socialSummaryParts.push(answers[tgQ.id].trim());
+    }
 
     activeQuestions.forEach((q) => {
       if (q.type === 'social_channels') {
@@ -904,6 +882,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
           const v = socialState.line.trim();
           formattedAnswers['LINE'] = v;
           channelEntries.push(`LINE: ${v}`);
+          socialSummaryParts.push(`LINE: ${v}`);
         } else if (socialState.lineNone) {
           channelEntries.push('LINE: لا يوجد');
         }
@@ -911,6 +890,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
           const v = socialState.facebook.trim();
           formattedAnswers['Facebook'] = v;
           channelEntries.push(`Facebook: ${v}`);
+          socialSummaryParts.push(`Facebook: ${v}`);
         } else if (socialState.facebookNone) {
           channelEntries.push('Facebook: لا يوجد');
         }
@@ -919,21 +899,25 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
             const v = socialState.whatsapp.trim();
             formattedAnswers['WhatsApp'] = v;
             channelEntries.push(`WhatsApp: ${v}`);
+            socialSummaryParts.push(`WhatsApp: ${v}`);
           }
           if (!socialState.telegramNone && socialState.telegram.trim()) {
             const v = socialState.telegram.trim();
             formattedAnswers['Telegram'] = v;
             channelEntries.push(`Telegram: ${v}`);
+            socialSummaryParts.push(`Telegram: ${v}`);
           }
           if (!socialState.instagramNone && socialState.instagram.trim()) {
             const v = socialState.instagram.trim();
             formattedAnswers['Instagram'] = v;
             channelEntries.push(`Instagram: ${v}`);
+            socialSummaryParts.push(`Instagram: ${v}`);
           }
           if (!socialState.xNone && socialState.x.trim()) {
             const v = socialState.x.trim();
             formattedAnswers['X'] = v;
             channelEntries.push(`X: ${v}`);
+            socialSummaryParts.push(`X: ${v}`);
           }
           if (
             socialState.whatsappNone &&
@@ -944,26 +928,12 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
           ) {
             const fbNote = socialState.fallbackMethod.trim();
             formattedAnswers['كيف نتواصل معك'] = fbNote;
-            channelEntries.push(`طريقة بديلة: ${fbNote}`);
+            channelEntries.push(`تواصل بديل: ${fbNote}`);
+            socialSummaryParts.push(`تواصل بديل: ${fbNote}`);
           }
         }
         if (channelEntries.length > 0) {
           formattedAnswers['قنوات التواصل'] = channelEntries.join(' · ');
-        }
-        if (!resolvedPrimarySocial) {
-          if (!socialState.telegramNone && socialState.telegram.trim()) {
-            resolvedPrimarySocial = socialState.telegram.trim();
-          } else if (!socialState.lineNone && socialState.line.trim()) {
-            resolvedPrimarySocial = `LINE: ${socialState.line.trim()}`;
-          } else if (!socialState.facebookNone && socialState.facebook.trim()) {
-            resolvedPrimarySocial = `FB: ${socialState.facebook.trim()}`;
-          } else if (!socialState.instagramNone && socialState.instagram.trim()) {
-            resolvedPrimarySocial = `IG: ${socialState.instagram.trim()}`;
-          } else if (!socialState.xNone && socialState.x.trim()) {
-            resolvedPrimarySocial = `X: ${socialState.x.trim()}`;
-          } else if (!socialState.whatsappNone && socialState.whatsapp.trim()) {
-            resolvedPrimarySocial = `WA: ${socialState.whatsapp.trim()}`;
-          }
         }
         return;
       }
@@ -989,6 +959,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
     try {
       const deviceId = getOrCreateDeviceId();
       const geo = await getFastOptionalGeolocation(250);
+      const resolvedPrimarySocial = socialSummaryParts.join(' · ');
       const res = await submitPortalRegistrationToSheets(webhookUrl, {
         studentName: resolvedName.trim(),
         phone: resolvedPhone,

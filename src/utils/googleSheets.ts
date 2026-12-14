@@ -51,7 +51,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbwsiOWQHgrd7-mSOZ9FH0umUS9g-qt064stZUuHWKZj8s47q9CznOOAG7e81ipKdWxIyA/exec';
+  'https://script.google.com/macros/s/AKfycbzlMmu6QdC3K3EOSe982ac9Uic1PGvySD_sbD4CxXRwQ7wP96aRDZnW72fPAFQJupdlWQ/exec';
 
 /**
  * Convert any Google Drive image / gif / webp / svg link to direct viewable high-res thumbnail
@@ -9906,7 +9906,7 @@ function getRegistrationSubmissionsSheetGS(ss) {
   var sheet = ss.getSheetByName(REG_SUBMISSIONS_SHEET_NAME);
   var headers = [
     "تاريخ التسجيل", "رقم المشترك ID", "اسم المتقدم", "البرنامج الحالي",
-    "المرحلة", "الحالة", "معرف تيليغرام", "البريد الإلكتروني",
+    "المرحلة", "الحالة", "قنوات التواصل / تيليغرام", "البريد الإلكتروني",
     "رقم الهاتف", "الإجابات JSON", "المرفقات JSON", "ملاحظات الإدارة",
     "معرف الجهاز", "الموقع الجغرافي"
   ];
@@ -13812,7 +13812,7 @@ function doPost(e) {
           ansSummaryLines.push(simWarningLines[swIdx]);
         }
         var ansKeys = Object.keys(ansMap);
-        for (var ak = 0; ak < Math.min(ansKeys.length, 6); ak++) {
+        for (var ak = 0; ak < Math.min(ansKeys.length, 15); ak++) {
           var kLabel = ansKeys[ak];
           var kVal = String(ansMap[kLabel] || "").trim();
           if (kVal && kVal !== regStudentName && kVal !== regPhone && kVal !== regEmail && kVal !== regTgUser) {

@@ -1391,30 +1391,60 @@ async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<voi
 export function normalizeRegistrationQuestions(
   raw?: RegistrationQuestion[] | null
 ): RegistrationQuestion[] {
-  const src = Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_REGISTRATION_QUESTIONS;
-  return src
-    .map((q, idx) => ({
-      id: String(q.id || `q_${idx + 1}`),
-      label: String(q.label || '').trim(),
-      labelEn: q.labelEn ? String(q.labelEn).trim() : undefined,
-      labelTh: q.labelTh ? String(q.labelTh).trim() : undefined,
-      description: q.description ? String(q.description).trim() : undefined,
-      descriptionEn: q.descriptionEn ? String(q.descriptionEn).trim() : undefined,
-      descriptionTh: q.descriptionTh ? String(q.descriptionTh).trim() : undefined,
-      type: q.type || 'text',
-      required: Boolean(q.required),
-      options: Array.isArray(q.options) ? q.options.filter(Boolean) : undefined,
-      optionsEn: Array.isArray(q.optionsEn) ? q.optionsEn.map((x) => String(x || '').trim()) : undefined,
-      optionsTh: Array.isArray(q.optionsTh) ? q.optionsTh.map((x) => String(x || '').trim()) : undefined,
-      placeholder: q.placeholder ? String(q.placeholder).trim() : undefined,
-      placeholderEn: q.placeholderEn ? String(q.placeholderEn).trim() : undefined,
-      placeholderTh: q.placeholderTh ? String(q.placeholderTh).trim() : undefined,
-      guideUrl: q.guideUrl ? String(q.guideUrl).trim() : undefined,
-      enabled: q.enabled !== false,
-      sortOrder: Number(q.sortOrder) || idx + 1,
-    }))
-    .filter((q) => Boolean(q.label))
-    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+  const rawArr = Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_REGISTRATION_QUESTIONS;
+  const hasExplicitSocial = rawArr.some((q) => q && q.type === 'social_channels');
+  const defaultMap = new Map(DEFAULT_REGISTRATION_QUESTIONS.map((dq) => [dq.id, dq]));
+
+  let list: RegistrationQuestion[] = rawArr
+    .map((q, idx) => {
+      const id = String(q.id || `q_${idx + 1}`);
+      const defMatch = !hasExplicitSocial ? defaultMap.get(id) : undefined;
+      return {
+        id,
+        label: String(q.label || '').trim(),
+        labelEn: q.labelEn ? String(q.labelEn).trim() : defMatch?.labelEn,
+        labelTh: q.labelTh ? String(q.labelTh).trim() : defMatch?.labelTh,
+        description: q.description ? String(q.description).trim() : defMatch?.description,
+        descriptionEn: q.descriptionEn ? String(q.descriptionEn).trim() : defMatch?.descriptionEn,
+        descriptionTh: q.descriptionTh ? String(q.descriptionTh).trim() : defMatch?.descriptionTh,
+        type: q.type || 'text',
+        required: Boolean(q.required),
+        options: Array.isArray(q.options) ? q.options.filter(Boolean) : undefined,
+        optionsEn: Array.isArray(q.optionsEn)
+          ? q.optionsEn.map((x) => String(x || '').trim())
+          : defMatch?.optionsEn,
+        optionsTh: Array.isArray(q.optionsTh)
+          ? q.optionsTh.map((x) => String(x || '').trim())
+          : defMatch?.optionsTh,
+        placeholder: q.placeholder ? String(q.placeholder).trim() : defMatch?.placeholder,
+        placeholderEn: q.placeholderEn ? String(q.placeholderEn).trim() : defMatch?.placeholderEn,
+        placeholderTh: q.placeholderTh ? String(q.placeholderTh).trim() : defMatch?.placeholderTh,
+        guideUrl: q.guideUrl ? String(q.guideUrl).trim() : undefined,
+        enabled: q.enabled !== false,
+        sortOrder: Number(q.sortOrder) || idx + 1,
+      };
+    })
+    .filter((q) => Boolean(q.label));
+
+  if (!hasExplicitSocial) {
+    const defaultSocial = DEFAULT_REGISTRATION_QUESTIONS.find((dq) => dq.type === 'social_channels');
+    if (defaultSocial) {
+      const tgIdx = list.findIndex((q) => q.id === 'q_telegram');
+      if (tgIdx >= 0) {
+        list[tgIdx] = {
+          ...defaultSocial,
+          sortOrder: list[tgIdx].sortOrder || defaultSocial.sortOrder,
+        };
+      } else {
+        const phoneIdx = list.findIndex((q) => q.type === 'phone' || q.id === 'q_phone');
+        const insertAt = phoneIdx >= 0 ? phoneIdx + 1 : list.length;
+        list.splice(insertAt, 0, { ...defaultSocial });
+        list = list.map((q, idx) => ({ ...q, sortOrder: idx + 1 }));
+      }
+    }
+  }
+
+  return list.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
 }
 
 export function getLocalPortalData(): PortalPublicData {
@@ -1979,8 +2009,14 @@ export function isRegistrationBlockedBySettings(
   if (p0) phonesToCheck.add(p0);
   const e0 = String(candidate.email || '').trim().toLowerCase();
   if (e0 && e0.includes('@')) emailsToCheck.add(e0);
-  const s0 = normBlockedSocialClient(candidate.telegramUsername);
-  if (s0 && s0.length >= 3) socialsToCheck.add(s0);
+  String(candidate.telegramUsername || '')
+    .split('·')
+    .forEach((seg) => {
+      const cleaned = seg.trim();
+      if (!cleaned || /^(تواصل بديل|طريقة بديلة|كيف نتواصل معك)\s*:/i.test(cleaned)) return;
+      const sn = normBlockedSocialClient(cleaned);
+      if (sn && sn.length >= 3) socialsToCheck.add(sn);
+    });
 
   if (candidate.answers && typeof candidate.answers === 'object') {
     for (const [k, rawV] of Object.entries(candidate.answers)) {

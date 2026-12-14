@@ -228,7 +228,13 @@ export function extractSubmissionContacts(sub: RegistrationSubmissionRecord): Ex
 
   pushPhone(sub.phone);
   pushEmail(sub.email);
-  pushSocial(sub.telegramUsername);
+  String(sub.telegramUsername || '')
+    .split('·')
+    .forEach((part) => {
+      const trimmed = part.trim();
+      if (!trimmed || /^(تواصل بديل|طريقة بديلة|كيف نتواصل معك)\s*:/i.test(trimmed)) return;
+      pushSocial(trimmed);
+    });
 
   if (sub.answers && typeof sub.answers === 'object') {
     for (const [k, valRaw] of Object.entries(sub.answers)) {
