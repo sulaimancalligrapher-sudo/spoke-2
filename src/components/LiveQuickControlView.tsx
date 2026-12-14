@@ -197,7 +197,7 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
   homeLogoUrl,
   geminiApiKey,
 }) => {
-  const [openCards, setOpenCards] = useState<QuickControlCardId[]>(['programRequests']);
+  const [openCards, setOpenCards] = useState<QuickControlCardId[]>([]);
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
@@ -223,13 +223,12 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
   };
 
   const handleOpenOrFocusCard = (id: QuickControlCardId) => {
+    if (openCards.includes(id)) {
+      handleCloseCard(id);
+      return;
+    }
     setCollapsedMap((prev) => ({ ...prev, [id]: false }));
-    setOpenCards((prev) => {
-      if (prev.includes(id)) {
-        return prev;
-      }
-      return [id, ...prev];
-    });
+    setOpenCards((prev) => [id, ...prev]);
     window.setTimeout(() => {
       cardRefs.current[id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
