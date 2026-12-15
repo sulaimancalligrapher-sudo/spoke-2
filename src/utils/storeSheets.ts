@@ -179,6 +179,20 @@ export function calculateStoreCartShipping(
   };
 }
 
+export function findStoreCityZone(
+  cities: StoreCityZone[],
+  rawCity?: string
+): StoreCityZone | undefined {
+  const key = String(rawCity || '').trim().toLowerCase();
+  if (!key || !Array.isArray(cities) || cities.length === 0) return undefined;
+  return cities.find((c) => {
+    const candidates = [c.id, c.name, c.name_th, c.name_en]
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter(Boolean);
+    return candidates.includes(key);
+  });
+}
+
 export function parseSubscriberDiscount(rawJson?: string): StoreSubscriberDiscountConfig {
   if (!rawJson || !rawJson.trim()) {
     return { ...DEFAULT_SUBSCRIBER_DISCOUNT };
@@ -193,6 +207,7 @@ export function parseSubscriberDiscount(rawJson?: string): StoreSubscriberDiscou
         min_order: Math.max(0, Number(p.min_order) || 0),
         min_order_scope: p.min_order_scope === 'order_subtotal' ? 'order_subtotal' : 'eligible_items',
         product_ids: parseProductIdList(p.product_ids),
+        free_shipping: Boolean(p.free_shipping),
         max_uses: Math.max(0, Number(p.max_uses) || 0),
         used_count: Math.max(0, Number(p.used_count) || 0),
         expires_at: String(p.expires_at || ''),
@@ -224,13 +239,14 @@ export function evaluateSubscriberDiscount(
   cartItems?: DiscountEvalCartItem[],
   lang: SupportedLang = 'ar',
   settings?: StoreSettings
-): { valid: boolean; discount: number; eligibleSubtotal: number; message: string } {
+): { valid: boolean; discount: number; freeShipping: boolean; eligibleSubtotal: number; message: string } {
   const t = (key: string) => getStoreUiText(settings, key, lang);
 
   if (!isVerifiedSubscriber) {
     return {
       valid: false,
       discount: 0,
+      freeShipping: false,
       eligibleSubtotal: 0,
       message: t('subscriber_enter_id_err'),
     };
@@ -239,6 +255,7 @@ export function evaluateSubscriberDiscount(
     return {
       valid: false,
       discount: 0,
+      freeShipping: false,
       eligibleSubtotal: 0,
       message: t('subscriber_discount_disabled_msg'),
     };
@@ -249,6 +266,7 @@ export function evaluateSubscriberDiscount(
       return {
         valid: false,
         discount: 0,
+        freeShipping: false,
         eligibleSubtotal: 0,
         message: t('subscriber_discount_expired_err'),
       };
@@ -258,6 +276,7 @@ export function evaluateSubscriberDiscount(
     return {
       valid: false,
       discount: 0,
+      freeShipping: false,
       eligibleSubtotal: 0,
       message: `${t('subscriber_max_uses_err')} (${config.max_uses}).`,
     };
@@ -275,6 +294,7 @@ export function evaluateSubscriberDiscount(
       return {
         valid: false,
         discount: 0,
+        freeShipping: false,
         eligibleSubtotal: 0,
         message: t('discount_not_applicable_products_err'),
       };
@@ -288,6 +308,7 @@ export function evaluateSubscriberDiscount(
       return {
         valid: false,
         discount: 0,
+        freeShipping: false,
         eligibleSubtotal,
         message: `${t('subscriber_min_order_err')} ${config.min_order} ${currency}.`,
       };
@@ -299,11 +320,20 @@ export function evaluateSubscriberDiscount(
       ? Math.round((eligibleSubtotal * config.discount_value) / 100)
       : config.discount_value;
   const discount = Math.min(eligibleSubtotal, Math.max(0, rawDiscount));
+  const freeShipping = Boolean(config.free_shipping);
+  const msg =
+    discount > 0 && freeShipping
+      ? `${t('subscriber_discount_applied_msg')} (${discount} ${currency} + ${t('free_shipping_included_badge')}).`
+      : freeShipping
+      ? `${t('subscriber_free_shipping_applied_msg')}.`
+      : `${t('subscriber_discount_applied_msg')} (${discount} ${currency}).`;
+
   return {
     valid: true,
     discount,
+    freeShipping,
     eligibleSubtotal,
-    message: `${t('subscriber_discount_applied_msg')} (${discount} ${currency}).`,
+    message: msg,
   };
 }
 
@@ -877,6 +907,7 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     min_order: Math.max(0, Number(c.min_order) || 0),
     min_order_scope: c.min_order_scope === 'order_subtotal' ? 'order_subtotal' : 'eligible_items',
     product_ids: parseProductIdList(c.product_ids),
+    free_shipping: Boolean(c.free_shipping),
     max_uses: Math.max(0, Number(c.max_uses) || 0),
     used_count: Math.max(0, Number(c.used_count) || 0),
     expires_at: String(c.expires_at || ''),
@@ -1027,6 +1058,7 @@ export function evaluateStoreCoupon(
 ): {
   valid: boolean;
   discount: number;
+  freeShipping: boolean;
   eligibleSubtotal: number;
   normalizedCode: string;
   message: string;
@@ -1037,6 +1069,7 @@ export function evaluateStoreCoupon(
     return {
       valid: false,
       discount: 0,
+      freeShipping: false,
       eligibleSubtotal: 0,
       normalizedCode: '',
       message: t('coupon_enter_code_err'),
@@ -1047,6 +1080,7 @@ export function evaluateStoreCoupon(
     return {
       valid: false,
       discount: 0,
+      freeShipping: false,
       eligibleSubtotal: 0,
       normalizedCode: cleanCode,
       message: t('coupon_invalid_err'),
@@ -1058,6 +1092,7 @@ export function evaluateStoreCoupon(
       return {
         valid: false,
         discount: 0,
+        freeShipping: false,
         eligibleSubtotal: 0,
         normalizedCode: cleanCode,
         message: t('coupon_expired_err'),
@@ -1068,6 +1103,7 @@ export function evaluateStoreCoupon(
     return {
       valid: false,
       discount: 0,
+      freeShipping: false,
       eligibleSubtotal: 0,
       normalizedCode: cleanCode,
       message: t('coupon_max_uses_err'),
@@ -1086,6 +1122,7 @@ export function evaluateStoreCoupon(
       return {
         valid: false,
         discount: 0,
+        freeShipping: false,
         eligibleSubtotal: 0,
         normalizedCode: cleanCode,
         message: t('discount_not_applicable_products_err'),
@@ -1100,6 +1137,7 @@ export function evaluateStoreCoupon(
       return {
         valid: false,
         discount: 0,
+        freeShipping: false,
         eligibleSubtotal,
         normalizedCode: cleanCode,
         message: `${t('coupon_min_order_err')} ${coupon.min_order} ${currency}.`,
@@ -1112,12 +1150,21 @@ export function evaluateStoreCoupon(
       ? Math.round((eligibleSubtotal * coupon.discount_value) / 100)
       : coupon.discount_value;
   const discount = Math.min(eligibleSubtotal, Math.max(0, rawDiscount));
+  const freeShipping = Boolean(coupon.free_shipping);
+  const msg =
+    discount > 0 && freeShipping
+      ? `${t('coupon_applied_msg')} ${discount} ${currency} + ${t('free_shipping_included_badge')}`
+      : freeShipping
+      ? t('coupon_free_shipping_applied_msg')
+      : `${t('coupon_applied_msg')} ${discount} ${currency}`;
+
   return {
     valid: true,
     discount,
+    freeShipping,
     eligibleSubtotal,
     normalizedCode: cleanCode,
-    message: `${t('coupon_applied_msg')} ${discount} ${currency}`,
+    message: msg,
   };
 }
 
@@ -1395,7 +1442,7 @@ export async function createStoreOrderInSheets(
         'ar',
         storeData.settings
       )
-    : { valid: false, discount: 0, eligibleSubtotal: 0, normalizedCode: '', message: '' };
+    : { valid: false, discount: 0, freeShipping: false, eligibleSubtotal: 0, normalizedCode: '', message: '' };
 
   const subDiscCfg = parseSubscriberDiscount(storeData.settings.subscriber_discount_json);
   const perSubUsed = Math.max(
@@ -1414,11 +1461,13 @@ export async function createStoreOrderInSheets(
           'ar',
           storeData.settings
         )
-      : { valid: false, discount: 0, eligibleSubtotal: 0, message: '' };
+      : { valid: false, discount: 0, freeShipping: false, eligibleSubtotal: 0, message: '' };
 
   const totalDiscount = Math.min(subtotal, couponRes.discount + subDiscRes.discount);
 
-  const selectedCity = storeData.cities.find((c) => c.name === payload.customer_city && c.is_active);
+  const matchedCity = findStoreCityZone(storeData.cities, payload.customer_city);
+  const selectedCity = matchedCity && matchedCity.is_active ? matchedCity : undefined;
+  const canonicalCity = selectedCity ? selectedCity.name : matchedCity ? matchedCity.name : payload.customer_city.trim();
   const cityFee = selectedCity ? selectedCity.delivery_fee : storeData.settings.default_delivery_fee;
   const freeMin =
     selectedCity && selectedCity.free_shipping_min > 0
@@ -1432,7 +1481,10 @@ export async function createStoreOrderInSheets(
     cityFee,
     freeMin
   );
-  const deliveryFee = shippingCalc.deliveryFee;
+  const promoFreeShipping =
+    Boolean(couponRes.valid && couponRes.freeShipping) ||
+    Boolean(subDiscRes.valid && subDiscRes.freeShipping);
+  const deliveryFee = promoFreeShipping ? 0 : shippingCalc.deliveryFee;
   const total = Math.max(0, subtotal - totalDiscount + deliveryFee);
 
   const channelsObj = payload.contact_channels || {};
@@ -1444,7 +1496,7 @@ export async function createStoreOrderInSheets(
     created_at: new Date().toISOString(),
     customer_name: payload.customer_name.trim(),
     customer_phone: normalizeDigits(payload.customer_phone.trim()),
-    customer_city: payload.customer_city.trim(),
+    customer_city: canonicalCity,
     customer_address: payload.customer_address.trim(),
     telegram_username: tgHandleFromChannels,
     payment_method: payload.payment_method || 'direct_contact',

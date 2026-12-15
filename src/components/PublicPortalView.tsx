@@ -28,6 +28,8 @@ import {
   MessageCircle,
   Layers,
   ShieldCheck,
+  GalleryHorizontalEnd,
+  LayoutList,
 } from 'lucide-react';
 import {
   PortalContentItem,
@@ -232,6 +234,10 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
   const [selectedHomeProduct, setSelectedHomeProduct] = useState<StoreProduct | null>(null);
   const [selectedHomeProgram, setSelectedHomeProgram] = useState<PortalContentItem | null>(null);
   const [activeProgramFilterId, setActiveProgramFilterId] = useState<string>('all');
+  const [programMobileViewMode, setProgramMobileViewMode] = useState<'slideshow' | 'compact'>(
+    'slideshow'
+  );
+  const programTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [privacyOpen, setPrivacyOpen] = useState(false);
 
   const pauseMobileRotation = () => {
@@ -1032,6 +1038,50 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                     <span>{getPortalUiText(settings, 'programs_header_btn', currentLang)}</span>
                   </button>
                 )}
+
+                {list.length > 0 && (
+                  <div className="inline-flex lg:hidden items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 self-start sm:self-auto shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProgramMobileViewMode('slideshow');
+                        pauseMobileRotation();
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        programMobileViewMode === 'slideshow'
+                          ? 'bg-emerald-800 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <GalleryHorizontalEnd className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {getStoreUiText(
+                          storeData?.settings || DEFAULT_STORE_SETTINGS,
+                          'mobile_view_slideshow',
+                          currentLang
+                        )}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProgramMobileViewMode('compact')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        programMobileViewMode === 'compact'
+                          ? 'bg-emerald-800 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <LayoutList className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {getStoreUiText(
+                          storeData?.settings || DEFAULT_STORE_SETTINGS,
+                          'mobile_view_compact',
+                          currentLang
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1049,56 +1099,202 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                   {list.map((prog) => renderProgramCard(prog))}
                 </div>
 
-                <div className="lg:hidden space-y-3.5">
-                  {renderProgramCard(list[activeProgIdx])}
-                  {list.length > 1 && (
-                    <div
-                      ref={(el) => {
-                        stripRefs.current.programs = el;
-                      }}
-                      className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x"
-                      style={{ scrollbarWidth: 'none' }}
-                    >
+                <div className="lg:hidden">
+                  {programMobileViewMode === 'slideshow' ? (
+                    <div className="space-y-3.5">
+                      <div
+                        className="relative"
+                        onTouchStart={(e) => {
+                          const t = e.touches[0];
+                          if (t) programTouchStartRef.current = { x: t.clientX, y: t.clientY };
+                        }}
+                        onTouchEnd={(e) => {
+                          const start = programTouchStartRef.current;
+                          programTouchStartRef.current = null;
+                          const end = e.changedTouches[0];
+                          if (!start || !end || list.length <= 1) return;
+                          const dx = end.clientX - start.x;
+                          const dy = end.clientY - start.y;
+                          if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+                            pauseMobileRotation();
+                            const isRtl = currentLang === 'ar';
+                            const nextDelta = (isRtl && dx > 0) || (!isRtl && dx < 0) ? 1 : -1;
+                            setMobileSlideMap((p) => ({
+                              ...p,
+                              programs: (activeProgIdx + nextDelta + list.length) % list.length,
+                            }));
+                          }
+                        }}
+                      >
+                        {renderProgramCard(list[activeProgIdx])}
+                        {list.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pauseMobileRotation();
+                                const delta = currentLang === 'ar' ? 1 : -1;
+                                setMobileSlideMap((p) => ({
+                                  ...p,
+                                  programs: (activeProgIdx + delta + list.length) % list.length,
+                                }));
+                              }}
+                              aria-label="Previous program"
+                              className="absolute top-24 left-2.5 w-11 h-11 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-slate-200 shadow-sm flex items-center justify-center cursor-pointer z-10"
+                            >
+                              <ChevronLeft className="w-5 h-5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pauseMobileRotation();
+                                const delta = currentLang === 'ar' ? -1 : 1;
+                                setMobileSlideMap((p) => ({
+                                  ...p,
+                                  programs: (activeProgIdx + delta + list.length) % list.length,
+                                }));
+                              }}
+                              aria-label="Next program"
+                              className="absolute top-24 right-2.5 w-11 h-11 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-slate-200 shadow-sm flex items-center justify-center cursor-pointer z-10"
+                            >
+                              <ChevronRight className="w-5 h-5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {list.length > 1 && (
+                        <div
+                          ref={(el) => {
+                            stripRefs.current.programs = el;
+                          }}
+                          className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x"
+                          style={{ scrollbarWidth: 'none' }}
+                        >
+                          {list.map((prog, idx) => {
+                            const isActive = idx === activeProgIdx;
+                            const title = getLocalizedItemField(prog, 'title', currentLang);
+                            const priceNum = Math.max(0, Number(prog.price) || 0);
+                            return (
+                              <button
+                                key={prog.id}
+                                type="button"
+                                data-active-mini={isActive ? 'true' : 'false'}
+                                onClick={() => {
+                                  pauseMobileRotation();
+                                  setMobileSlideMap((p) => ({ ...p, programs: idx }));
+                                }}
+                                className={`w-44 shrink-0 snap-start rounded-xl border p-2 text-start flex items-center gap-2.5 transition-all cursor-pointer ${
+                                  isActive
+                                    ? 'bg-emerald-50/80 border-emerald-600 ring-1 ring-emerald-500/30 shadow-2xs'
+                                    : 'bg-white border-slate-200 hover:border-slate-300'
+                                }`}
+                              >
+                                {prog.mediaUrl ? (
+                                  <StoreImage
+                                    src={prog.mediaUrl}
+                                    alt={title}
+                                    aspectClass="w-10 h-10"
+                                    className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200"
+                                  />
+                                ) : (
+                                  <span className="w-10 h-10 rounded-lg bg-emerald-950 text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">
+                                    {idx + 1}
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-slate-900 line-clamp-1">
+                                    {title}
+                                  </div>
+                                  <div className="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">
+                                    {priceNum <= 0 ? freeLabel : `${priceNum} ${currency}`}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
                       {list.map((prog, idx) => {
-                        const isActive = idx === activeProgIdx;
                         const title = getLocalizedItemField(prog, 'title', currentLang);
+                        const badgeText =
+                          getLocalizedItemField(prog, 'badgeText', currentLang) ||
+                          getPortalUiText(settings, 'program_badge_default', currentLang);
                         const priceNum = Math.max(0, Number(prog.price) || 0);
+                        const formatLabel = getPortalUiText(
+                          settings,
+                          PROGRAM_FORMAT_UI_KEYS[prog.format || 'online_live'],
+                          currentLang
+                        );
+                        const enrollState = getProgramEnrollmentState(prog);
+                        const buttonLabel = enrollState.isAnnouncement
+                          ? currentLang === 'th'
+                            ? 'ดูรายละเอียด'
+                            : currentLang === 'en'
+                            ? 'View Details'
+                            : 'عرض التفاصيل'
+                          : getLocalizedItemField(prog, 'linkLabel', currentLang) ||
+                            getPortalUiText(settings, 'program_details_enroll_btn', currentLang);
+
                         return (
-                          <button
+                          <article
                             key={prog.id}
-                            type="button"
-                            data-active-mini={isActive ? 'true' : 'false'}
-                            onClick={() => {
-                              pauseMobileRotation();
-                              setMobileSlideMap((p) => ({ ...p, programs: idx }));
-                            }}
-                            className={`w-44 shrink-0 snap-start rounded-xl border p-2 text-start flex items-center gap-2.5 transition-all cursor-pointer ${
-                              isActive
-                                ? 'bg-emerald-50/80 border-emerald-600 ring-1 ring-emerald-500/30 shadow-2xs'
-                                : 'bg-white border-slate-200 hover:border-slate-300'
-                            }`}
+                            onClick={() => setSelectedHomeProgram(prog)}
+                            className="rounded-2xl border border-slate-200 bg-white p-3 flex items-center gap-3 shadow-2xs cursor-pointer hover:border-emerald-300 transition-colors"
                           >
                             {prog.mediaUrl ? (
-                              <StoreImage
-                                src={prog.mediaUrl}
-                                alt={title}
-                                aspectClass="w-10 h-10"
-                                className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200"
-                              />
+                              <div className="w-16 h-16 rounded-xl border border-slate-100 bg-slate-50 overflow-hidden shrink-0">
+                                <StoreImage
+                                  src={prog.mediaUrl}
+                                  alt={title}
+                                  aspectClass="aspect-square"
+                                  fitMode="cover"
+                                />
+                              </div>
                             ) : (
-                              <span className="w-10 h-10 rounded-lg bg-emerald-950 text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">
+                              <span className="w-16 h-16 rounded-xl bg-emerald-950 text-amber-300 text-sm font-extrabold flex items-center justify-center shrink-0">
                                 {idx + 1}
                               </span>
                             )}
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-900 line-clamp-1">
-                                {title}
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[10px] font-bold text-slate-500 truncate flex items-center gap-1.5">
+                                <span className="truncate text-emerald-800">{badgeText}</span>
+                                {formatLabel && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="truncate">{formatLabel}</span>
+                                  </>
+                                )}
                               </div>
-                              <div className="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">
-                                {priceNum <= 0 ? freeLabel : `${priceNum} ${currency}`}
+                              <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                                {title}
+                              </h3>
+                              <div className="flex items-baseline gap-1.5">
+                                <span className="text-sm font-extrabold tabular-nums text-emerald-900">
+                                  {priceNum <= 0 ? freeLabel : `${priceNum} ${currency}`}
+                                </span>
+                                {prog.compareAtPrice && prog.compareAtPrice > priceNum && (
+                                  <span className="text-[11px] text-slate-400 line-through tabular-nums">
+                                    {prog.compareAtPrice}
+                                  </span>
+                                )}
                               </div>
                             </div>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedHomeProgram(prog);
+                              }}
+                              className="min-h-[40px] px-3 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+                            >
+                              {buttonLabel}
+                            </button>
+                          </article>
                         );
                       })}
                     </div>

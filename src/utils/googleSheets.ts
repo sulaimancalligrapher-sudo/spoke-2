@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyW_XWrmD0cpuj7ARhWAWaU-SFMVPJW_JDFMZS8gFL0QTWgPNEzqWVKwg9wEPmjzc9wIQ/exec';
+  'https://script.google.com/macros/s/AKfycbysQIP9XuvD-zJpAaDaKa6x7HGhYjstX2ckzshNDzPW--bzt6G9d_2xX8vDfzjUUzaVng/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -10335,6 +10335,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
       min_order: Number(r.min_order) || 0,
       min_order_scope: String(r.min_order_scope || "eligible_items") === "order_subtotal" ? "order_subtotal" : "eligible_items",
       product_ids: prodIds,
+      free_shipping: storeBoolGS(r.free_shipping, false),
       max_uses: Number(r.max_uses) || 0,
       used_count: Number(r.used_count) || 0,
       expires_at: fmtStoreScheduleValGS(r.expires_at),
@@ -10536,7 +10537,7 @@ function writeStoreDataGS(ss, storeData) {
   }
 
   if (Array.isArray(storeData.coupons)) {
-    var coupHeaders = ["id", "code", "discount_type", "discount_value", "min_order", "max_uses", "used_count", "expires_at", "is_active", "product_ids", "min_order_scope"];
+    var coupHeaders = ["id", "code", "discount_type", "discount_value", "min_order", "max_uses", "used_count", "expires_at", "is_active", "product_ids", "min_order_scope", "free_shipping"];
     var coupSheet = ensureStoreSheetGS(ss, STORE_COUPONS_SHEET, coupHeaders, "#92400e");
     if (coupSheet.getLastColumn() < coupHeaders.length) {
       coupSheet.getRange(1, 1, 1, coupHeaders.length).setValues([coupHeaders]).setBackground("#92400e").setFontColor("#ffffff").setFontWeight("bold");
@@ -10555,7 +10556,8 @@ function writeStoreDataGS(ss, storeData) {
           String(c.expires_at || ""),
           c.is_active === false ? "false" : "true",
           JSON.stringify(Array.isArray(c.product_ids) ? c.product_ids : []),
-          String(c.min_order_scope || "eligible_items")
+          String(c.min_order_scope || "eligible_items"),
+          c.free_shipping ? "true" : "false"
         ];
       });
       coupSheet.getRange(2, 8, coupRows.length, 1).setNumberFormat("@");

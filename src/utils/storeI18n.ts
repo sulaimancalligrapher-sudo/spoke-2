@@ -200,6 +200,11 @@ export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
   { key: 'coupon_max_uses_err', group: 'سلة التسوق وإتمام الطلب' },
   { key: 'coupon_min_order_err', group: 'سلة التسوق وإتمام الطلب' },
   { key: 'coupon_applied_msg', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'detail_address_label', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'free_shipping_by_coupon_note', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'free_shipping_by_subscriber_note', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'coupon_free_shipping_applied_msg', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'subscriber_free_shipping_applied_msg', group: 'سلة التسوق وإتمام الطلب' },
 
   { key: 'mobile_view_slideshow', group: 'الكتالوج والمنتجات' },
   { key: 'mobile_view_compact', group: 'الكتالوج والمنتجات' },
@@ -415,6 +420,11 @@ export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
   coupon_max_uses_err: { ar: 'تم استنفاد الحد الأقصى لاستخدام الكوبون.', th: 'คูปองนี้ถูกใช้ครบจำนวนสิทธิ์แล้ว', en: 'This promo code has reached its usage limit.' },
   coupon_min_order_err: { ar: 'الحد الأدنى لتطبيق الكوبون هو', th: 'ยอดขั้นต่ำสำหรับใช้คูปองนี้คือ', en: 'Minimum spend required for this coupon is' },
   coupon_applied_msg: { ar: 'تم تطبيق خصم', th: 'ใช้ส่วนลดแล้ว', en: 'Discount applied' },
+  detail_address_label: { ar: 'العنوان:', th: 'ที่อยู่:', en: 'Address:' },
+  free_shipping_by_coupon_note: { ar: 'تم تطبيق التوصيل المجاني عبر الكوبون!', th: 'ใช้สิทธิ์ส่งฟรีจากคูปองแล้ว!', en: 'Free shipping applied via coupon!' },
+  free_shipping_by_subscriber_note: { ar: 'تم تطبيق التوصيل المجاني لخصم المشتركين!', th: 'ใช้สิทธิ์ส่งฟรีสำหรับสมาชิกแล้ว!', en: 'Free shipping applied via subscriber benefit!' },
+  coupon_free_shipping_applied_msg: { ar: 'تم تفعيل التوصيل المجاني بالكوبون', th: 'ใช้สิทธิ์ส่งฟรีจากคูปองแล้ว', en: 'Free shipping coupon applied' },
+  subscriber_free_shipping_applied_msg: { ar: 'تم التحقق من الاشتراك وتفعيل التوصيل المجاني', th: 'ยืนยันสมาชิกและเปิดสิทธิ์ส่งฟรีแล้ว', en: 'Subscriber verified & free shipping applied' },
 
   mobile_view_slideshow: { ar: 'عرض سلايد شو', th: 'สไลด์โชว์', en: 'Slideshow' },
   mobile_view_compact: { ar: 'قائمة مضغوطة', th: 'รายการย่อ', en: 'Compact List' },

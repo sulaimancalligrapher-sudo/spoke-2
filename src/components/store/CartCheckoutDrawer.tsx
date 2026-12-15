@@ -33,6 +33,7 @@ import {
   type DiscountEvalCartItem,
   evaluateStoreCoupon,
   evaluateSubscriberDiscount,
+  findStoreCityZone,
   getLocalStoreGuestProfile,
   getLocalSubscriberAddress,
   parseProductVariants,
@@ -200,6 +201,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const [receipt, setReceipt] = useState<StoreOrder | null>(null);
   const [tgNotified, setTgNotified] = useState(false);
 
+  const resolveCanonicalCityName = (raw?: string): string => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    return findStoreCityZone(cities, trimmed)?.name || trimmed;
+  };
+
   useEffect(() => {
     if (!customerCity && activeCities.length > 0) {
       setCustomerCity(activeCities[0].name);
@@ -218,7 +225,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
     setSubscriberIdInput(cleanId);
     if (activeStudent.name) setCustomerName(activeStudent.name);
-    if (localAddr?.city) setCustomerCity(localAddr.city);
+    if (localAddr?.city) setCustomerCity(resolveCanonicalCityName(localAddr.city));
     if (localAddr?.address) {
       setCustomerAddress(localAddr.address);
       setUseCustomAddress(false);
@@ -233,7 +240,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             phone: '',
             telegramUsername: '',
             lineId: '',
-            savedCity: localAddr?.city || '',
+            savedCity: resolveCanonicalCityName(localAddr?.city),
             savedAddress: localAddr?.address || '',
             usedCount: localUsed,
             valid: !isDisabled,
@@ -245,7 +252,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     verifyStoreSubscriberInSheets(webhookUrl, cleanId, registrants)
       .then((res) => {
         if (cancelled) return;
-        const savedCity = String(res.savedCity || '').trim();
+        const savedCity = resolveCanonicalCityName(res.savedCity);
         const savedAddress = String(res.savedAddress || '').trim();
         const effectiveUsed = Math.max(
           Number(res.subscriberUsedCount) || 0,
@@ -258,7 +265,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           phone: res.phone || '',
           telegramUsername: res.telegramUsername || '',
           lineId: res.lineId || '',
-          savedCity: savedCity || localAddr?.city || '',
+          savedCity: savedCity || resolveCanonicalCityName(localAddr?.city),
           savedAddress: savedAddress || localAddr?.address || '',
           usedCount: effectiveUsed,
           valid: effValid,
@@ -292,7 +299,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     if (!guest) return;
     if (guest.name) setCustomerName(guest.name);
     if (guest.phone) setCustomerPhone(guest.phone);
-    if (guest.city) setCustomerCity(guest.city);
+    if (guest.city) setCustomerCity(resolveCanonicalCityName(guest.city));
     if (guest.address) setCustomerAddress(guest.address);
     if (Array.isArray(guest.selectedChannels) && guest.selectedChannels.length > 0) {
       setSelectedChannels(guest.selectedChannels);
@@ -369,7 +376,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const activeSubscriberDiscountEval = useMemo(() => {
     if (!verifiedSubscriber?.valid) {
-      return { valid: false, discount: 0, eligibleSubtotal: 0, message: '' };
+      return { valid: false, discount: 0, freeShipping: false, eligibleSubtotal: 0, message: '' };
     }
     return evaluateSubscriberDiscount(
       subDiscountCfg,
@@ -386,6 +393,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const activeSubscriberDiscount = activeSubscriberDiscountEval.valid
     ? activeSubscriberDiscountEval.discount
     : 0;
+
+  const couponGrantedFreeShipping = Boolean(
+    activeCouponEval?.valid && activeCouponEval.freeShipping
+  );
+  const subscriberGrantedFreeShipping = Boolean(
+    activeSubscriberDiscountEval.valid && activeSubscriberDiscountEval.freeShipping
+  );
 
   const verifiedSubscriberMessage = useMemo(() => {
     if (!verifiedSubscriber) return '';
@@ -408,7 +422,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const combinedDiscount = Math.min(subtotal, activeCouponDiscount + activeSubscriberDiscount);
 
   const selectedCityZone = useMemo(
-    () => activeCities.find((c) => c.name === customerCity),
+    () => findStoreCityZone(activeCities, customerCity),
     [activeCities, customerCity]
   );
   const cityFee = selectedCityZone ? selectedCityZone.delivery_fee : settings.default_delivery_fee;
@@ -430,7 +444,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       ),
     [items, cityFee, effectiveFreeMin, nowMs]
   );
-  const deliveryFee = shippingCalc.deliveryFee;
+  const deliveryFee =
+    couponGrantedFreeShipping || subscriberGrantedFreeShipping ? 0 : shippingCalc.deliveryFee;
 
   const total = Math.max(0, subtotal - combinedDiscount + deliveryFee);
 
@@ -489,7 +504,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       }
 
       const res = await verifyStoreSubscriberInSheets(webhookUrl, clean, localList);
-      const savedCity = String(res.savedCity || '').trim();
+      const savedCity = resolveCanonicalCityName(res.savedCity);
       const savedAddress = String(res.savedAddress || '').trim();
       const usedCount = Math.max(
         Number(res.subscriberUsedCount) || 0,
@@ -647,9 +662,10 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     }
 
     const finalCity =
-      isSub && !useCustomAddress && verifiedSubscriber?.savedCity
-        ? verifiedSubscriber.savedCity
-        : customerCity || activeCities[0]?.name || 'بانكوك';
+      resolveCanonicalCityName(customerCity) ||
+      (isSub && verifiedSubscriber?.savedCity ? resolveCanonicalCityName(verifiedSubscriber.savedCity) : '') ||
+      activeCities[0]?.name ||
+      'بانكوك';
     const finalAddress =
       isSub && !useCustomAddress && verifiedSubscriber?.savedAddress
         ? verifiedSubscriber.savedAddress
@@ -741,9 +757,11 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const selectedCityDisplayName = selectedCityZone
     ? getLocalizedStoreCityName(selectedCityZone, lang)
+    : findStoreCityZone(cities, customerCity)
+    ? getLocalizedStoreCityName(findStoreCityZone(cities, customerCity)!, lang)
     : customerCity;
 
-  const receiptCityZone = receipt ? cities.find((c) => c.name === receipt.customer_city) : undefined;
+  const receiptCityZone = receipt ? findStoreCityZone(cities, receipt.customer_city) : undefined;
   const receiptCityDisplay = receiptCityZone
     ? getLocalizedStoreCityName(receiptCityZone, lang)
     : receipt?.customer_city || '';
@@ -822,9 +840,16 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   <span className="text-slate-500 shrink-0">{tUi('city_label')}</span>
                   <span className="font-bold text-slate-900 text-end">
                     {receiptCityDisplay}
-                    {receipt.customer_address ? ` — ${receipt.customer_address}` : ''}
                   </span>
                 </div>
+                {receipt.customer_address && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 shrink-0">{tUi('detail_address_label')}</span>
+                    <span className="font-semibold text-slate-800 text-end break-words">
+                      {receipt.customer_address}
+                    </span>
+                  </div>
+                )}
                 {receipt.contact_channels && Object.keys(receipt.contact_channels).length > 0 && (
                   <div className="flex justify-between gap-2 text-xs pt-1 border-t border-slate-100">
                     <span className="text-slate-500 shrink-0">{tUi('contact_channels_title')}</span>
@@ -1070,7 +1095,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 {(activeCouponEval?.message || couponMessage) && (
                   <p
                     className={`text-xs font-bold ${
-                      activeCouponDiscount > 0 ? 'text-emerald-700' : 'text-rose-700'
+                      activeCouponEval?.valid || activeCouponDiscount > 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
                     }`}
                   >
                     {appliedCoupon && activeCouponEval ? activeCouponEval.message : couponMessage}
@@ -1557,7 +1584,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   {deliveryFee === 0 ? tUi('free_label') : `${deliveryFee} ${settings.currency}`}
                 </span>
               </div>
-              {shippingCalc.allFreeShipping ? (
+              {couponGrantedFreeShipping ? (
+                <p className="text-[11px] font-bold text-teal-800">
+                  {tUi('free_shipping_by_coupon_note')}
+                </p>
+              ) : subscriberGrantedFreeShipping ? (
+                <p className="text-[11px] font-bold text-teal-800">
+                  {tUi('free_shipping_by_subscriber_note')}
+                </p>
+              ) : shippingCalc.allFreeShipping ? (
                 <p className="text-[11px] font-bold text-teal-800">
                   {tUi('free_shipping_all_items_note')}
                 </p>

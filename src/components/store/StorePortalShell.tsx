@@ -562,6 +562,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           <OrdersTrackingView
             savedOrders={savedOrders}
             settings={storeData.settings}
+            cities={storeData.cities}
             webhookUrl={webhookUrl}
             lang={activeLang}
             onUpdateSavedOrder={handleUpdateSavedOrder}

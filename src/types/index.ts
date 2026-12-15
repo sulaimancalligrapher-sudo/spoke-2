@@ -950,6 +950,7 @@ export interface StoreSubscriberDiscountConfig {
   min_order: number;
   min_order_scope?: 'eligible_items' | 'order_subtotal';
   product_ids?: string[];
+  free_shipping?: boolean;
   max_uses: number;
   used_count: number;
   expires_at: string;
@@ -1092,6 +1093,7 @@ export interface StoreCoupon {
   min_order: number;
   min_order_scope?: 'eligible_items' | 'order_subtotal';
   product_ids?: string[];
+  free_shipping?: boolean;
   max_uses: number;
   used_count: number;
   expires_at: string;

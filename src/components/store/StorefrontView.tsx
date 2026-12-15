@@ -223,6 +223,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const mobileThumbStripRef = useRef<HTMLDivElement | null>(null);
   const mobileThumbBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [programMobileViewMode, setProgramMobileViewMode] = useState<'slideshow' | 'compact'>(
+    'slideshow'
+  );
+  const [programSlideIdx, setProgramSlideIdx] = useState<number>(0);
+  const [programAutoPausedUntil, setProgramAutoPausedUntil] = useState<number>(0);
+  const programTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const programThumbStripRef = useRef<HTMLDivElement | null>(null);
+  const programThumbBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -367,6 +375,39 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       .filter((p) => doesProgramMatchFilterTab(p, activeProgramTab))
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
   }, [portalPrograms, activeProgramTab]);
+
+  useEffect(() => {
+    setProgramSlideIdx(0);
+  }, [activeProgramTabId]);
+
+  useEffect(() => {
+    if (storePrograms.length > 0 && programSlideIdx >= storePrograms.length) {
+      setProgramSlideIdx(0);
+    }
+  }, [storePrograms.length, programSlideIdx]);
+
+  useEffect(() => {
+    if (programMobileViewMode !== 'slideshow' || storePrograms.length <= 1) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+
+    const id = window.setInterval(() => {
+      if (Date.now() < programAutoPausedUntil) return;
+      setProgramSlideIdx((prev) => (prev + 1) % storePrograms.length);
+    }, 5200);
+    return () => window.clearInterval(id);
+  }, [programMobileViewMode, storePrograms.length, programAutoPausedUntil]);
+
+  useEffect(() => {
+    if (programMobileViewMode !== 'slideshow') return;
+    const strip = programThumbStripRef.current;
+    const btn = programThumbBtnRefs.current[programSlideIdx];
+    if (!strip || !btn) return;
+    const targetLeft = btn.offsetLeft - strip.clientWidth / 2 + btn.clientWidth / 2;
+    strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  }, [programSlideIdx, programMobileViewMode, storePrograms.length]);
 
   const tgHandle = (settings.telegram_username || botUsername || '').replace(/^@/, '').trim();
   const categoryNameById = useMemo(() => {
@@ -1099,21 +1140,55 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {programFilterTabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveProgramTabId(tab.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
-                  activeProgramTabId === tab.id
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                {getLocalizedProgramFilterLabel(tab, lang)}
-              </button>
-            ))}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="flex flex-wrap gap-2">
+              {programFilterTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveProgramTabId(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                    activeProgramTabId === tab.id
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {getLocalizedProgramFilterLabel(tab, lang)}
+                </button>
+              ))}
+            </div>
+
+            {storePrograms.length > 0 && (
+              <div className="inline-flex lg:hidden items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 self-start sm:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProgramMobileViewMode('slideshow');
+                    setProgramAutoPausedUntil(Date.now() + 5000);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    programMobileViewMode === 'slideshow'
+                      ? 'bg-emerald-800 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <GalleryHorizontalEnd className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tUi('mobile_view_slideshow')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProgramMobileViewMode('compact')}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    programMobileViewMode === 'compact'
+                      ? 'bg-emerald-800 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <LayoutList className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tUi('mobile_view_compact')}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1122,164 +1197,535 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             {tUi('no_programs_found')}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {storePrograms.map((prog) => {
-              const price = Math.max(0, Number(prog.price) || 0);
-              const isFree = price <= 0;
-              const enrollState = getProgramEnrollmentState(prog);
-              const showSeats = enrollState.showSeats;
-              const seatsLeft = enrollState.seatsLeft;
+          <>
+            {/* Mobile & Tablet (< lg): Slideshow + Thumbnail Strip OR Compact List */}
+            <div className="lg:hidden">
+              {programMobileViewMode === 'slideshow' ? (
+                (() => {
+                  const safeProgIdx = Math.min(programSlideIdx, storePrograms.length - 1);
+                  const prog = storePrograms[safeProgIdx];
+                  const price = Math.max(0, Number(prog.price) || 0);
+                  const isFree = price <= 0;
+                  const enrollState = getProgramEnrollmentState(prog);
+                  const showSeats = enrollState.showSeats;
+                  const seatsLeft = enrollState.seatsLeft;
+                  const progTitle = getLocalizedItemField(prog, 'title', lang);
+                  const progBadge =
+                    getLocalizedItemField(prog, 'badgeText', lang) || tUi('program_badge_default');
+                  const progDesc = getLocalizedItemField(prog, 'description', lang);
+                  const progDuration = formatProgramDurationByLang(
+                    prog,
+                    lang,
+                    tUi('flexible_duration')
+                  );
+                  const progStart =
+                    getLocalizedItemField(prog, 'startDate', lang) || tUi('open_start');
+                  const progBtnLabel = enrollState.isAnnouncement
+                    ? lang === 'th'
+                      ? 'ดูรายละเอียด'
+                      : lang === 'en'
+                      ? 'View Details'
+                      : 'عرض التفاصيل'
+                    : getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
+                  const theme = resolveProgramCardVisuals(prog.cardColorTheme, portalSettings);
+                  const waitlistBadgeLabel =
+                    lang === 'th' ? 'รายชื่อรอ' : lang === 'en' ? 'Waitlist' : 'قائمة انتظار';
+                  const announcementBadgeLabel = enrollState.isExpiredEnded
+                    ? lang === 'th'
+                      ? 'ปิดรับสมัครแล้ว'
+                      : lang === 'en'
+                      ? 'Ended'
+                      : 'انتهى التسجيل'
+                    : lang === 'th'
+                    ? 'ประกาศเท่านั้น'
+                    : lang === 'en'
+                    ? 'Announcement'
+                    : 'إعلان فقط';
 
-              const progTitle = getLocalizedItemField(prog, 'title', lang);
-              const progBadge =
-                getLocalizedItemField(prog, 'badgeText', lang) || tUi('program_badge_default');
-              const progDesc = getLocalizedItemField(prog, 'description', lang);
-              const progDuration = formatProgramDurationByLang(
-                prog,
-                lang,
-                tUi('flexible_duration')
-              );
-              const progStart =
-                getLocalizedItemField(prog, 'startDate', lang) || tUi('open_start');
-              const progBtnLabel = enrollState.isAnnouncement
-                ? lang === 'th'
-                  ? 'ดูรายละเอียด'
-                  : lang === 'en'
-                  ? 'View Details'
-                  : 'عرض التفاصيل'
-                : getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
-              const theme = resolveProgramCardVisuals(prog.cardColorTheme, portalSettings);
-              const waitlistBadgeLabel =
-                lang === 'th' ? 'รายชื่อรอ' : lang === 'en' ? 'Waitlist' : 'قائمة انتظار';
-              const announcementBadgeLabel = enrollState.isExpiredEnded
-                ? lang === 'th'
-                  ? 'ปิดรับสมัครแล้ว'
-                  : lang === 'en'
-                  ? 'Ended'
-                  : 'انتهى التسجيل'
-                : lang === 'th'
-                ? 'ประกาศเท่านั้น'
-                : lang === 'en'
-                ? 'Announcement'
-                : 'إعلان فقط';
+                  const goNextProgSlide = () => {
+                    setProgramAutoPausedUntil(Date.now() + 9000);
+                    setProgramSlideIdx((prev) => (prev + 1) % storePrograms.length);
+                  };
+                  const goPrevProgSlide = () => {
+                    setProgramAutoPausedUntil(Date.now() + 9000);
+                    setProgramSlideIdx(
+                      (prev) => (prev - 1 + storePrograms.length) % storePrograms.length
+                    );
+                  };
 
-              return (
-                <article
-                  key={prog.id}
-                  style={theme.cardStyle}
-                  className="rounded-2xl border overflow-hidden flex flex-col justify-between shadow-xs transition-all"
-                >
-                  <div>
-                    <div
-                      onClick={() => onSelectProgram(prog)}
-                      className="cursor-pointer overflow-hidden"
-                    >
-                      <StoreImage
-                        src={prog.mediaUrl}
-                        alt={progTitle}
-                        aspectClass="aspect-[16/10]"
-                      />
-                    </div>
-                    <div className="p-5 space-y-3">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                        <span style={theme.badgeStyle} className="px-2 py-0.5 rounded-lg border">
-                          {progBadge}
-                        </span>
-                        {enrollState.isAnnouncement && (
-                          <span
-                            className={`px-2 py-0.5 rounded-lg border ${
-                              enrollState.isExpiredEnded
-                                ? 'border-rose-300 bg-rose-100 text-rose-900'
-                                : 'border-purple-300 bg-purple-100 text-purple-900'
-                            }`}
-                          >
-                            {announcementBadgeLabel}
-                          </span>
-                        )}
-                        <span aria-hidden="true" style={{ color: theme.metaColor }}>
-                          ·
-                        </span>
-                        <span style={{ color: theme.metaColor }}>
-                          {formatLabels[prog.format || 'online_live']}
-                        </span>
-                      </div>
-
-                      <h3 className="text-lg font-extrabold leading-snug" style={{ color: theme.titleColor }}>
-                        {progTitle}
-                      </h3>
-
-                      {progDesc && (
-                        <p className="text-xs leading-relaxed line-clamp-2" style={{ color: theme.descColor }}>
-                          {progDesc}
-                        </p>
-                      )}
-
-                      <div
-                        className={`grid ${
-                          showSeats ? 'grid-cols-3' : 'grid-cols-2'
-                        } gap-2 pt-1 text-[11px] font-bold`}
-                        style={{ color: theme.metaColor }}
+                  return (
+                    <div className="space-y-3.5">
+                      <article
+                        style={theme.cardStyle}
+                        className="rounded-2xl border overflow-hidden shadow-xs transition-all"
+                        onTouchStart={(e) => {
+                          const t = e.touches[0];
+                          if (t) programTouchStartRef.current = { x: t.clientX, y: t.clientY };
+                        }}
+                        onTouchEnd={(e) => {
+                          const start = programTouchStartRef.current;
+                          programTouchStartRef.current = null;
+                          const end = e.changedTouches[0];
+                          if (!start || !end || storePrograms.length <= 1) return;
+                          const dx = end.clientX - start.x;
+                          const dy = end.clientY - start.y;
+                          if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+                            const isRtl = lang === 'ar';
+                            if ((isRtl && dx > 0) || (!isRtl && dx < 0)) {
+                              goNextProgSlide();
+                            } else {
+                              goPrevProgSlide();
+                            }
+                          }
+                        }}
                       >
-                        <div className="flex items-center gap-1 truncate">
-                          <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
-                          <span className="truncate">{progDuration}</span>
+                        <div
+                          onClick={() => onSelectProgram(prog)}
+                          className="relative cursor-pointer overflow-hidden"
+                        >
+                          <StoreImage
+                            src={prog.mediaUrl}
+                            alt={progTitle}
+                            aspectClass="aspect-[16/10]"
+                          />
+                          {storePrograms.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  lang === 'ar' ? goNextProgSlide() : goPrevProgSlide();
+                                }}
+                                aria-label="Previous program"
+                                className="absolute top-1/2 -translate-y-1/2 left-2.5 w-11 h-11 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-slate-200 shadow-sm flex items-center justify-center cursor-pointer"
+                              >
+                                <ChevronLeft className="w-5 h-5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  lang === 'ar' ? goPrevProgSlide() : goNextProgSlide();
+                                }}
+                                aria-label="Next program"
+                                className="absolute top-1/2 -translate-y-1/2 right-2.5 w-11 h-11 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-slate-200 shadow-sm flex items-center justify-center cursor-pointer"
+                              >
+                                <ChevronRight className="w-5 h-5" />
+                              </button>
+                            </>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1 truncate">
-                          <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
-                          <span className="tabular-nums truncate">{progStart}</span>
-                        </div>
-                        {showSeats && (
-                          <div className="flex items-center gap-1 truncate">
-                            <Users className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
-                            <span
-                              className={`tabular-nums ${enrollState.isWaitlist ? 'font-extrabold' : ''}`}
-                              style={
-                                enrollState.isWaitlist
-                                  ? { color: theme.isDark ? '#fde68a' : '#b45309' }
-                                  : undefined
-                              }
-                            >
-                              {enrollState.isWaitlist
-                                ? waitlistBadgeLabel
-                                : `${seatsLeft} ${tUi('seats_suffix')}`}
+
+                        <div className="p-4 sm:p-5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span style={theme.badgeStyle} className="px-2 py-0.5 rounded-lg border">
+                                {progBadge}
+                              </span>
+                              {enrollState.isAnnouncement && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg border ${
+                                    enrollState.isExpiredEnded
+                                      ? 'border-rose-300 bg-rose-100 text-rose-900'
+                                      : 'border-purple-300 bg-purple-100 text-purple-900'
+                                  }`}
+                                >
+                                  {announcementBadgeLabel}
+                                </span>
+                              )}
+                              <span aria-hidden="true" style={{ color: theme.metaColor }}>
+                                ·
+                              </span>
+                              <span style={{ color: theme.metaColor }}>
+                                {formatLabels[prog.format || 'online_live']}
+                              </span>
+                            </div>
+                            <span dir="ltr" className="font-mono tabular-nums" style={{ color: theme.metaColor }}>
+                              {safeProgIdx + 1} / {storePrograms.length}
                             </span>
                           </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
 
-                  <div
-                    style={theme.dividerStyle}
-                    className="px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3"
-                  >
-                    <div>
-                      <span className="text-lg font-extrabold tabular-nums" style={{ color: theme.priceColor }}>
-                        {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
-                      </span>
-                      {prog.compareAtPrice && prog.compareAtPrice > price && (
-                        <span
-                          className="block text-[11px] line-through tabular-nums"
-                          style={{ color: theme.comparePriceColor }}
+                          <h3
+                            onClick={() => onSelectProgram(prog)}
+                            className="text-base sm:text-lg font-extrabold leading-snug cursor-pointer"
+                            style={{ color: theme.titleColor }}
+                          >
+                            {progTitle}
+                          </h3>
+
+                          {progDesc && (
+                            <p className="text-xs leading-relaxed line-clamp-2" style={{ color: theme.descColor }}>
+                              {progDesc}
+                            </p>
+                          )}
+
+                          <div
+                            className={`grid ${
+                              showSeats ? 'grid-cols-3' : 'grid-cols-2'
+                            } gap-2 pt-1 text-[11px] font-bold`}
+                            style={{ color: theme.metaColor }}
+                          >
+                            <div className="flex items-center gap-1 truncate">
+                              <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                              <span className="truncate">{progDuration}</span>
+                            </div>
+                            <div className="flex items-center gap-1 truncate">
+                              <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                              <span className="tabular-nums truncate">{progStart}</span>
+                            </div>
+                            {showSeats && (
+                              <div className="flex items-center gap-1 truncate">
+                                <Users className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                                <span
+                                  className={`tabular-nums ${enrollState.isWaitlist ? 'font-extrabold' : ''}`}
+                                  style={
+                                    enrollState.isWaitlist
+                                      ? { color: theme.isDark ? '#fde68a' : '#b45309' }
+                                      : undefined
+                                  }
+                                >
+                                  {enrollState.isWaitlist
+                                    ? waitlistBadgeLabel
+                                    : `${seatsLeft} ${tUi('seats_suffix')}`}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div
+                            style={theme.dividerStyle}
+                            className="pt-3 border-t flex items-center justify-between gap-3"
+                          >
+                            <div>
+                              <span className="text-lg font-extrabold tabular-nums" style={{ color: theme.priceColor }}>
+                                {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
+                              </span>
+                              {prog.compareAtPrice && prog.compareAtPrice > price && (
+                                <span
+                                  className="block text-[11px] line-through tabular-nums"
+                                  style={{ color: theme.comparePriceColor }}
+                                >
+                                  {prog.compareAtPrice} {settings.currency}
+                                </span>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProgramAutoPausedUntil(Date.now() + 9000);
+                                onSelectProgram(prog);
+                              }}
+                              style={theme.buttonStyle}
+                              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold transition-opacity hover:opacity-90 cursor-pointer shrink-0"
+                            >
+                              {progBtnLabel}
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+
+                      {/* Bottom Program Thumbnail Strip */}
+                      {storePrograms.length > 1 && (
+                        <div
+                          ref={programThumbStripRef}
+                          className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5"
                         >
-                          {prog.compareAtPrice} {settings.currency}
-                        </span>
+                          {storePrograms.map((item, idx) => {
+                            const itemTitle = getLocalizedItemField(item, 'title', lang);
+                            const itemPrice = Math.max(0, Number(item.price) || 0);
+                            const active = idx === safeProgIdx;
+                            return (
+                              <button
+                                key={item.id}
+                                ref={(el) => {
+                                  programThumbBtnRefs.current[idx] = el;
+                                }}
+                                type="button"
+                                onClick={() => {
+                                  setProgramAutoPausedUntil(Date.now() + 9000);
+                                  setProgramSlideIdx(idx);
+                                }}
+                                className={`shrink-0 w-40 rounded-xl border p-2 text-start transition-colors cursor-pointer flex items-center gap-2 ${
+                                  active
+                                    ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700/20'
+                                    : 'border-slate-200 bg-white hover:border-slate-300'
+                                }`}
+                              >
+                                {item.mediaUrl ? (
+                                  <div className="w-11 h-11 rounded-lg bg-slate-50 border border-slate-100 overflow-hidden shrink-0">
+                                    <StoreImage
+                                      src={item.mediaUrl}
+                                      alt={itemTitle}
+                                      aspectClass="aspect-square"
+                                      fitMode="cover"
+                                    />
+                                  </div>
+                                ) : (
+                                  <span className="w-11 h-11 rounded-lg bg-emerald-950 text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">
+                                    {idx + 1}
+                                  </span>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[11px] font-extrabold text-slate-900 truncate">
+                                    {itemTitle}
+                                  </div>
+                                  <div className="text-[11px] font-bold text-emerald-800 tabular-nums mt-0.5">
+                                    {itemPrice <= 0
+                                      ? tUi('free_label')
+                                      : `${itemPrice} ${settings.currency}`}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
+                  );
+                })()
+              ) : (
+                <div className="space-y-2.5">
+                  {storePrograms.map((prog) => {
+                    const price = Math.max(0, Number(prog.price) || 0);
+                    const isFree = price <= 0;
+                    const enrollState = getProgramEnrollmentState(prog);
+                    const progTitle = getLocalizedItemField(prog, 'title', lang);
+                    const progBadge =
+                      getLocalizedItemField(prog, 'badgeText', lang) || tUi('program_badge_default');
+                    const progBtnLabel = enrollState.isAnnouncement
+                      ? lang === 'th'
+                        ? 'ดูรายละเอียด'
+                        : lang === 'en'
+                        ? 'View Details'
+                        : 'عرض التفاصيل'
+                      : getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
 
-                    <button
-                      type="button"
-                      onClick={() => onSelectProgram(prog)}
-                      style={theme.buttonStyle}
-                      className="px-4 py-2.5 rounded-xl text-xs font-extrabold transition-opacity hover:opacity-90 cursor-pointer"
+                    return (
+                      <article
+                        key={prog.id}
+                        onClick={() => onSelectProgram(prog)}
+                        className="rounded-2xl border border-slate-200 bg-white p-3 flex items-center gap-3 shadow-2xs cursor-pointer hover:border-emerald-300 transition-colors"
+                      >
+                        <div className="w-16 h-16 rounded-xl border border-slate-100 bg-slate-50 overflow-hidden shrink-0">
+                          <StoreImage
+                            src={prog.mediaUrl}
+                            alt={progTitle}
+                            aspectClass="aspect-square"
+                            fitMode="cover"
+                          />
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[10px] font-bold text-slate-500 truncate flex items-center gap-1.5">
+                            <span className="truncate text-emerald-800">{progBadge}</span>
+                            <span>·</span>
+                            <span className="truncate">{formatLabels[prog.format || 'online_live']}</span>
+                          </div>
+                          <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                            {progTitle}
+                          </h3>
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-sm font-extrabold tabular-nums text-emerald-900">
+                              {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
+                            </span>
+                            {prog.compareAtPrice && prog.compareAtPrice > price && (
+                              <span className="text-[11px] text-slate-400 line-through tabular-nums">
+                                {prog.compareAtPrice}
+                              </span>
+                            )}
+                            {enrollState.showSeats && (
+                              <span className="text-[10px] font-bold text-slate-500">
+                                ·{' '}
+                                {enrollState.isWaitlist
+                                  ? lang === 'th'
+                                    ? 'รายชื่อรอ'
+                                    : lang === 'en'
+                                    ? 'Waitlist'
+                                    : 'قائمة انتظار'
+                                  : `${enrollState.seatsLeft} ${tUi('seats_suffix')}`}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectProgram(prog);
+                          }}
+                          className="min-h-[40px] px-3 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+                        >
+                          {progBtnLabel}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Desktop (>= lg): Classic 3-Column Program Grid */}
+            <div className="hidden lg:grid lg:grid-cols-3 gap-6">
+              {storePrograms.map((prog) => {
+                const price = Math.max(0, Number(prog.price) || 0);
+                const isFree = price <= 0;
+                const enrollState = getProgramEnrollmentState(prog);
+                const showSeats = enrollState.showSeats;
+                const seatsLeft = enrollState.seatsLeft;
+
+                const progTitle = getLocalizedItemField(prog, 'title', lang);
+                const progBadge =
+                  getLocalizedItemField(prog, 'badgeText', lang) || tUi('program_badge_default');
+                const progDesc = getLocalizedItemField(prog, 'description', lang);
+                const progDuration = formatProgramDurationByLang(
+                  prog,
+                  lang,
+                  tUi('flexible_duration')
+                );
+                const progStart =
+                  getLocalizedItemField(prog, 'startDate', lang) || tUi('open_start');
+                const progBtnLabel = enrollState.isAnnouncement
+                  ? lang === 'th'
+                    ? 'ดูรายละเอียด'
+                    : lang === 'en'
+                    ? 'View Details'
+                    : 'عرض التفاصيل'
+                  : getLocalizedItemField(prog, 'linkLabel', lang) || tUi('details_enroll_btn');
+                const theme = resolveProgramCardVisuals(prog.cardColorTheme, portalSettings);
+                const waitlistBadgeLabel =
+                  lang === 'th' ? 'รายชื่อรอ' : lang === 'en' ? 'Waitlist' : 'قائمة انتظار';
+                const announcementBadgeLabel = enrollState.isExpiredEnded
+                  ? lang === 'th'
+                    ? 'ปิดรับสมัครแล้ว'
+                    : lang === 'en'
+                    ? 'Ended'
+                    : 'انتهى التسجيل'
+                  : lang === 'th'
+                  ? 'ประกาศเท่านั้น'
+                  : lang === 'en'
+                  ? 'Announcement'
+                  : 'إعلان فقط';
+
+                return (
+                  <article
+                    key={prog.id}
+                    style={theme.cardStyle}
+                    className="rounded-2xl border overflow-hidden flex flex-col justify-between shadow-xs transition-all"
+                  >
+                    <div>
+                      <div
+                        onClick={() => onSelectProgram(prog)}
+                        className="cursor-pointer overflow-hidden"
+                      >
+                        <StoreImage
+                          src={prog.mediaUrl}
+                          alt={progTitle}
+                          aspectClass="aspect-[16/10]"
+                        />
+                      </div>
+                      <div className="p-5 space-y-3">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                          <span style={theme.badgeStyle} className="px-2 py-0.5 rounded-lg border">
+                            {progBadge}
+                          </span>
+                          {enrollState.isAnnouncement && (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg border ${
+                                enrollState.isExpiredEnded
+                                  ? 'border-rose-300 bg-rose-100 text-rose-900'
+                                  : 'border-purple-300 bg-purple-100 text-purple-900'
+                              }`}
+                            >
+                              {announcementBadgeLabel}
+                            </span>
+                          )}
+                          <span aria-hidden="true" style={{ color: theme.metaColor }}>
+                            ·
+                          </span>
+                          <span style={{ color: theme.metaColor }}>
+                            {formatLabels[prog.format || 'online_live']}
+                          </span>
+                        </div>
+
+                        <h3 className="text-lg font-extrabold leading-snug" style={{ color: theme.titleColor }}>
+                          {progTitle}
+                        </h3>
+
+                        {progDesc && (
+                          <p className="text-xs leading-relaxed line-clamp-2" style={{ color: theme.descColor }}>
+                            {progDesc}
+                          </p>
+                        )}
+
+                        <div
+                          className={`grid ${
+                            showSeats ? 'grid-cols-3' : 'grid-cols-2'
+                          } gap-2 pt-1 text-[11px] font-bold`}
+                          style={{ color: theme.metaColor }}
+                        >
+                          <div className="flex items-center gap-1 truncate">
+                            <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                            <span className="truncate">{progDuration}</span>
+                          </div>
+                          <div className="flex items-center gap-1 truncate">
+                            <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                            <span className="tabular-nums truncate">{progStart}</span>
+                          </div>
+                          {showSeats && (
+                            <div className="flex items-center gap-1 truncate">
+                              <Users className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor }} />
+                              <span
+                                className={`tabular-nums ${enrollState.isWaitlist ? 'font-extrabold' : ''}`}
+                                style={
+                                  enrollState.isWaitlist
+                                    ? { color: theme.isDark ? '#fde68a' : '#b45309' }
+                                    : undefined
+                                }
+                              >
+                                {enrollState.isWaitlist
+                                  ? waitlistBadgeLabel
+                                  : `${seatsLeft} ${tUi('seats_suffix')}`}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={theme.dividerStyle}
+                      className="px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3"
                     >
-                      {progBtnLabel}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                      <div>
+                        <span className="text-lg font-extrabold tabular-nums" style={{ color: theme.priceColor }}>
+                          {isFree ? tUi('free_label') : `${price} ${settings.currency}`}
+                        </span>
+                        {prog.compareAtPrice && prog.compareAtPrice > price && (
+                          <span
+                            className="block text-[11px] line-through tabular-nums"
+                            style={{ color: theme.comparePriceColor }}
+                          >
+                            {prog.compareAtPrice} {settings.currency}
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectProgram(prog)}
+                        style={theme.buttonStyle}
+                        className="px-4 py-2.5 rounded-xl text-xs font-extrabold transition-opacity hover:opacity-90 cursor-pointer"
+                      >
+                        {progBtnLabel}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </>
         )}
       </section>
 

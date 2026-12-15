@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { PackageSearch, RefreshCw } from 'lucide-react';
-import type { StoreOrder, StoreOrderStatus, StoreSettings } from '../../types';
-import { trackStoreOrderInSheets } from '../../utils/storeSheets';
+import type { StoreCityZone, StoreOrder, StoreOrderStatus, StoreSettings } from '../../types';
+import { findStoreCityZone, trackStoreOrderInSheets } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
-import { getStoreUiText } from '../../utils/storeI18n';
+import { getLocalizedStoreCityName, getStoreUiText } from '../../utils/storeI18n';
 
 const STATUS_STYLE: Record<StoreOrderStatus, { key: string; color: string }> = {
   pending: { key: 'status_pending', color: 'text-amber-800 bg-amber-50 border-amber-200' },
@@ -16,6 +16,7 @@ const STATUS_STYLE: Record<StoreOrderStatus, { key: string; color: string }> = {
 interface OrdersTrackingViewProps {
   savedOrders: StoreOrder[];
   settings: StoreSettings;
+  cities?: StoreCityZone[];
   webhookUrl: string;
   lang?: SupportedLang;
   onUpdateSavedOrder: (order: StoreOrder) => void;
@@ -24,6 +25,7 @@ interface OrdersTrackingViewProps {
 export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
   savedOrders,
   settings,
+  cities = [],
   webhookUrl,
   lang = 'ar',
   onUpdateSavedOrder,
@@ -87,13 +89,15 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
 
   const renderOrderCard = (order: StoreOrder, allowRefresh = false) => {
     const st = STATUS_STYLE[order.status] || STATUS_STYLE.pending;
+    const cityZone = findStoreCityZone(cities, order.customer_city);
+    const displayCity = cityZone ? getLocalizedStoreCityName(cityZone, lang) : order.customer_city;
     return (
       <div key={order.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <span className="font-mono text-base font-extrabold text-slate-900">{order.id}</span>
             <p className="text-xs text-slate-500 mt-0.5">
-              {new Date(order.created_at).toLocaleString(localeTag)} · {order.customer_city}
+              {new Date(order.created_at).toLocaleString(localeTag)} · {displayCity}
             </p>
           </div>
           <div className="flex items-center gap-2">

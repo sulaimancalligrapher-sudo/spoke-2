@@ -245,6 +245,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [coupMin, setCoupMin] = useState('300');
   const [coupMinScope, setCoupMinScope] = useState<'eligible_items' | 'order_subtotal'>('eligible_items');
   const [coupProductIds, setCoupProductIds] = useState<string[]>([]);
+  const [coupFreeShipping, setCoupFreeShipping] = useState(false);
   const [coupMaxUses, setCoupMaxUses] = useState('200');
   const [coupExpires, setCoupExpires] = useState('2027-12-31');
   const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
@@ -255,6 +256,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [editCoupMin, setEditCoupMin] = useState('0');
   const [editCoupMinScope, setEditCoupMinScope] = useState<'eligible_items' | 'order_subtotal'>('eligible_items');
   const [editCoupProductIds, setEditCoupProductIds] = useState<string[]>([]);
+  const [editCoupFreeShipping, setEditCoupFreeShipping] = useState(false);
   const [editCoupMaxUses, setEditCoupMaxUses] = useState('0');
   const [editCoupExpires, setEditCoupExpires] = useState('');
 
@@ -3402,7 +3404,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   title="تاريخ انتهاء العرض"
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
                 />
-                <div className="flex items-center px-2">
+                <div className="flex flex-wrap items-center gap-3 px-2">
                   <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
@@ -3411,6 +3413,15 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       className="h-3.5 w-3.5 rounded accent-emerald-700"
                     />
                     <span>شرط حد أدنى</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={coupFreeShipping}
+                      onChange={(e) => setCoupFreeShipping(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-teal-700"
+                    />
+                    <span>توصيل مجاني</span>
                   </label>
                 </div>
 
@@ -3504,6 +3515,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       min_order: coupUseMinOrder ? Math.max(0, Number(coupMin) || 0) : 0,
                       min_order_scope: coupMinScope,
                       product_ids: [...coupProductIds],
+                      free_shipping: coupFreeShipping,
                       max_uses: Math.max(0, Number(coupMaxUses) || 0),
                       used_count: 0,
                       expires_at: coupExpires,
@@ -3513,6 +3525,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     onUpdateStoreData(nextStore);
                     setCoupCode('');
                     setCoupProductIds([]);
+                    setCoupFreeShipping(false);
                     await handleSaveStore(nextStore);
                   }}
                   className="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
@@ -3573,15 +3586,26 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                             onChange={(e) => setEditCoupExpires(e.target.value)}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                           />
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer px-1">
-                            <input
-                              type="checkbox"
-                              checked={editCoupUseMinOrder}
-                              onChange={(e) => setEditCoupUseMinOrder(e.target.checked)}
-                              className="h-3.5 w-3.5 rounded accent-emerald-700"
-                            />
-                            <span>شرط حد أدنى</span>
-                          </label>
+                          <div className="flex flex-wrap items-center gap-3 px-1">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editCoupUseMinOrder}
+                                onChange={(e) => setEditCoupUseMinOrder(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded accent-emerald-700"
+                              />
+                              <span>شرط حد أدنى</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editCoupFreeShipping}
+                                onChange={(e) => setEditCoupFreeShipping(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded accent-teal-700"
+                              />
+                              <span>توصيل مجاني</span>
+                            </label>
+                          </div>
                         </div>
                         {editCoupUseMinOrder && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3669,6 +3693,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                                           : 0,
                                         min_order_scope: editCoupMinScope,
                                         product_ids: [...editCoupProductIds],
+                                        free_shipping: editCoupFreeShipping,
                                         max_uses: Math.max(0, Number(editCoupMaxUses) || 0),
                                         expires_at: editCoupExpires,
                                       }
@@ -3715,10 +3740,17 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           {c.used_count}/{c.max_uses || '∞'}
                           {c.expires_at ? ` · ينتهي: ${c.expires_at}` : ''}
                         </div>
-                        <div className="text-[11px] text-teal-800 font-bold truncate">
-                          {targetCount > 0
-                            ? `مخصص لـ ${targetCount} منتج: ${targetNames}`
-                            : 'يشمل كل المنتجات'}
+                        <div className="text-[11px] text-teal-800 font-bold truncate flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {targetCount > 0
+                              ? `مخصص لـ ${targetCount} منتج: ${targetNames}`
+                              : 'يشمل كل المنتجات'}
+                          </span>
+                          {c.free_shipping && (
+                            <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[10px] font-extrabold">
+                              + توصيل مجاني
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -3753,6 +3785,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                             setEditCoupMin(String(c.min_order || 0));
                             setEditCoupMinScope(c.min_order_scope || 'eligible_items');
                             setEditCoupProductIds(Array.isArray(c.product_ids) ? c.product_ids : []);
+                            setEditCoupFreeShipping(Boolean(c.free_shipping));
                             setEditCoupMaxUses(String(c.max_uses || 0));
                             setEditCoupExpires(c.expires_at || '');
                           }}
@@ -3923,6 +3956,16 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   </div>
                 </div>
               </div>
+
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50/70 text-xs font-extrabold text-teal-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(subscriberDiscount.free_shipping)}
+                  onChange={(e) => updateSubscriberDiscount({ free_shipping: e.target.checked })}
+                  className="h-4 w-4 rounded accent-teal-700"
+                />
+                <span>توصيل مجاني للمشتركين عند استيفاء الشروط (بدلاً من رسوم الشحن)</span>
+              </label>
 
               {(subscriberDiscount.product_ids?.length || 0) > 0 &&
                 subscriberDiscount.min_order > 0 && (
