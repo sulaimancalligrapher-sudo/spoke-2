@@ -26,10 +26,12 @@ import type {
 import {
   buildLineContactUrl,
   clearLocalStoreGuestProfile,
+  countSubscriberDiscountOrders,
   createStoreOrderInSheets,
   evaluateStoreCoupon,
   evaluateSubscriberDiscount,
   getLocalStoreGuestProfile,
+  getLocalSubscriberAddress,
   parseProductVariants,
   parseSubscriberDiscount,
   resolveCartEntryUnitPrice,
@@ -54,6 +56,7 @@ interface CartCheckoutDrawerProps {
   webhookUrl: string;
   botUsername?: string;
   registrants?: StudentRegistrant[];
+  activeStudent?: StudentRegistrant | null;
   lang?: SupportedLang;
   onClose: () => void;
   onOpenPrivacy?: () => void;
@@ -130,6 +133,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   webhookUrl,
   botUsername,
   registrants,
+  activeStudent,
   lang = 'ar',
   onClose,
   onOpenPrivacy,
@@ -138,7 +142,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   onClearCart,
   onOrderCreated,
 }) => {
-  const { settings, cities, coupons } = storeData;
+  const { settings, cities, coupons, orders } = storeData;
   const tUi = (key: string) => getStoreUiText(settings, key, lang);
   const activeCities = useMemo(() => cities.filter((c) => c.is_active), [cities]);
   const subDiscountCfg = useMemo(
@@ -182,6 +186,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     lineId: string;
     savedCity: string;
     savedAddress: string;
+    usedCount: number;
     valid: boolean;
     message: string;
   } | null>(null);
@@ -197,9 +202,86 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     }
   }, [activeCities, customerCity]);
 
+  // Auto-link logged-in subscriber when activeStudent exists
+  useEffect(() => {
+    if (!open || !activeStudent?.id) return;
+    const cleanId = normalizeDigits(String(activeStudent.id || '')).trim();
+    if (!cleanId) return;
+    const stLow = String(activeStudent.status || '').trim().toLowerCase();
+    const isDisabled = ['معطل', 'معطّل', 'لا', 'no', 'false', 'disabled', '0'].includes(stLow);
+    const localAddr = getLocalSubscriberAddress(cleanId);
+    const localUsed = countSubscriberDiscountOrders(orders, cleanId);
+
+    setSubscriberIdInput(cleanId);
+    if (activeStudent.name) setCustomerName(activeStudent.name);
+    if (localAddr?.city) setCustomerCity(localAddr.city);
+    if (localAddr?.address) {
+      setCustomerAddress(localAddr.address);
+      setUseCustomAddress(false);
+    }
+
+    setVerifiedSubscriber((prev) =>
+      prev && prev.id === cleanId
+        ? { ...prev, usedCount: Math.max(prev.usedCount, localUsed) }
+        : {
+            id: cleanId,
+            name: String(activeStudent.name || ''),
+            phone: '',
+            telegramUsername: '',
+            lineId: '',
+            savedCity: localAddr?.city || '',
+            savedAddress: localAddr?.address || '',
+            usedCount: localUsed,
+            valid: !isDisabled,
+            message: isDisabled
+              ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
+              : `أهلاً ${activeStudent.name} — تم ربط اشتراكك تلقائياً.`,
+          }
+    );
+
+    let cancelled = false;
+    verifyStoreSubscriberInSheets(webhookUrl, cleanId, registrants)
+      .then((res) => {
+        if (cancelled) return;
+        const savedCity = String(res.savedCity || '').trim();
+        const savedAddress = String(res.savedAddress || '').trim();
+        const effectiveUsed = Math.max(
+          Number(res.subscriberUsedCount) || 0,
+          countSubscriberDiscountOrders(orders, cleanId)
+        );
+        setVerifiedSubscriber({
+          id: res.studentId || cleanId,
+          name: res.studentName || activeStudent.name || '',
+          phone: res.phone || '',
+          telegramUsername: res.telegramUsername || '',
+          lineId: res.lineId || '',
+          savedCity: savedCity || localAddr?.city || '',
+          savedAddress: savedAddress || localAddr?.address || '',
+          usedCount: effectiveUsed,
+          valid: res.found ? res.valid : !isDisabled,
+          message: res.found
+            ? res.message
+            : isDisabled
+            ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
+            : `أهلاً ${activeStudent.name} — تم ربط اشتراكك تلقائياً.`,
+        });
+        if (res.phone) setCustomerPhone(res.phone);
+        if (savedCity) setCustomerCity(savedCity);
+        if (savedAddress) {
+          setCustomerAddress(savedAddress);
+          setUseCustomAddress(false);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeStudent?.id, activeStudent?.name, activeStudent?.status, webhookUrl]);
+
   // Prefill from saved guest profile when opening drawer for non-subscribers
   useEffect(() => {
-    if (!open || verifiedSubscriber?.valid) return;
+    if (!open || activeStudent?.id || verifiedSubscriber?.valid) return;
     if (customerName.trim() || customerPhone.trim() || customerAddress.trim()) return;
     const guest = getLocalStoreGuestProfile();
     if (!guest) return;
@@ -214,7 +296,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     if (guest.name || guest.phone || guest.address) {
       setGuestPrefilled(true);
     }
-  }, [open, verifiedSubscriber?.valid]);
+  }, [open, activeStudent?.id, verifiedSubscriber?.valid]);
 
   useEffect(() => {
     const tg = (
@@ -256,12 +338,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     return check.valid ? check.discount : 0;
   }, [appliedCoupon, coupons, subtotal, settings.currency]);
 
+  const effectiveSubscriberUsedCount = useMemo(() => {
+    if (!verifiedSubscriber?.id) return 0;
+    return Math.max(
+      verifiedSubscriber.usedCount || 0,
+      countSubscriberDiscountOrders(orders, verifiedSubscriber.id)
+    );
+  }, [verifiedSubscriber?.id, verifiedSubscriber?.usedCount, orders]);
+
   const activeSubscriberDiscountEval = useMemo(() => {
     if (!verifiedSubscriber?.valid) {
       return { valid: false, discount: 0, message: '' };
     }
-    return evaluateSubscriberDiscount(subDiscountCfg, subtotal, settings.currency, true);
-  }, [verifiedSubscriber, subDiscountCfg, subtotal, settings.currency]);
+    return evaluateSubscriberDiscount(
+      subDiscountCfg,
+      subtotal,
+      settings.currency,
+      true,
+      effectiveSubscriberUsedCount
+    );
+  }, [verifiedSubscriber, subDiscountCfg, subtotal, settings.currency, effectiveSubscriberUsedCount]);
 
   const activeSubscriberDiscount = activeSubscriberDiscountEval.valid
     ? activeSubscriberDiscountEval.discount
@@ -316,6 +412,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         lineId: '',
         savedCity: '',
         savedAddress: '',
+        usedCount: 0,
         valid: false,
         message:
           lang === 'th'
@@ -340,6 +437,10 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       const res = await verifyStoreSubscriberInSheets(webhookUrl, clean, localList);
       const savedCity = String(res.savedCity || '').trim();
       const savedAddress = String(res.savedAddress || '').trim();
+      const usedCount = Math.max(
+        Number(res.subscriberUsedCount) || 0,
+        countSubscriberDiscountOrders(orders, res.studentId || clean)
+      );
       setVerifiedSubscriber({
         id: res.studentId,
         name: res.studentName,
@@ -348,6 +449,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         lineId: res.lineId,
         savedCity,
         savedAddress,
+        usedCount,
         valid: res.valid,
         message: res.message,
       });
@@ -455,7 +557,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
     const rawPhoneCandidate = isSub ? verifiedSubscriber?.phone || customerPhone : customerPhone;
     const phoneCheck = validatePhoneStrict(rawPhoneCandidate);
-    if (!isSub && !phoneCheck.valid) {
+    if ((!isSub || !verifiedSubscriber?.phone) && !phoneCheck.valid) {
       setErrorMsg(
         lang === 'th'
           ? 'กรุณากรอกเบอร์โทรศัพท์ที่ถูกต้อง (9–15 หลัก ขึ้นต้นด้วย 0 หรือ +)'
@@ -522,6 +624,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         coupon_code: appliedCoupon?.code || '',
         subscriber_id: isSub ? verifiedSubscriber!.id : '',
         subscriber_verified: isSub,
+        subscriber_used_count: effectiveSubscriberUsedCount,
         contact_channels: cleanedChannels,
         notes: notes.trim(),
         items: items.map((x) => ({
@@ -546,12 +649,14 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       }
 
       if (isSub && verifiedSubscriber) {
+        const appliedSubDisc = (res.order.subscriber_discount || 0) > 0;
         setVerifiedSubscriber((prev) =>
           prev
             ? {
                 ...prev,
                 savedCity: finalCity,
                 savedAddress: finalAddress,
+                usedCount: appliedSubDisc ? prev.usedCount + 1 : prev.usedCount,
               }
             : prev
         );
@@ -912,47 +1017,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 )}
               </div>
 
-              {/* Subscriber Verification & Discount Box */}
-              <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 space-y-2 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
-                    <BadgeCheck className="h-4 w-4 text-emerald-700" />
-                    <span>{tUi('subscriber_question')}</span>
-                  </label>
-                  {verifiedSubscriber?.valid && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVerifiedSubscriber(null);
-                        setSubscriberIdInput('');
-                        setUseCustomAddress(true);
-                      }}
-                      className="text-[11px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
-                    >
-                      {tUi('close_label')}
-                    </button>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    dir="ltr"
-                    value={subscriberIdInput}
-                    onChange={(e) => setSubscriberIdInput(e.target.value)}
-                    placeholder={tUi('subscriber_id_placeholder')}
-                    className="flex-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-mono focus:border-emerald-700 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={verifyingSubscriber}
-                    onClick={() => handleVerifySubscriber()}
-                    className="rounded-xl bg-emerald-800 hover:bg-emerald-900 px-3.5 py-2 text-xs font-extrabold text-white cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
-                  >
-                    {verifyingSubscriber && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{tUi('subscriber_verify_btn')}</span>
-                  </button>
-                </div>
-                {verifiedSubscriber && (
-                  <div className="space-y-1">
+              {/* Subscriber Identity Card (Logged-in Student: Auto-linked) OR Manual Verification Box (Visitor) */}
+              {activeStudent?.id ? (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-1.5 shadow-xs">
+                  <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-950">
+                    <span className="inline-flex items-center gap-1.5">
+                      <BadgeCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+                      <span>
+                        {verifiedSubscriber?.name || activeStudent.name} (#{activeStudent.id})
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-bold text-emerald-800">
+                      {tUi('buyer_subscriber_badge')}
+                    </span>
+                  </div>
+                  {verifiedSubscriber && (
                     <p
                       className={`text-xs font-bold ${
                         verifiedSubscriber.valid ? 'text-emerald-800' : 'text-rose-700'
@@ -960,18 +1039,111 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     >
                       {verifiedSubscriber.message}
                     </p>
-                    {verifiedSubscriber.valid && subDiscountCfg.enabled && (
-                      <p
-                        className={`text-[11px] font-bold ${
-                          activeSubscriberDiscountEval.valid ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
+                  )}
+                  {verifiedSubscriber?.valid && subDiscountCfg.enabled && (
+                    <p
+                      className={`text-[11px] font-bold ${
+                        activeSubscriberDiscountEval.valid ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {activeSubscriberDiscountEval.message}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 space-y-2 shadow-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                      <BadgeCheck className="h-4 w-4 text-emerald-700" />
+                      <span>{tUi('subscriber_question')}</span>
+                    </label>
+                    {verifiedSubscriber?.valid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVerifiedSubscriber(null);
+                          setSubscriberIdInput('');
+                          setUseCustomAddress(true);
+                        }}
+                        className="text-[11px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
                       >
-                        {activeSubscriberDiscountEval.message}
-                      </p>
+                        {tUi('close_label')}
+                      </button>
                     )}
                   </div>
-                )}
-              </div>
+                  <div className="flex gap-2">
+                    <input
+                      dir="ltr"
+                      value={subscriberIdInput}
+                      onChange={(e) => setSubscriberIdInput(e.target.value)}
+                      placeholder={tUi('subscriber_id_placeholder')}
+                      className="flex-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-mono focus:border-emerald-700 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={verifyingSubscriber}
+                      onClick={() => handleVerifySubscriber()}
+                      className="rounded-xl bg-emerald-800 hover:bg-emerald-900 px-3.5 py-2 text-xs font-extrabold text-white cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      {verifyingSubscriber && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{tUi('subscriber_verify_btn')}</span>
+                    </button>
+                  </div>
+                  {verifiedSubscriber && (
+                    <div className="space-y-1">
+                      <p
+                        className={`text-xs font-bold ${
+                          verifiedSubscriber.valid ? 'text-emerald-800' : 'text-rose-700'
+                        }`}
+                      >
+                        {verifiedSubscriber.message}
+                      </p>
+                      {verifiedSubscriber.valid && subDiscountCfg.enabled && (
+                        <p
+                          className={`text-[11px] font-bold ${
+                            activeSubscriberDiscountEval.valid ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {activeSubscriberDiscountEval.message}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Delivery Zone Preview inside Cart for Shipping Clarity */}
+              {activeCities.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-1.5 shadow-xs">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label className="font-extrabold text-slate-700 flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      <span>{tUi('delivery_city_label')}</span>
+                    </label>
+                    {effectiveFreeMin > 0 && (
+                      <span className="text-[11px] font-bold text-emerald-800 tabular-nums">
+                        {lang === 'th'
+                          ? `ส่งฟรีเมื่อครบ ${effectiveFreeMin} ${settings.currency}`
+                          : lang === 'en'
+                          ? `Free ≥ ${effectiveFreeMin} ${settings.currency}`
+                          : `شحن مجاني من ${effectiveFreeMin} ${settings.currency}`}
+                      </span>
+                    )}
+                  </div>
+                  <select
+                    value={customerCity}
+                    onChange={(e) => setCustomerCity(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900 focus:border-emerald-700 focus:bg-white focus:outline-none"
+                  >
+                    {activeCities.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {getLocalizedStoreCityName(c, lang)} ({c.delivery_fee} {settings.currency} ·{' '}
+                        {getLocalizedStoreCityDays(c, lang)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           ) : (
             <form id="store-checkout-form" onSubmit={handleSubmitOrder} className="space-y-4">
@@ -1002,13 +1174,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         : tUi('buyer_visitor_badge')}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setStep('cart')}
-                    className="text-[11px] font-bold text-emerald-800 underline cursor-pointer shrink-0"
-                  >
-                    {verifiedSubscriber?.valid ? 'تعديل' : tUi('subscriber_verify_btn')}
-                  </button>
+                  {!activeStudent?.id && (
+                    <button
+                      type="button"
+                      onClick={() => setStep('cart')}
+                      className="text-[11px] font-bold text-emerald-800 underline cursor-pointer shrink-0"
+                    >
+                      {verifiedSubscriber?.valid ? 'تعديل' : tUi('subscriber_verify_btn')}
+                    </button>
+                  )}
                 </div>
                 {verifiedSubscriber?.valid && (
                   <p className="text-[11px] font-semibold text-emerald-800">
@@ -1016,6 +1190,24 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   </p>
                 )}
               </div>
+
+              {/* Phone fallback if logged-in/verified subscriber record lacks stored phone */}
+              {verifiedSubscriber?.valid && !verifiedSubscriber.phone && (
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    {tUi('phone_label')}
+                  </label>
+                  <input
+                    required
+                    type="tel"
+                    dir="ltr"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="08xxxxxxxx"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-700 focus:outline-none"
+                  />
+                </div>
+              )}
 
               {/* Guest Prefill Notice */}
               {!verifiedSubscriber?.valid && guestPrefilled && (
@@ -1292,9 +1484,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               <div className="flex justify-between text-slate-600">
                 <span>
                   {tUi('delivery_fee_label')}{' '}
-                  {step === 'checkout' && selectedCityDisplayName
-                    ? `(${selectedCityDisplayName})`
-                    : ''}
+                  {selectedCityDisplayName ? `(${selectedCityDisplayName})` : ''}
                 </span>
                 <span className="tabular-nums font-bold text-slate-900">
                   {deliveryFee === 0 ? tUi('free_label') : `${deliveryFee} ${settings.currency}`}
@@ -1304,6 +1494,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 <p className="text-[11px] font-bold text-amber-700">
                   {tUi('free_shipping_add_prefix')} {effectiveFreeMin - subtotal}{' '}
                   {settings.currency} {tUi('free_shipping_add_suffix')}
+                  {selectedCityDisplayName ? ` (${selectedCityDisplayName} · ${effectiveFreeMin} ${settings.currency})` : ''}
                 </p>
               )}
               <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-extrabold text-slate-900">

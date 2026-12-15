@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Award,
@@ -6,9 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  GalleryHorizontalEnd,
   Globe,
   GraduationCap,
   Heart,
+  LayoutList,
   MessageCircle,
   Package,
   Search,
@@ -33,8 +35,8 @@ import {
   formatCountdownParts,
   getBannerSlideUrls,
   getProductPriceSummary,
-  isBannerCurrentlyActive,
   parseStoreFeatureCards,
+  resolveDisplayedStoreBanners,
   resolveEffectiveProductPricing,
 } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
@@ -214,31 +216,43 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     'featured' | 'promos' | 'price_asc' | 'price_desc' | 'favorites'
   >('featured');
   const [activeProgramTabId, setActiveProgramTabId] = useState<string>('all');
+  const [mobileViewMode, setMobileViewMode] = useState<'slideshow' | 'compact'>('slideshow');
+  const [mobileSlideIdx, setMobileSlideIdx] = useState<number>(0);
+  const [mobileAutoPausedUntil, setMobileAutoPausedUntil] = useState<number>(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const mobileThumbStripRef = useRef<HTMLDivElement | null>(null);
+  const mobileThumbBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [banners, products]);
+
   const activeBanners = useMemo(
-    () =>
-      banners
-        .filter((b) => isBannerCurrentlyActive(b, nowMs))
-        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)),
+    () => resolveDisplayedStoreBanners(banners, nowMs),
     [banners, nowMs]
   );
 
-  const hasTimedPromoWithCountdown = useMemo(
+  const hasLiveScheduleOrCountdown = useMemo(
     () =>
       products.some((p) => {
         if (!p.is_active || !p.promo_enabled) return false;
         const pr = resolveEffectiveProductPricing(p, nowMs);
-        return pr.isPromoActive && pr.endsAtMs !== null;
-      }),
-    [products, nowMs]
+        return pr.endsAtMs !== null || pr.startsAtMs !== null;
+      }) ||
+      banners.some(
+        (b) =>
+          b.is_active !== false &&
+          Boolean((b.starts_at || '').trim() || (b.ends_at || '').trim())
+      ),
+    [products, banners, nowMs]
   );
 
   useEffect(() => {
-    if (!hasTimedPromoWithCountdown) return;
+    if (!hasLiveScheduleOrCountdown) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [hasTimedPromoWithCountdown]);
+  }, [hasLiveScheduleOrCountdown]);
 
   const activeFeatureCards = useMemo(
     () => parseStoreFeatureCards(settings.feature_cards_json).filter((c) => c.is_active !== false),
@@ -302,6 +316,39 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       return Number(b.is_featured) - Number(a.is_featured);
     });
   }, [products, activeCategory, searchQuery, sortBy, favorites, nowMs]);
+
+  useEffect(() => {
+    setMobileSlideIdx(0);
+  }, [activeCategory, searchQuery, sortBy]);
+
+  useEffect(() => {
+    if (filteredProducts.length > 0 && mobileSlideIdx >= filteredProducts.length) {
+      setMobileSlideIdx(0);
+    }
+  }, [filteredProducts.length, mobileSlideIdx]);
+
+  useEffect(() => {
+    if (mobileViewMode !== 'slideshow' || filteredProducts.length <= 1) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+
+    const id = window.setInterval(() => {
+      if (Date.now() < mobileAutoPausedUntil) return;
+      setMobileSlideIdx((prev) => (prev + 1) % filteredProducts.length);
+    }, 4500);
+    return () => window.clearInterval(id);
+  }, [mobileViewMode, filteredProducts.length, mobileAutoPausedUntil]);
+
+  useEffect(() => {
+    if (mobileViewMode !== 'slideshow') return;
+    const strip = mobileThumbStripRef.current;
+    const btn = mobileThumbBtnRefs.current[mobileSlideIdx];
+    if (!strip || !btn) return;
+    const targetLeft = btn.offsetLeft - strip.clientWidth / 2 + btn.clientWidth / 2;
+    strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  }, [mobileSlideIdx, mobileViewMode, filteredProducts.length]);
 
   const programFilterTabs = useMemo(
     () => getEffectiveProgramFilterTabs(portalSettings),
@@ -433,179 +480,569 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           </div>
         </div>
 
-        {/* Category Filter Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => setActiveCategory('all')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer border transition-colors ${
-              activeCategory === 'all'
-                ? 'bg-emerald-800 text-white border-emerald-800'
-                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-            }`}
-          >
-            {tUi('cat_all')} ({products.filter((p) => p.is_active).length})
-          </button>
-          {activeCategories.map((cat) => (
+        {/* Category Filter Tabs & Mobile View Switch */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
             <button
-              key={cat.id}
               type="button"
-              onClick={() => setActiveCategory(cat.id)}
+              onClick={() => setActiveCategory('all')}
               className={`px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer border transition-colors ${
-                activeCategory === cat.id
+                activeCategory === 'all'
                   ? 'bg-emerald-800 text-white border-emerald-800'
                   : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
               }`}
             >
-              {getLocalizedStoreCategoryName(cat, lang)}
+              {tUi('cat_all')} ({products.filter((p) => p.is_active).length})
             </button>
-          ))}
+            {activeCategories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategory(cat.id)}
+                className={`px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer border transition-colors ${
+                  activeCategory === cat.id
+                    ? 'bg-emerald-800 text-white border-emerald-800'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                {getLocalizedStoreCategoryName(cat, lang)}
+              </button>
+            ))}
+          </div>
+
+          {filteredProducts.length > 0 && (
+            <div className="inline-flex lg:hidden items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 self-start sm:self-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileViewMode('slideshow');
+                  setMobileAutoPausedUntil(Date.now() + 5000);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  mobileViewMode === 'slideshow'
+                    ? 'bg-emerald-800 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <GalleryHorizontalEnd className="w-3.5 h-3.5 shrink-0" />
+                <span>{tUi('mobile_view_slideshow')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileViewMode('compact')}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  mobileViewMode === 'compact'
+                    ? 'bg-emerald-800 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5 shrink-0" />
+                <span>{tUi('mobile_view_compact')}</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Product Grid */}
+        {/* Product Catalog Content */}
         {filteredProducts.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">
             {tUi('no_products_found')}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredProducts.map((product) => {
-              const summary = getProductPriceSummary(product, nowMs);
-              const { pricing } = summary;
-              const isFav = favorites.includes(product.id);
-              const outOfStock = product.stock <= 0;
-              const catLabel =
-                categoryNameById.get(product.category_id) || tUi('default_category_label');
-              const prodName = getLocalizedStoreProductName(product, lang);
-              const prodDesc = getLocalizedStoreProductDesc(product, lang);
-              const countdown =
-                pricing.isPromoActive && pricing.showCountdown && pricing.endsAtMs !== null
-                  ? formatCountdownParts(pricing.endsAtMs, nowMs)
-                  : null;
-              const promoBadgeText =
-                lang === 'th'
-                  ? product.promo_label_th?.trim() || product.promo_label?.trim()
-                  : lang === 'en'
-                  ? product.promo_label_en?.trim() || product.promo_label?.trim()
-                  : product.promo_label?.trim();
+          <>
+            {/* Mobile & Tablet (< lg): Slideshow + Thumbnail Strip OR Compact List */}
+            <div className="lg:hidden">
+              {mobileViewMode === 'slideshow' ? (
+                (() => {
+                  const safeIdx = Math.min(mobileSlideIdx, filteredProducts.length - 1);
+                  const product = filteredProducts[safeIdx];
+                  const summary = getProductPriceSummary(product, nowMs);
+                  const { pricing } = summary;
+                  const isFav = favorites.includes(product.id);
+                  const outOfStock = product.stock <= 0;
+                  const catLabel =
+                    categoryNameById.get(product.category_id) || tUi('default_category_label');
+                  const prodName = getLocalizedStoreProductName(product, lang);
+                  const prodDesc = getLocalizedStoreProductDesc(product, lang);
+                  const countdown =
+                    pricing.isPromoActive && pricing.showCountdown && pricing.endsAtMs !== null
+                      ? formatCountdownParts(pricing.endsAtMs, nowMs)
+                      : null;
+                  const promoBadgeText =
+                    lang === 'th'
+                      ? product.promo_label_th?.trim() || product.promo_label?.trim()
+                      : lang === 'en'
+                      ? product.promo_label_en?.trim() || product.promo_label?.trim()
+                      : product.promo_label?.trim();
 
-              return (
-                <article
-                  key={product.id}
-                  className="group rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col justify-between shadow-xs hover:border-emerald-300 transition-colors"
-                >
-                  <div>
-                    <div
-                      onClick={() => onSelectProduct(product)}
-                      className="relative cursor-pointer overflow-hidden border-b border-slate-100 bg-white"
-                    >
-                      <StoreImage
-                        src={product.image_url}
-                        alt={prodName}
-                        aspectClass="aspect-[4/3]"
-                        fitMode="contain"
-                        className="w-full h-full object-contain p-2 group-hover:scale-[1.03] transition-transform duration-300"
-                      />
+                  const goNextSlide = () => {
+                    setMobileAutoPausedUntil(Date.now() + 9000);
+                    setMobileSlideIdx((prev) => (prev + 1) % filteredProducts.length);
+                  };
+                  const goPrevSlide = () => {
+                    setMobileAutoPausedUntil(Date.now() + 9000);
+                    setMobileSlideIdx(
+                      (prev) => (prev - 1 + filteredProducts.length) % filteredProducts.length
+                    );
+                  };
 
-                      {pricing.isPromoActive && pricing.discountPercent > 0 && (
-                        <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shadow-xs tabular-nums">
-                          -{pricing.discountPercent}%{promoBadgeText ? ` · ${promoBadgeText}` : ''}
+                  return (
+                    <div className="space-y-3.5">
+                      <article
+                        className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs"
+                        onTouchStart={(e) => {
+                          const t = e.touches[0];
+                          if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+                        }}
+                        onTouchEnd={(e) => {
+                          const start = touchStartRef.current;
+                          touchStartRef.current = null;
+                          const end = e.changedTouches[0];
+                          if (!start || !end || filteredProducts.length <= 1) return;
+                          const dx = end.clientX - start.x;
+                          const dy = end.clientY - start.y;
+                          if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+                            const isRtl = lang === 'ar';
+                            if ((isRtl && dx > 0) || (!isRtl && dx < 0)) {
+                              goNextSlide();
+                            } else {
+                              goPrevSlide();
+                            }
+                          }
+                        }}
+                      >
+                        <div
+                          onClick={() => onSelectProduct(product)}
+                          className="relative cursor-pointer overflow-hidden border-b border-slate-100 bg-white"
+                        >
+                          <StoreImage
+                            src={product.image_url}
+                            alt={prodName}
+                            aspectClass="aspect-[4/3]"
+                            fitMode="contain"
+                            className="w-full h-full object-contain p-3"
+                          />
+
+                          {pricing.isPromoActive && pricing.discountPercent > 0 && (
+                            <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shadow-xs tabular-nums">
+                              -{pricing.discountPercent}%{promoBadgeText ? ` · ${promoBadgeText}` : ''}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMobileAutoPausedUntil(Date.now() + 9000);
+                              onToggleFavorite(product.id);
+                            }}
+                            aria-label={tUi('favorite_label')}
+                            className={`absolute top-3 left-3 w-11 h-11 rounded-xl border backdrop-blur-xs cursor-pointer transition-colors flex items-center justify-center ${
+                              isFav
+                                ? 'bg-rose-50 text-rose-600 border-rose-200'
+                                : 'bg-white/95 text-slate-500 border-slate-200 hover:text-rose-600'
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+
+                          {filteredProducts.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  lang === 'ar' ? goNextSlide() : goPrevSlide();
+                                }}
+                                aria-label="Previous product"
+                                className="absolute top-1/2 -translate-y-1/2 left-2.5 w-11 h-11 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-slate-200 shadow-sm flex items-center justify-center cursor-pointer"
+                              >
+                                <ChevronLeft className="w-5 h-5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  lang === 'ar' ? goPrevSlide() : goNextSlide();
+                                }}
+                                aria-label="Next product"
+                                className="absolute top-1/2 -translate-y-1/2 right-2.5 w-11 h-11 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-slate-200 shadow-sm flex items-center justify-center cursor-pointer"
+                              >
+                                <ChevronRight className="w-5 h-5" />
+                              </button>
+                            </>
+                          )}
+
+                          {outOfStock && (
+                            <div className="absolute inset-0 bg-slate-950/55 flex items-center justify-center">
+                              <span className="px-3 py-1 rounded-lg bg-white text-slate-900 text-xs font-extrabold">
+                                {tUi('out_of_stock')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-4 sm:p-5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
+                            <span>
+                              {catLabel} · <span className="font-mono tabular-nums">{product.sku}</span>
+                            </span>
+                            <span dir="ltr" className="font-mono tabular-nums text-slate-600">
+                              {safeIdx + 1} / {filteredProducts.length}
+                            </span>
+                          </div>
+
+                          <h3
+                            onClick={() => onSelectProduct(product)}
+                            className="text-base sm:text-lg font-extrabold text-slate-900 hover:text-emerald-800 cursor-pointer"
+                          >
+                            {prodName}
+                          </h3>
+
+                          {prodDesc && (
+                            <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
+                              {prodDesc}
+                            </p>
+                          )}
+
+                          {countdown && countdown.active && (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold text-amber-900">
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 text-amber-700" />
+                                <span>{tUi('promo_ends_in')}</span>
+                              </span>
+                              <span dir="ltr" className="font-mono tabular-nums text-rose-700">
+                                {countdown.days > 0 ? `${countdown.days}d ` : ''}
+                                {countdown.hours}:{countdown.minutes}:{countdown.seconds}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
+                            <div>
+                              <span
+                                className={`text-lg font-extrabold tabular-nums ${
+                                  pricing.isPromoActive ? 'text-rose-700' : 'text-emerald-900'
+                                }`}
+                              >
+                                {summary.hasRange
+                                  ? `${summary.minPrice} - ${summary.maxPrice}`
+                                  : summary.defaultPrice}{' '}
+                                {settings.currency}
+                              </span>
+                              {pricing.crossedOutPrice !== null &&
+                                pricing.crossedOutPrice > summary.minPrice && (
+                                  <span className="block text-[11px] text-slate-400 line-through tabular-nums">
+                                    {pricing.crossedOutPrice} {settings.currency}
+                                  </span>
+                                )}
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() => {
+                                setMobileAutoPausedUntil(Date.now() + 9000);
+                                onQuickAdd(product);
+                              }}
+                              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:bg-slate-300 text-white text-xs font-extrabold inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0"
+                            >
+                              <ShoppingCart className="w-4 h-4 shrink-0" />
+                              <span>{outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+
+                      {/* Bottom Thumbnail Strip */}
+                      {filteredProducts.length > 1 && (
+                        <div
+                          ref={mobileThumbStripRef}
+                          className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5"
+                        >
+                          {filteredProducts.map((item, idx) => {
+                            const itemSum = getProductPriceSummary(item, nowMs);
+                            const itemTitle = getLocalizedStoreProductName(item, lang);
+                            const active = idx === safeIdx;
+                            return (
+                              <button
+                                key={item.id}
+                                ref={(el) => {
+                                  mobileThumbBtnRefs.current[idx] = el;
+                                }}
+                                type="button"
+                                onClick={() => {
+                                  setMobileAutoPausedUntil(Date.now() + 9000);
+                                  setMobileSlideIdx(idx);
+                                }}
+                                className={`shrink-0 w-36 rounded-xl border p-2 text-start transition-colors cursor-pointer flex items-center gap-2 ${
+                                  active
+                                    ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700/20'
+                                    : 'border-slate-200 bg-white hover:border-slate-300'
+                                }`}
+                              >
+                                <div className="w-11 h-11 rounded-lg bg-slate-50 border border-slate-100 overflow-hidden shrink-0">
+                                  <StoreImage
+                                    src={item.image_url}
+                                    alt={itemTitle}
+                                    aspectClass="aspect-square"
+                                    fitMode="contain"
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[11px] font-extrabold text-slate-900 truncate">
+                                    {itemTitle}
+                                  </div>
+                                  <div className="text-[11px] font-bold text-emerald-800 tabular-nums mt-0.5">
+                                    {itemSum.minPrice} {settings.currency}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredProducts.map((product) => {
+                    const summary = getProductPriceSummary(product, nowMs);
+                    const { pricing } = summary;
+                    const isFav = favorites.includes(product.id);
+                    const outOfStock = product.stock <= 0;
+                    const catLabel =
+                      categoryNameById.get(product.category_id) || tUi('default_category_label');
+                    const prodName = getLocalizedStoreProductName(product, lang);
+
+                    return (
+                      <article
+                        key={product.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-3 flex items-center gap-3 shadow-2xs"
+                      >
+                        <div
+                          onClick={() => onSelectProduct(product)}
+                          className="w-16 h-16 rounded-xl border border-slate-100 bg-slate-50 overflow-hidden shrink-0 cursor-pointer relative"
+                        >
+                          <StoreImage
+                            src={product.image_url}
+                            alt={prodName}
+                            aspectClass="aspect-square"
+                            fitMode="contain"
+                          />
+                          {pricing.isPromoActive && pricing.discountPercent > 0 && (
+                            <span className="absolute bottom-0.5 right-0.5 px-1 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold tabular-nums">
+                              -{pricing.discountPercent}%
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          onClick={() => onSelectProduct(product)}
+                          className="min-w-0 flex-1 cursor-pointer space-y-0.5"
+                        >
+                          <div className="text-[10px] font-bold text-slate-500 truncate">
+                            {catLabel}
+                          </div>
+                          <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                            {prodName}
+                          </h3>
+                          <div className="flex items-baseline gap-1.5">
+                            <span
+                              className={`text-sm font-extrabold tabular-nums ${
+                                pricing.isPromoActive ? 'text-rose-700' : 'text-emerald-900'
+                              }`}
+                            >
+                              {summary.hasRange
+                                ? `${summary.minPrice} - ${summary.maxPrice}`
+                                : summary.defaultPrice}{' '}
+                              {settings.currency}
+                            </span>
+                            {pricing.crossedOutPrice !== null &&
+                              pricing.crossedOutPrice > summary.minPrice && (
+                                <span className="text-[11px] text-slate-400 line-through tabular-nums">
+                                  {pricing.crossedOutPrice}
+                                </span>
+                              )}
+                            {outOfStock && (
+                              <span className="text-[10px] font-extrabold text-rose-700">
+                                · {tUi('out_of_stock')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavorite(product.id)}
+                            aria-label={tUi('favorite_label')}
+                            className={`w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                              isFav
+                                ? 'bg-rose-50 text-rose-600 border-rose-200'
+                                : 'bg-white text-slate-500 border-slate-200 hover:text-rose-600'
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={outOfStock}
+                            onClick={() => onQuickAdd(product)}
+                            aria-label={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
+                            className="w-11 h-11 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:bg-slate-300 text-white flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <ShoppingCart className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Desktop (>= lg): Classic 3-Column Product Grid */}
+            <div className="hidden lg:grid lg:grid-cols-3 gap-6">
+              {filteredProducts.map((product) => {
+                const summary = getProductPriceSummary(product, nowMs);
+                const { pricing } = summary;
+                const isFav = favorites.includes(product.id);
+                const outOfStock = product.stock <= 0;
+                const catLabel =
+                  categoryNameById.get(product.category_id) || tUi('default_category_label');
+                const prodName = getLocalizedStoreProductName(product, lang);
+                const prodDesc = getLocalizedStoreProductDesc(product, lang);
+                const countdown =
+                  pricing.isPromoActive && pricing.showCountdown && pricing.endsAtMs !== null
+                    ? formatCountdownParts(pricing.endsAtMs, nowMs)
+                    : null;
+                const promoBadgeText =
+                  lang === 'th'
+                    ? product.promo_label_th?.trim() || product.promo_label?.trim()
+                    : lang === 'en'
+                    ? product.promo_label_en?.trim() || product.promo_label?.trim()
+                    : product.promo_label?.trim();
+
+                return (
+                  <article
+                    key={product.id}
+                    className="group rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col justify-between shadow-xs hover:border-emerald-300 transition-colors"
+                  >
+                    <div>
+                      <div
+                        onClick={() => onSelectProduct(product)}
+                        className="relative cursor-pointer overflow-hidden border-b border-slate-100 bg-white"
+                      >
+                        <StoreImage
+                          src={product.image_url}
+                          alt={prodName}
+                          aspectClass="aspect-[4/3]"
+                          fitMode="contain"
+                          className="w-full h-full object-contain p-2 group-hover:scale-[1.03] transition-transform duration-300"
+                        />
+
+                        {pricing.isPromoActive && pricing.discountPercent > 0 && (
+                          <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shadow-xs tabular-nums">
+                            -{pricing.discountPercent}%{promoBadgeText ? ` · ${promoBadgeText}` : ''}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(product.id);
+                          }}
+                          aria-label={tUi('favorite_label')}
+                          className={`absolute top-3 left-3 p-2 rounded-xl border backdrop-blur-xs cursor-pointer transition-colors ${
+                            isFav
+                              ? 'bg-rose-50 text-rose-600 border-rose-200'
+                              : 'bg-white/90 text-slate-500 border-slate-200 hover:text-rose-600'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                        </button>
+
+                        {outOfStock && (
+                          <div className="absolute inset-0 bg-slate-950/55 flex items-center justify-center">
+                            <span className="px-3 py-1 rounded-lg bg-white text-slate-900 text-xs font-extrabold">
+                              {tUi('out_of_stock')}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-5 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
+                          <span>{catLabel}</span>
+                          <span className="font-mono tabular-nums">{product.sku}</span>
+                        </div>
+
+                        <h3
+                          onClick={() => onSelectProduct(product)}
+                          className="text-base font-extrabold text-slate-900 hover:text-emerald-800 cursor-pointer line-clamp-1"
+                        >
+                          {prodName}
+                        </h3>
+
+                        <p className="text-xs text-slate-600 leading-relaxed line-clamp-2 min-h-[36px]">
+                          {prodDesc}
+                        </p>
+
+                        {countdown && countdown.active && (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold text-amber-900">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-amber-700" />
+                              <span>{tUi('promo_ends_in')}</span>
+                            </span>
+                            <span dir="ltr" className="font-mono tabular-nums text-rose-700">
+                              {countdown.days > 0 ? `${countdown.days}d ` : ''}
+                              {countdown.hours}:{countdown.minutes}:{countdown.seconds}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-slate-100">
+                      <div>
+                        <div className="flex items-baseline gap-1.5">
+                          <span
+                            className={`text-lg font-extrabold tabular-nums ${
+                              pricing.isPromoActive ? 'text-rose-700' : 'text-emerald-900'
+                            }`}
+                          >
+                            {summary.hasRange
+                              ? `${summary.minPrice} - ${summary.maxPrice}`
+                              : summary.defaultPrice}{' '}
+                            {settings.currency}
+                          </span>
+                        </div>
+                        {pricing.crossedOutPrice !== null && pricing.crossedOutPrice > summary.minPrice && (
+                          <span className="text-[11px] text-slate-400 line-through tabular-nums">
+                            {pricing.crossedOutPrice} {settings.currency}
+                          </span>
+                        )}
+                      </div>
 
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleFavorite(product.id);
-                        }}
-                        aria-label={tUi('favorite_label')}
-                        className={`absolute top-3 left-3 p-2 rounded-xl border backdrop-blur-xs cursor-pointer transition-colors ${
-                          isFav
-                            ? 'bg-rose-50 text-rose-600 border-rose-200'
-                            : 'bg-white/90 text-slate-500 border-slate-200 hover:text-rose-600'
-                        }`}
+                        disabled={outOfStock}
+                        onClick={() => onQuickAdd(product)}
+                        title={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
+                        aria-label={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
+                        className="p-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:bg-slate-300 text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
                       >
-                        <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                        <ShoppingCart className="w-4 h-4" />
                       </button>
-
-                      {outOfStock && (
-                        <div className="absolute inset-0 bg-slate-950/55 flex items-center justify-center">
-                          <span className="px-3 py-1 rounded-lg bg-white text-slate-900 text-xs font-extrabold">
-                            {tUi('out_of_stock')}
-                          </span>
-                        </div>
-                      )}
                     </div>
-
-                    <div className="p-5 space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
-                        <span>{catLabel}</span>
-                        <span className="font-mono tabular-nums">{product.sku}</span>
-                      </div>
-
-                      <h3
-                        onClick={() => onSelectProduct(product)}
-                        className="text-base font-extrabold text-slate-900 hover:text-emerald-800 cursor-pointer line-clamp-1"
-                      >
-                        {prodName}
-                      </h3>
-
-                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-2 min-h-[36px]">
-                        {prodDesc}
-                      </p>
-
-                      {countdown && countdown.active && (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold text-amber-900">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-amber-700" />
-                            <span>{tUi('promo_ends_in')}</span>
-                          </span>
-                          <span dir="ltr" className="font-mono tabular-nums text-rose-700">
-                            {countdown.days > 0 ? `${countdown.days}d ` : ''}
-                            {countdown.hours}:{countdown.minutes}:{countdown.seconds}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-slate-100">
-                    <div>
-                      <div className="flex items-baseline gap-1.5">
-                        <span
-                          className={`text-lg font-extrabold tabular-nums ${
-                            pricing.isPromoActive ? 'text-rose-700' : 'text-emerald-900'
-                          }`}
-                        >
-                          {summary.hasRange
-                            ? `${summary.minPrice} - ${summary.maxPrice}`
-                            : summary.defaultPrice}{' '}
-                          {settings.currency}
-                        </span>
-                      </div>
-                      {pricing.crossedOutPrice !== null && pricing.crossedOutPrice > summary.minPrice && (
-                        <span className="text-[11px] text-slate-400 line-through tabular-nums">
-                          {pricing.crossedOutPrice} {settings.currency}
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={outOfStock}
-                      onClick={() => onQuickAdd(product)}
-                      title={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
-                      aria-label={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
-                      className="p-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:bg-slate-300 text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                    >
-                      <ShoppingCart className="w-4 h-4" />
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                  </article>
+                );
+              })}
+            </div>
+          </>
         )}
       </section>
 

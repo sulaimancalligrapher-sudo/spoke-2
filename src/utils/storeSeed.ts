@@ -315,6 +315,7 @@ export const DEFAULT_STORE_BANNERS: StoreBanner[] = [
     secondary_btn_label_en: 'Training Programs',
     link_url: '#catalog',
     sort_order: 1,
+    is_primary: true,
     is_active: true,
   },
   {

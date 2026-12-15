@@ -108,11 +108,25 @@ export function parseSubscriberDiscount(rawJson?: string): StoreSubscriberDiscou
   return { ...DEFAULT_SUBSCRIBER_DISCOUNT };
 }
 
+export function countSubscriberDiscountOrders(
+  orders: StoreOrder[],
+  subscriberId: string
+): number {
+  const cleanId = normalizeDigits(String(subscriberId || '').trim()).replace(/[^0-9A-Za-z_-]/g, '');
+  if (!cleanId || !Array.isArray(orders)) return 0;
+  return orders.filter((o) => {
+    if (!o || o.status === 'cancelled') return false;
+    const orderSubId = normalizeDigits(String(o.subscriber_id || '').trim()).replace(/[^0-9A-Za-z_-]/g, '');
+    return orderSubId === cleanId && Number(o.subscriber_discount || 0) > 0;
+  }).length;
+}
+
 export function evaluateSubscriberDiscount(
   config: StoreSubscriberDiscountConfig,
   subtotal: number,
   currency: string,
-  isVerifiedSubscriber: boolean
+  isVerifiedSubscriber: boolean,
+  subscriberUsedCount = 0
 ): { valid: boolean; discount: number; message: string } {
   if (!isVerifiedSubscriber) {
     return { valid: false, discount: 0, message: 'يرجى التحقق من رقم المشترك أولاً.' };
@@ -130,8 +144,12 @@ export function evaluateSubscriberDiscount(
       return { valid: false, discount: 0, message: 'انتهت مدة عرض خصم المشتركين.' };
     }
   }
-  if (config.max_uses > 0 && config.used_count >= config.max_uses) {
-    return { valid: false, discount: 0, message: 'تم استنفاد الحد الأقصى لاستخدامات خصم المشتركين.' };
+  if (config.max_uses > 0 && subscriberUsedCount >= config.max_uses) {
+    return {
+      valid: false,
+      discount: 0,
+      message: `لقد استنفدت الحد الأقصى لاستخدام خصم المشتركين المسموح لحسابك (${config.max_uses}).`,
+    };
   }
   if (subtotal < config.min_order) {
     return {
@@ -156,18 +174,57 @@ export function evaluateSubscriberDiscount(
 // Timed Promotional Pricing & Variant Helpers
 // =========================================================================
 
-function parseStartDateMs(raw?: string): number | null {
+function parseScheduleTimestampMs(raw?: string, isEndBoundary = false): number | null {
   const s = String(raw || '').trim();
   if (!s) return null;
-  const parsed = new Date(s.length === 10 ? `${s}T00:00:00` : s).getTime();
+  const localMatch = s.match(
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (localMatch) {
+    const yr = Number(localMatch[1]);
+    const mo = Number(localMatch[2]) - 1;
+    const da = Number(localMatch[3]);
+    const hasTime = localMatch[4] !== undefined && localMatch[5] !== undefined;
+    const hr = hasTime ? Number(localMatch[4]) : isEndBoundary ? 23 : 0;
+    const min = hasTime ? Number(localMatch[5]) : isEndBoundary ? 59 : 0;
+    const sec =
+      localMatch[6] !== undefined ? Number(localMatch[6]) : hasTime ? 0 : isEndBoundary ? 59 : 0;
+    const ms = hasTime ? 0 : isEndBoundary ? 999 : 0;
+    const dt = new Date(yr, mo, da, hr, min, sec, ms);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+  const parsed = new Date(s).getTime();
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function parseEndDateMs(raw?: string): number | null {
+export function normalizeDatetimeLocalValue(raw?: string): string {
   const s = String(raw || '').trim();
-  if (!s) return null;
-  const parsed = new Date(s.length === 10 ? `${s}T23:59:59` : s).getTime();
-  return Number.isNaN(parsed) ? null : parsed;
+  if (!s) return '';
+  const localMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2}))?/);
+  if (localMatch && !/[Z+-]\d*:?\d*$/i.test(s)) {
+    const yr = localMatch[1];
+    const mo = localMatch[2].padStart(2, '0');
+    const da = localMatch[3].padStart(2, '0');
+    const hr = (localMatch[4] || '00').padStart(2, '0');
+    const min = (localMatch[5] || '00').padStart(2, '0');
+    return `${yr}-${mo}-${da}T${hr}:${min}`;
+  }
+  const dt = new Date(s);
+  if (Number.isNaN(dt.getTime())) return '';
+  const yr = dt.getFullYear();
+  const mo = String(dt.getMonth() + 1).padStart(2, '0');
+  const da = String(dt.getDate()).padStart(2, '0');
+  const hr = String(dt.getHours()).padStart(2, '0');
+  const min = String(dt.getMinutes()).padStart(2, '0');
+  return `${yr}-${mo}-${da}T${hr}:${min}`;
+}
+
+function parseStartDateMs(raw?: string): number | null {
+  return parseScheduleTimestampMs(raw, false);
+}
+
+function parseEndDateMs(raw?: string): number | null {
+  return parseScheduleTimestampMs(raw, true);
 }
 
 export interface EffectiveProductPricing {
@@ -461,6 +518,42 @@ export function isBannerCurrentlyActive(banner: StoreBanner, nowMs = Date.now())
   return true;
 }
 
+export function resolveDisplayedStoreBanners(
+  banners: StoreBanner[],
+  nowMs = Date.now()
+): StoreBanner[] {
+  const sorted = [...(banners || [])].sort(
+    (a, b) => (Number(a.sort_order) || 999) - (Number(b.sort_order) || 999)
+  );
+  const hasExplicitPrimary = sorted.some((b) => Boolean(b.is_primary));
+  if (!hasExplicitPrimary) {
+    return sorted.filter((b) => isBannerCurrentlyActive(b, nowMs));
+  }
+
+  const scheduledActive = sorted.filter(
+    (b) =>
+      !b.is_primary &&
+      Boolean((b.starts_at || '').trim() || (b.ends_at || '').trim()) &&
+      isBannerCurrentlyActive(b, nowMs)
+  );
+  const alwaysSecondary = sorted.filter(
+    (b) =>
+      !b.is_primary &&
+      !(b.starts_at || '').trim() &&
+      !(b.ends_at || '').trim() &&
+      isBannerCurrentlyActive(b, nowMs)
+  );
+
+  if (scheduledActive.length > 0) {
+    return [...scheduledActive, ...alwaysSecondary];
+  }
+
+  const activePrimaries = sorted.filter(
+    (b) => Boolean(b.is_primary) && isBannerCurrentlyActive(b, nowMs)
+  );
+  return [...activePrimaries, ...alwaysSecondary];
+}
+
 export function getBannerSlideUrls(banner?: StoreBanner | null): string[] {
   if (!banner) return [DEFAULT_STORE_HERO_IMAGE];
   const list = [
@@ -611,6 +704,7 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
       secondary_btn_label_en: b.secondary_btn_label_en ? String(b.secondary_btn_label_en).trim() : '',
       link_url: String(b.link_url || '#catalog'),
       sort_order: Number(b.sort_order) || idx + 1,
+      is_primary: Boolean(b.is_primary),
       is_active: b.is_active !== false,
     };
   });
@@ -839,6 +933,7 @@ export interface VerifySubscriberResult {
   lineId: string;
   savedCity?: string;
   savedAddress?: string;
+  subscriberUsedCount?: number;
   message: string;
 }
 
@@ -857,11 +952,13 @@ export async function verifyStoreSubscriberInSheets(
       phone: '',
       telegramUsername: '',
       lineId: '',
+      subscriberUsedCount: 0,
       message: 'يرجى إدخال رقم المشترك أولاً.',
     };
   }
 
   const localAddr = getLocalSubscriberAddress(cleanId);
+  const localUsedCount = countSubscriberDiscountOrders(getLocalStoreData().orders, cleanId);
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
   if (url.startsWith('http')) {
     try {
@@ -875,6 +972,10 @@ export async function verifyStoreSubscriberInSheets(
         if (cloudCity || cloudAddr) {
           saveLocalSubscriberAddress(cleanId, cloudCity, cloudAddr);
         }
+        const serverUsedCount =
+          res.data.subscriberUsedCount !== undefined
+            ? Math.max(0, Number(res.data.subscriberUsedCount) || 0)
+            : localUsedCount;
         return {
           found: Boolean(res.data.found),
           valid: Boolean(res.data.valid),
@@ -885,6 +986,7 @@ export async function verifyStoreSubscriberInSheets(
           lineId: String(res.data.lineId || ''),
           savedCity: cloudCity || localAddr?.city || '',
           savedAddress: cloudAddr || localAddr?.address || '',
+          subscriberUsedCount: Math.max(serverUsedCount, localUsedCount),
           message: String(
             res.data.message ||
               (res.data.valid
@@ -913,6 +1015,7 @@ export async function verifyStoreSubscriberInSheets(
         lineId: '',
         savedCity: localAddr?.city || '',
         savedAddress: localAddr?.address || '',
+        subscriberUsedCount: localUsedCount,
         message: disabled
           ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
           : `مرحباً ${matched.name} — تم التحقق من رقمك بنجاح.`,
@@ -928,6 +1031,7 @@ export async function verifyStoreSubscriberInSheets(
     phone: '',
     telegramUsername: '',
     lineId: '',
+    subscriberUsedCount: 0,
     message: 'رقم المشترك غير موجود في سجلات البرامج التدريبية.',
   };
 }
@@ -1033,6 +1137,7 @@ export async function createStoreOrderInSheets(
     coupon_code?: string;
     subscriber_id?: string;
     subscriber_verified?: boolean;
+    subscriber_used_count?: number;
     contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
     notes?: string;
     items: { product_id: string; variant: string; custom_text?: string; qty: number }[];
@@ -1079,9 +1184,13 @@ export async function createStoreOrderInSheets(
     : { valid: false, discount: 0, normalizedCode: '', message: '' };
 
   const subDiscCfg = parseSubscriberDiscount(storeData.settings.subscriber_discount_json);
+  const perSubUsed = Math.max(
+    Number(payload.subscriber_used_count) || 0,
+    countSubscriberDiscountOrders(storeData.orders || [], payload.subscriber_id || '')
+  );
   const subDiscRes =
     payload.subscriber_id && payload.subscriber_verified
-      ? evaluateSubscriberDiscount(subDiscCfg, subtotal, storeData.settings.currency, true)
+      ? evaluateSubscriberDiscount(subDiscCfg, subtotal, storeData.settings.currency, true, perSubUsed)
       : { valid: false, discount: 0, message: '' };
 
   const totalDiscount = Math.min(subtotal, couponRes.discount + subDiscRes.discount);

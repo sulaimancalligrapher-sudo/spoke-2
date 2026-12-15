@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbzC98GjYMXQhwE1LXaXMeWYlgf37L2ZH_DGd4pMChdGhVkaw1Qe_Lg7VUUEYkltgV3zxg/exec';
+  'https://script.google.com/macros/s/AKfycbyZh_Uco65K1d4jmud1d5a5TAULEcAt-2mI2MK3bAM1gIA-dL0TVXpGDZdE4BxNE_jpTg/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -10197,6 +10197,15 @@ function readStoreDataGS(ss, includeAdminOrders) {
     };
   });
 
+  var ssTzGS = ss.getSpreadsheetTimeZone() || "Asia/Bangkok";
+  function fmtStoreScheduleValGS(v) {
+    if (v === undefined || v === null || v === "") return "";
+    if (Object.prototype.toString.call(v) === "[object Date]" && !isNaN(v.getTime())) {
+      return Utilities.formatDate(v, ssTzGS, "yyyy-MM-dd'T'HH:mm");
+    }
+    return String(v).trim();
+  }
+
   var banObjs = storeSheetToObjectsGS(ss.getSheetByName(STORE_BANNERS_SHEET));
   var banners = banObjs.map(function(r, idx) {
     var parsedSlides = [];
@@ -10224,10 +10233,11 @@ function readStoreDataGS(ss, includeAdminOrders) {
       secondary_btn_label_en: String(r.secondary_btn_label_en || ""),
       link_url: String(r.link_url || "#catalog"),
       sort_order: Number(r.sort_order) || (idx + 1),
+      is_primary: storeBoolGS(r.is_primary, false),
       is_active: storeBoolGS(r.is_active, true),
       animate_slides: storeBoolGS(r.animate_slides, false),
-      starts_at: String(r.starts_at || ""),
-      ends_at: String(r.ends_at || "")
+      starts_at: fmtStoreScheduleValGS(r.starts_at),
+      ends_at: fmtStoreScheduleValGS(r.ends_at)
     };
   });
 
@@ -10267,8 +10277,8 @@ function readStoreDataGS(ss, includeAdminOrders) {
       sort_order: Number(r.sort_order) || (idx + 1),
       promo_enabled: storeBoolGS(r.promo_enabled, false),
       promo_price: r.promo_price !== "" && r.promo_price !== null && r.promo_price !== undefined ? Number(r.promo_price) : null,
-      promo_starts_at: String(r.promo_starts_at || ""),
-      promo_ends_at: String(r.promo_ends_at || ""),
+      promo_starts_at: fmtStoreScheduleValGS(r.promo_starts_at),
+      promo_ends_at: fmtStoreScheduleValGS(r.promo_ends_at),
       promo_show_countdown: (r.promo_show_countdown !== undefined && r.promo_show_countdown !== "") ? storeBoolGS(r.promo_show_countdown, true) : true,
       promo_label: String(r.promo_label || ""),
       promo_label_th: String(r.promo_label_th || ""),
@@ -10313,7 +10323,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
       min_order: Number(r.min_order) || 0,
       max_uses: Number(r.max_uses) || 0,
       used_count: Number(r.used_count) || 0,
-      expires_at: String(r.expires_at || ""),
+      expires_at: fmtStoreScheduleValGS(r.expires_at),
       is_active: storeBoolGS(r.is_active, true)
     };
   });
@@ -10406,7 +10416,7 @@ function writeStoreDataGS(ss, storeData) {
       "title_th", "title_en", "subtitle_th", "subtitle_en",
       "slides", "primary_btn_label", "primary_btn_label_th", "primary_btn_label_en",
       "secondary_btn_label", "secondary_btn_label_th", "secondary_btn_label_en",
-      "animate_slides", "starts_at", "ends_at"
+      "animate_slides", "starts_at", "ends_at", "is_primary"
     ];
     var banSheet = ensureStoreSheetGS(ss, STORE_BANNERS_SHEET, banHeaders, "#0f766e");
     if (banSheet.getLastColumn() < banHeaders.length) {
@@ -10423,9 +10433,11 @@ function writeStoreDataGS(ss, storeData) {
           JSON.stringify(Array.isArray(b.slides) ? b.slides : []),
           String(b.primary_btn_label || ""), String(b.primary_btn_label_th || ""), String(b.primary_btn_label_en || ""),
           String(b.secondary_btn_label || ""), String(b.secondary_btn_label_th || ""), String(b.secondary_btn_label_en || ""),
-          b.animate_slides ? "true" : "false", String(b.starts_at || ""), String(b.ends_at || "")
+          b.animate_slides ? "true" : "false", String(b.starts_at || ""), String(b.ends_at || ""),
+          b.is_primary ? "true" : "false"
         ];
       });
+      banSheet.getRange(2, 20, banRows.length, 2).setNumberFormat("@");
       banSheet.getRange(2, 1, banRows.length, banHeaders.length).setValues(banRows);
     }
   }
@@ -10486,6 +10498,7 @@ function writeStoreDataGS(ss, storeData) {
           Number(p.custom_text_fee) || 0
         ];
       });
+      prodSheet.getRange(2, 23, prodRows.length, 2).setNumberFormat("@");
       prodSheet.getRange(2, 1, prodRows.length, prodHeaders.length).setValues(prodRows);
     }
   }
@@ -10523,6 +10536,7 @@ function writeStoreDataGS(ss, storeData) {
           c.is_active === false ? "false" : "true"
         ];
       });
+      coupSheet.getRange(2, 8, coupRows.length, 1).setNumberFormat("@");
       coupSheet.getRange(2, 1, coupRows.length, coupHeaders.length).setValues(coupRows);
     }
   }
@@ -14718,6 +14732,7 @@ function doPost(e) {
       var vLine = "";
       var vSavedCity = "";
       var vSavedAddress = "";
+      var vSubUsedCount = 0;
       if (vFound && vValid) {
         try {
           var subSheetV = getRegistrationSubmissionsSheetGS(ss);
@@ -14757,6 +14772,20 @@ function doPost(e) {
             }
           }
         } catch (addrReadErr) {}
+        try {
+          var ordSheetV = ss.getSheetByName(STORE_ORDERS_SHEET);
+          if (ordSheetV && ordSheetV.getLastRow() >= 2) {
+            var ordRowsV = ordSheetV.getRange(2, 1, ordSheetV.getLastRow() - 1, 20).getValues();
+            for (var ovi = 0; ovi < ordRowsV.length; ovi++) {
+              var oSubId = normRegDigitsGS(ordRowsV[ovi][18]);
+              var oStatus = String(ordRowsV[ovi][15] || "").trim().toLowerCase();
+              var oSubDisc = Number(ordRowsV[ovi][19]) || 0;
+              if (oSubId === vIdRaw && oStatus !== "cancelled" && oSubDisc > 0) {
+                vSubUsedCount++;
+              }
+            }
+          }
+        } catch (ordCntErr) {}
       }
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
@@ -14770,6 +14799,7 @@ function doPost(e) {
         lineId: vLine,
         savedCity: vSavedCity,
         savedAddress: vSavedAddress,
+        subscriberUsedCount: vSubUsedCount,
         message: !vFound
           ? "رقم المشترك غير موجود في سجلات البرامج التدريبية."
           : !vValid

@@ -1063,6 +1063,7 @@ export interface StoreBanner {
   secondary_btn_label_en?: string;
   link_url: string;
   sort_order: number;
+  is_primary?: boolean;
   is_active: boolean;
 }
 

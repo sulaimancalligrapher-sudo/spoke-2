@@ -1213,8 +1213,10 @@ export default function App() {
         const shareParam = (searchParams.get('share') || '').trim().toLowerCase();
         const productParam = (searchParams.get('product') || '').trim();
         if (lowerHash === '#store-orders' || path === '/store-orders') {
+          setIsPortalPreview(true);
           setStoreRouteMode('orders');
         } else if (lowerHash === '#store' || path === '/store' || productParam) {
+          setIsPortalPreview(true);
           setStoreRouteMode('store');
           if (productParam) {
             setStoreInitialProductId(productParam);
@@ -3781,6 +3783,7 @@ export default function App() {
             onClearInitialToast={() => setStoreEntryToast(null)}
             webhookUrl={sheetsConfig.webhookUrl}
             registrants={currentStudent ? [currentStudent] : undefined}
+            activeStudent={currentStudent}
             lang={currentLang}
             onSelectLang={handleSelectLang}
             onBackToPortal={() => {

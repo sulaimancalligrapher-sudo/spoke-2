@@ -9,6 +9,7 @@ import {
   PackageSearch,
   ShieldCheck,
   ShoppingCart,
+  UserCheck,
   X,
 } from 'lucide-react';
 import type {
@@ -21,6 +22,7 @@ import type {
   StudentRegistrant,
 } from '../../types';
 import {
+  fetchStoreDataFromSheets,
   getLocalSavedStoreOrders,
   getLocalStoreCart,
   getLocalStoreFavorites,
@@ -55,6 +57,7 @@ interface StorePortalShellProps {
   onClearInitialToast?: () => void;
   webhookUrl: string;
   registrants?: StudentRegistrant[];
+  activeStudent?: StudentRegistrant | null;
   lang?: SupportedLang;
   onSelectLang?: (lang: SupportedLang) => void;
   onBackToPortal: () => void;
@@ -74,6 +77,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   onClearInitialToast,
   webhookUrl,
   registrants,
+  activeStudent,
   lang,
   onSelectLang,
   onBackToPortal,
@@ -102,11 +106,47 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
   const handledProductIdRef = useRef<string | null>(null);
+  const lastCloudRefreshRef = useRef<number>(0);
+  const onUpdateStoreDataRef = useRef(onUpdateStoreData);
+  onUpdateStoreDataRef.current = onUpdateStoreData;
   const [toastMsg, setToastMsg] = useState<string | null>(initialToast || null);
 
   useEffect(() => {
     setCart(getLocalStoreCart());
   }, []);
+
+  // Auto-sync fresh store catalog, banners & subscriber discount settings when entering Store or returning to tab
+  useEffect(() => {
+    const cleanUrl = (webhookUrl || '').trim();
+    if (!cleanUrl.startsWith('http')) return;
+    let cancelled = false;
+
+    const refreshStoreNow = () => {
+      const now = Date.now();
+      if (now - lastCloudRefreshRef.current < 15000) return;
+      lastCloudRefreshRef.current = now;
+      fetchStoreDataFromSheets(cleanUrl, false)
+        .then((res) => {
+          if (!cancelled && res.success && res.data) {
+            onUpdateStoreDataRef.current(res.data);
+          }
+        })
+        .catch(() => {});
+    };
+
+    refreshStoreNow();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshStoreNow();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [webhookUrl]);
 
   useEffect(() => {
     const cleanTargetId = (initialProductId || '').trim();
@@ -499,6 +539,23 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
         )}
       </header>
 
+      {/* Logged-in Subscriber Identity Bar */}
+      {activeStudent?.id && (
+        <div className="bg-emerald-50/90 border-b border-emerald-200/80 px-4 sm:px-6 py-2">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-extrabold text-emerald-950">
+              <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                {tUi('subscriber_welcome_prefix')} {activeStudent.name} · #{activeStudent.id}
+              </span>
+            </div>
+            <span className="text-[11px] font-bold text-emerald-800">
+              {tUi('subscriber_welcome_verified_note')}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="flex-1">
         {activeView === 'orders' ? (
@@ -598,6 +655,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
         webhookUrl={webhookUrl}
         botUsername={botUsername}
         registrants={registrants}
+        activeStudent={activeStudent}
         lang={activeLang}
         onClose={() => setCartOpen(false)}
         onOpenPrivacy={() => setPrivacyOpen(true)}

@@ -177,6 +177,27 @@ export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
   { key: 'privacy_consent_store', group: 'سلة التسوق وإتمام الطلب', multiline: true },
   { key: 'subscriber_verified_identity', group: 'سلة التسوق وإتمام الطلب' },
 
+  { key: 'mobile_view_slideshow', group: 'الكتالوج والمنتجات' },
+  { key: 'mobile_view_compact', group: 'الكتالوج والمنتجات' },
+  { key: 'subscriber_welcome_prefix', group: 'الشريط العلوي والتنقل' },
+  { key: 'subscriber_welcome_verified_note', group: 'الشريط العلوي والتنقل' },
+
+  // سياسة الخصوصية والشروط
+  { key: 'privacy_modal_title', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_modal_subtitle', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_scope_badge', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_custom_note_heading', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_sec1_heading', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_sec1_body', group: 'سياسة الخصوصية والشروط', multiline: true },
+  { key: 'privacy_sec2_heading', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_sec2_body', group: 'سياسة الخصوصية والشروط', multiline: true },
+  { key: 'privacy_sec3_heading', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_sec3_body', group: 'سياسة الخصوصية والشروط', multiline: true },
+  { key: 'privacy_sec4_heading', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_sec4_body', group: 'سياسة الخصوصية والشروط', multiline: true },
+  { key: 'privacy_sec5_heading', group: 'سياسة الخصوصية والشروط' },
+  { key: 'privacy_sec5_body', group: 'سياسة الخصوصية والشروط', multiline: true },
+
   // تتبع الطلبات
   { key: 'orders_title', group: 'تتبع الطلبات' },
   { key: 'orders_subtitle', group: 'تتبع الطلبات' },
@@ -346,6 +367,86 @@ export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
   privacy_policy_link: { ar: 'سياسة الخصوصية والشروط', th: 'นโยบายความเป็นส่วนตัวและเงื่อนไข', en: 'Privacy Policy & Terms' },
   privacy_consent_store: { ar: 'بإرسال الطلب، أنت توافق على معالجة بيانات التواصل والتوصيل لتنفيذ طلبك فقط وفقاً لـ', th: 'การส่งคำสั่งซื้อถือว่าคุณยินยอมให้ใช้ข้อมูลติดต่อและที่อยู่เพื่อจัดส่งคำสั่งซื้อของคุณเท่านั้น ตาม', en: 'By placing this order, you agree to our use of your contact & shipping details solely to fulfill your order per our' },
   subscriber_verified_identity: { ar: 'مشترك موثق — تُستخدم بيانات اتصالك المسجلة في النظام تلقائياً', th: 'ยืนยันสมาชิกแล้ว — ระบบใช้ข้อมูลติดต่อที่ลงทะเบียนไว้โดยอัตโนมัติ', en: 'Verified subscriber — your registered contact info is applied automatically' },
+
+  mobile_view_slideshow: { ar: 'عرض سلايد شو', th: 'สไลด์โชว์', en: 'Slideshow' },
+  mobile_view_compact: { ar: 'قائمة مضغوطة', th: 'รายการย่อ', en: 'Compact List' },
+  subscriber_welcome_prefix: { ar: 'مرحباً', th: 'ยินดีต้อนรับ', en: 'Welcome' },
+  subscriber_welcome_verified_note: {
+    ar: 'تم ربط حسابك وتفعيل مزايا المشتركين تلقائياً',
+    th: 'เชื่อมต่อบัญชีสมาชิกและเปิดใช้สิทธิพิเศษอัตโนมัติแล้ว',
+    en: 'Account linked — subscriber benefits apply automatically',
+  },
+
+  privacy_modal_title: {
+    ar: 'سياسة الخصوصية وحماية البيانات الشخصية والشروط',
+    th: 'นโยบายความเป็นส่วนตัว การคุ้มครองข้อมูล (PDPA) และเงื่อนไขบริการ',
+    en: 'Privacy Policy (PDPA) & Service Terms',
+  },
+  privacy_modal_subtitle: {
+    ar: 'متوافقة مع قانون حماية البيانات الشخصية التايلاندي (PDPA) ومعايير حماية المستهلك',
+    th: 'สอดคล้องกับ พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล (PDPA) และมาตรฐาน สคบ. แห่งประเทศไทย',
+    en: 'Compliant with Thailand Personal Data Protection Act (PDPA) & consumer protection standards',
+  },
+  privacy_scope_badge: {
+    ar: 'تشمل المتجر الإلكتروني وبرامج التدريب معاً',
+    th: 'ครอบคลุมทั้งร้านค้าออนไลน์และหลักสูตรฝึกอบรม',
+    en: 'Covers both the Online Store & Training Programs',
+  },
+  privacy_custom_note_heading: {
+    ar: 'ملاحظات إضافية من الإدارة:',
+    th: 'ประกาศเพิ่มเติมจากผู้ดูแลระบบ:',
+    en: 'Additional Notice from Administration:',
+  },
+  privacy_sec1_heading: {
+    ar: '1. البيانات التي نجمعها والغرض منها',
+    th: '1. ข้อมูลที่จัดเก็บและวัตถุประสงค์การใช้งาน',
+    en: '1. Information We Collect & Purpose',
+  },
+  privacy_sec1_body: {
+    ar: 'في المتجر الإلكتروني: نجمع الاسم، رقم الجوال، قنوات التواصل (LINE / تيليغرام / واتساب / فيسبوك)، المدينة وعنوان الشحن فقط لتجهيز الطلبات وتوصيلها والتواصل معك حول حالة الطلب أو خدمة ما بعد البيع.\nفي البرامج التدريبية: نجمع بيانات استمارة التسجيل، معلومات التواصل، والتدريبات والملفات الصوتية أو الخطية المرسلة من المشترك فقط لغرض القبول في البرامج، المتابعة التعليمية، وتقديم التصحيح والملاحظات.',
+    th: 'สำหรับร้านค้าออนไลน์: เราจัดเก็บชื่อ เบอร์โทรศัพท์ ช่องทางติดต่อ (LINE / Telegram / WhatsApp / Facebook) เมืองและที่อยู่จัดส่ง เพื่อดำเนินการจัดเตรียมสินค้า จัดส่ง และประสานงานคำสั่งซื้อเท่านั้น\nสำหรับหลักสูตรฝึกอบรม: เราจัดเก็บข้อมูลใบสมัคร ช่องทางติดต่อ รวมถึงผลงานเขียนและไฟล์เสียงฝึกปฏิบัติ เพื่อใช้ในการพิจารณาสมัครเรียน ติดตามผลการเรียน และตรวจแก้คำตอบให้ผู้เรียนเท่านั้น',
+    en: 'Online Store: We collect your name, phone number, contact channels (LINE / Telegram / WhatsApp / Facebook), delivery city, and shipping address strictly to process, ship, and support your orders.\nTraining Programs: We collect enrollment application details, contact handles, and submitted writing/audio practice solely for program admission, instructor feedback, and study progress.',
+  },
+  privacy_sec2_heading: {
+    ar: '2. سرية البيانات وعدم مشاركتها',
+    th: '2. การรักษาความลับและการไม่เปิดเผยข้อมูล',
+    en: '2. Data Confidentiality & Third Parties',
+  },
+  privacy_sec2_body: {
+    ar: 'تُحفظ بيانات المشتركين والعملاء في سجلات النظام المعتمدة ولا يتم بيعها أو مشاركتها أو تأجيرها لأي جهة خارجية لأغراض تسويقية أو إعلانية. تُستخدم أرقام الهواتف أو العناوين فقط مع شركة الشحن عند تسليم طلبك الفعلي.',
+    th: 'ข้อมูลทั้งหมดถูกเก็บรักษาอย่างปลอดภัย ไม่มีการจำหน่าย แลกเปลี่ยน หรือส่งต่อให้บุคคลภายนอกเพื่อการตลาด ข้อมูลที่อยู่และเบอร์โทรจะใช้ร่วมกับผู้ให้บริการขนส่งเฉพาะเท่าที่จำเป็นสำหรับการจัดส่งพัสดุของคุณ',
+    en: 'Your personal records are never sold, rented, or shared with outside marketers. Delivery address and phone details are used only as required to coordinate parcel delivery with couriers.',
+  },
+  privacy_sec3_heading: {
+    ar: '3. حفظ العناوين وتفضيلات المتصفح',
+    th: '3. การบันทึกที่อยู่และข้อมูลอำนวยความสะดวก',
+    en: '3. Saved Address & Browser Convenience',
+  },
+  privacy_sec3_body: {
+    ar: 'لتسهيل إعادة الطلب لاحقاً، قد يحفظ النظام عنوان التوصيل للمشترك الموثق في سجله السحابي، كما يحفظ بيانات آخر طلب للزائر محلياً على متصفحه مع إمكانية تعديلها أو مسحها في أي وقت بضطة زر.',
+    th: 'เพื่อความสะดวกในการสั่งซื้อครั้งถัดไป ระบบอาจบันทึกที่อยู่จัดส่งของสมาชิกที่ยืนยันตัวตนแล้ว รวมถึงบันทึกข้อมูลผู้สั่งซื้อชั่วคราวบนเบราว์เซอร์ของคุณ ซึ่งคุณสามารถแก้ไขหรือลบออกได้ทุกเมื่อ',
+    en: 'For faster repeat checkout, verified subscribers can reuse their saved delivery address while guest details are stored locally in your own browser and can be edited or cleared at any time.',
+  },
+  privacy_sec4_heading: {
+    ar: '4. الاستبدال، التلف، وسياسة الخدمة',
+    th: '4. เงื่อนไขการเปลี่ยนคืนและสินค้าสั่งทำพิเศษ',
+    en: '4. Replacements & Custom Personalization Terms',
+  },
+  privacy_sec4_body: {
+    ar: 'في حال وصول منتج تالف أو مختلف عن الطلب، نلتزم بالاستبدال أو التعويض العادل خلال 7 أيام من تاريخ الاستلام بعد التواصل مع الإدارة وإرسال صورة واضحة. المنتجات المخصصة حسب الطلب (التي تحتوي على كتابة اسم أو عبارة خاصة) غير قابلة للإرجاع إلا في حال وجود عيب مصنعي أو خطأ في التنفيذ.',
+    th: 'หากสินค้าเสียหายระหว่างขนส่งหรือไม่ตรงตามคำสั่งซื้อ กรุณาติดต่อแอดมินพร้อมภาพถ่ายภายใน 7 วันหลังได้รับสินค้าเพื่อเปลี่ยนใหม่ สำหรับสินค้าสั่งทำพิเศษ (เช่น สลักชื่อหรือข้อความเฉพาะบุคคล) ขอสงวนสิทธิ์งดรับคืน ยกเว้นกรณีเกิดความผิดพลาดจากการผลิต',
+    en: 'If an item arrives damaged or incorrect, contact support with clear photos within 7 days of delivery for a fair replacement. Custom-personalized items (with requested names or custom text) are final sale unless defective or crafted inaccurately.',
+  },
+  privacy_sec5_heading: {
+    ar: '5. حقوقك (الاطلاع، التصحيح، الحذف)',
+    th: '5. สิทธิของเจ้าของข้อมูล (PDPA)',
+    en: '5. Your Data Rights',
+  },
+  privacy_sec5_body: {
+    ar: 'يحق لك في أي وقت طلب الاطلاع على بياناتك المسجلة لدينا أو تعديلها أو حذفها أو سحب موافقتك على التواصل عبر مراسلة الإدارة مباشرة عبر قنوات الدعم الرسمية في تيليغرام أو لاين (LINE).',
+    th: 'คุณมีสิทธิขอดู แก้ไข หรือขอให้ลบข้อมูลส่วนบุคคลของคุณ รวมถึงถอนความยินยอมได้ตลอดเวลาโดยติดต่อทีมงานผ่านช่องทาง Telegram หรือ LINE อย่างเป็นทางการ',
+    en: 'You may request access, correction, or deletion of your personal data at any time by contacting administration via our official Telegram or LINE support channels.',
+  },
 
   orders_title: { ar: 'تتبع الطلبات وطلباتي', th: 'ติดตามคำสั่งซื้อและรายการของฉัน', en: 'Track Orders & My Orders' },
   orders_subtitle: { ar: 'استعلم عن حالة طلبك مباشرة من قاعدة البيانات عبر رقم الطلب ورقم الجوال.', th: 'ตรวจสอบสถานะคำสั่งซื้อจากฐานข้อมูลโดยตรงด้วยรหัสคำสั่งซื้อและเบอร์โทรศัพท์', en: 'Check your order status directly using your Order ID and mobile number.' },
