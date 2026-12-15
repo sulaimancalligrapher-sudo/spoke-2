@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycby8YypXXaJFxExNoWiNNbRrJHbPxovPcNDu31LOqpcHjPTcsAX6HgZCpvmKDzGOT7K3NQ/exec';
+  'https://script.google.com/macros/s/AKfycbzC98GjYMXQhwE1LXaXMeWYlgf37L2ZH_DGd4pMChdGhVkaw1Qe_Lg7VUUEYkltgV3zxg/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -10119,6 +10119,7 @@ var STORE_CITIES_SHEET = "متجر_المدن_والشحن";
 var STORE_COUPONS_SHEET = "متجر_الكوبونات";
 var STORE_ORDERS_SHEET = "متجر_الطلبات";
 var STORE_ORDER_ITEMS_SHEET = "متجر_تفاصيل_الطلبات";
+var STORE_SUBSCRIBER_ADDR_SHEET = "عناوين_المشتركين";
 
 function ensureStoreSheetGS(ss, name, headers, bgHex) {
   var sheet = ss.getSheetByName(name);
@@ -10223,7 +10224,10 @@ function readStoreDataGS(ss, includeAdminOrders) {
       secondary_btn_label_en: String(r.secondary_btn_label_en || ""),
       link_url: String(r.link_url || "#catalog"),
       sort_order: Number(r.sort_order) || (idx + 1),
-      is_active: storeBoolGS(r.is_active, true)
+      is_active: storeBoolGS(r.is_active, true),
+      animate_slides: storeBoolGS(r.animate_slides, false),
+      starts_at: String(r.starts_at || ""),
+      ends_at: String(r.ends_at || "")
     };
   });
 
@@ -10257,6 +10261,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
       compare_at_price: r.compare_at_price !== "" && r.compare_at_price !== null && r.compare_at_price !== undefined ? Number(r.compare_at_price) : null,
       stock: Number(r.stock) || 0,
       image_url: String(r.image_url || "").trim(),
+      video_url: String(r.video_url || "").trim(),
       gallery_urls: gal,
       variants: vars,
       sort_order: Number(r.sort_order) || (idx + 1),
@@ -10268,6 +10273,13 @@ function readStoreDataGS(ss, includeAdminOrders) {
       promo_label: String(r.promo_label || ""),
       promo_label_th: String(r.promo_label_th || ""),
       promo_label_en: String(r.promo_label_en || ""),
+      custom_text_enabled: storeBoolGS(r.custom_text_enabled, false),
+      custom_text_label: String(r.custom_text_label || ""),
+      custom_text_label_th: String(r.custom_text_label_th || ""),
+      custom_text_label_en: String(r.custom_text_label_en || ""),
+      custom_text_required: storeBoolGS(r.custom_text_required, false),
+      custom_text_max_length: Number(r.custom_text_max_length) || 60,
+      custom_text_fee: Number(r.custom_text_fee) || 0,
       is_featured: storeBoolGS(r.is_featured, false),
       show_on_home: (r.show_on_home !== undefined && r.show_on_home !== "") ? storeBoolGS(r.show_on_home, false) : (idx < 3),
       is_active: storeBoolGS(r.is_active, true),
@@ -10393,7 +10405,8 @@ function writeStoreDataGS(ss, storeData) {
       "id", "title", "subtitle", "image_url", "link_url", "sort_order", "is_active",
       "title_th", "title_en", "subtitle_th", "subtitle_en",
       "slides", "primary_btn_label", "primary_btn_label_th", "primary_btn_label_en",
-      "secondary_btn_label", "secondary_btn_label_th", "secondary_btn_label_en"
+      "secondary_btn_label", "secondary_btn_label_th", "secondary_btn_label_en",
+      "animate_slides", "starts_at", "ends_at"
     ];
     var banSheet = ensureStoreSheetGS(ss, STORE_BANNERS_SHEET, banHeaders, "#0f766e");
     if (banSheet.getLastColumn() < banHeaders.length) {
@@ -10409,7 +10422,8 @@ function writeStoreDataGS(ss, storeData) {
           String(b.subtitle_th || ""), String(b.subtitle_en || ""),
           JSON.stringify(Array.isArray(b.slides) ? b.slides : []),
           String(b.primary_btn_label || ""), String(b.primary_btn_label_th || ""), String(b.primary_btn_label_en || ""),
-          String(b.secondary_btn_label || ""), String(b.secondary_btn_label_th || ""), String(b.secondary_btn_label_en || "")
+          String(b.secondary_btn_label || ""), String(b.secondary_btn_label_th || ""), String(b.secondary_btn_label_en || ""),
+          b.animate_slides ? "true" : "false", String(b.starts_at || ""), String(b.ends_at || "")
         ];
       });
       banSheet.getRange(2, 1, banRows.length, banHeaders.length).setValues(banRows);
@@ -10422,7 +10436,9 @@ function writeStoreDataGS(ss, storeData) {
       "image_url", "gallery_urls", "variants", "is_featured", "show_on_home", "is_active", "created_at",
       "name_th", "name_en", "description_th", "description_en",
       "sort_order", "promo_enabled", "promo_price", "promo_starts_at", "promo_ends_at",
-      "promo_show_countdown", "promo_label", "promo_label_th", "promo_label_en"
+      "promo_show_countdown", "promo_label", "promo_label_th", "promo_label_en",
+      "video_url", "custom_text_enabled", "custom_text_label", "custom_text_label_th",
+      "custom_text_label_en", "custom_text_required", "custom_text_max_length", "custom_text_fee"
     ];
     var prodSheet = ensureStoreSheetGS(ss, STORE_PRODUCTS_SHEET, prodHeaders, "#115e59");
     if (prodSheet.getLastColumn() < prodHeaders.length) {
@@ -10459,7 +10475,15 @@ function writeStoreDataGS(ss, storeData) {
           p.promo_show_countdown === false ? "false" : "true",
           String(p.promo_label || ""),
           String(p.promo_label_th || ""),
-          String(p.promo_label_en || "")
+          String(p.promo_label_en || ""),
+          String(p.video_url || ""),
+          p.custom_text_enabled ? "true" : "false",
+          String(p.custom_text_label || ""),
+          String(p.custom_text_label_th || ""),
+          String(p.custom_text_label_en || ""),
+          p.custom_text_required ? "true" : "false",
+          Number(p.custom_text_max_length) || 60,
+          Number(p.custom_text_fee) || 0
         ];
       });
       prodSheet.getRange(2, 1, prodRows.length, prodHeaders.length).setValues(prodRows);
@@ -14692,6 +14716,8 @@ function doPost(e) {
       var vPhone = "";
       var vTg = "";
       var vLine = "";
+      var vSavedCity = "";
+      var vSavedAddress = "";
       if (vFound && vValid) {
         try {
           var subSheetV = getRegistrationSubmissionsSheetGS(ss);
@@ -14718,6 +14744,19 @@ function doPost(e) {
             }
           }
         } catch (se) {}
+        try {
+          var addrSheetV = ss.getSheetByName(STORE_SUBSCRIBER_ADDR_SHEET);
+          if (addrSheetV && addrSheetV.getLastRow() >= 2) {
+            var addrRowsV = addrSheetV.getRange(2, 1, addrSheetV.getLastRow() - 1, 4).getValues();
+            for (var aiV = addrRowsV.length - 1; aiV >= 0; aiV--) {
+              if (normRegDigitsGS(addrRowsV[aiV][0]) === vIdRaw) {
+                vSavedCity = String(addrRowsV[aiV][1] || "").trim();
+                vSavedAddress = String(addrRowsV[aiV][2] || "").trim();
+                break;
+              }
+            }
+          }
+        } catch (addrReadErr) {}
       }
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
@@ -14729,6 +14768,8 @@ function doPost(e) {
         phone: vPhone,
         telegramUsername: vTg,
         lineId: vLine,
+        savedCity: vSavedCity,
+        savedAddress: vSavedAddress,
         message: !vFound
           ? "رقم المشترك غير موجود في سجلات البرامج التدريبية."
           : !vValid
@@ -14852,13 +14893,38 @@ function doPost(e) {
       } catch (ordFmtErr) {}
 
       var itemRowsO = finalOrder.items.map(function(it) {
+        var variantWithCustom = (it.variant || "") + (it.custom_text ? (" | نص: " + it.custom_text) : "");
         return [
           finalOrder.id, finalOrder.created_at, it.product_id || "", it.sku || "",
-          it.name || "", it.variant || "", Number(it.qty) || 1, Number(it.unit_price) || 0, Number(it.line_total) || 0
+          it.name || "", variantWithCustom, Number(it.qty) || 1, Number(it.unit_price) || 0, Number(it.line_total) || 0
         ];
       });
       if (itemRowsO.length > 0) {
         ordItemsSheet.getRange(ordItemsSheet.getLastRow() + 1, 1, itemRowsO.length, 9).setValues(itemRowsO);
+      }
+
+      if (finalOrder.subscriber_id && (finalOrder.customer_city || finalOrder.customer_address)) {
+        try {
+          var subAddrSheet = ensureStoreSheetGS(ss, STORE_SUBSCRIBER_ADDR_SHEET, ["subscriber_id", "city", "address", "updated_at"], "#0f766e");
+          var addrNowIso = new Date().toISOString();
+          var foundAddrRow = -1;
+          if (subAddrSheet.getLastRow() >= 2) {
+            var curAddrRows = subAddrSheet.getRange(2, 1, subAddrSheet.getLastRow() - 1, 1).getValues();
+            for (var ari = 0; ari < curAddrRows.length; ari++) {
+              if (normRegDigitsGS(curAddrRows[ari][0]) === finalOrder.subscriber_id) {
+                foundAddrRow = ari + 2;
+                break;
+              }
+            }
+          }
+          if (foundAddrRow > 0) {
+            subAddrSheet.getRange(foundAddrRow, 1, 1, 4).setValues([[finalOrder.subscriber_id, finalOrder.customer_city, finalOrder.customer_address, addrNowIso]]);
+            subAddrSheet.getRange(foundAddrRow, 1).setNumberFormat("@");
+          } else {
+            subAddrSheet.appendRow([finalOrder.subscriber_id, finalOrder.customer_city, finalOrder.customer_address, addrNowIso]);
+            subAddrSheet.getRange(subAddrSheet.getLastRow(), 1).setNumberFormat("@");
+          }
+        } catch (subAddrErr) {}
       }
 
       var tgNotifiedOrder = false;
@@ -14868,7 +14934,7 @@ function doPost(e) {
         var itemsLines = [];
         for (var k = 0; k < finalOrder.items.length; k++) {
           var oi2 = finalOrder.items[k];
-          itemsLines.push("• " + oi2.name + (oi2.variant ? " (" + oi2.variant + ")" : "") + " × " + oi2.qty + " = " + oi2.line_total + " " + curCode);
+          itemsLines.push("• " + oi2.name + (oi2.variant ? " (" + oi2.variant + ")" : "") + (oi2.custom_text ? (" [نص: " + oi2.custom_text + "]") : "") + " × " + oi2.qty + " = " + oi2.line_total + " " + curCode);
         }
         var chParts = [];
         if (contactChannelsObj.line) chParts.push("LINE: " + contactChannelsObj.line);

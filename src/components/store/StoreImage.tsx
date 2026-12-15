@@ -8,6 +8,7 @@ interface StoreImageProps {
   aspectClass?: string;
   className?: string;
   fitMode?: 'cover' | 'contain';
+  preserveAnimation?: boolean;
 }
 
 export const StoreImage: React.FC<StoreImageProps> = ({
@@ -16,8 +17,9 @@ export const StoreImage: React.FC<StoreImageProps> = ({
   aspectClass = 'aspect-[4/3]',
   className,
   fitMode = 'cover',
+  preserveAnimation = false,
 }) => {
-  const resolved = resolveStoreImageUrl(src);
+  const resolved = resolveStoreImageUrl(src, preserveAnimation);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -30,7 +32,7 @@ export const StoreImage: React.FC<StoreImageProps> = ({
       ? 'w-full h-full object-contain p-2 transition-transform duration-300'
       : 'w-full h-full object-cover');
 
-  const wrapperBg = fitMode === 'contain' ? 'bg-white' : 'bg-slate-100';
+  const wrapperBg = fitMode === 'contain' ? 'bg-slate-50' : 'bg-slate-100';
 
   return (
     <div className={`relative overflow-hidden ${wrapperBg} ${aspectClass}`}>
@@ -41,7 +43,7 @@ export const StoreImage: React.FC<StoreImageProps> = ({
           width={800}
           height={600}
           referrerPolicy="no-referrer"
-          loading="lazy"
+          loading={preserveAnimation ? 'eager' : 'lazy'}
           onError={() => setFailed(true)}
           className={imgClass}
         />

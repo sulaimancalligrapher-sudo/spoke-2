@@ -27,6 +27,7 @@ import {
   PlayCircle,
   MessageCircle,
   Layers,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   PortalContentItem,
@@ -76,6 +77,7 @@ import {
 import { StoreImage } from './store/StoreImage';
 import { ProductModal } from './store/ProductModal';
 import { StoreProgramModal } from './store/StoreProgramModal';
+import { PrivacyPolicyModal } from './store/PrivacyPolicyModal';
 
 interface PublicPortalViewProps {
   portalData: PortalPublicData;
@@ -230,6 +232,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
   const [selectedHomeProduct, setSelectedHomeProduct] = useState<StoreProduct | null>(null);
   const [selectedHomeProgram, setSelectedHomeProgram] = useState<PortalContentItem | null>(null);
   const [activeProgramFilterId, setActiveProgramFilterId] = useState<string>('all');
+  const [privacyOpen, setPrivacyOpen] = useState(false);
 
   const pauseMobileRotation = () => {
     mobilePauseUntilRef.current = Date.now() + 9000;
@@ -293,19 +296,29 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
     });
   };
 
-  const addToCartAndOpenStore = (product: StoreProduct, variantLabel?: string, qty = 1) => {
+  const addToCartAndOpenStore = (
+    product: StoreProduct,
+    variantLabel?: string,
+    qty = 1,
+    customText?: string
+  ) => {
     if (product.stock <= 0) return;
+    const cleanCustom = String(customText || '').trim();
+    if (product.custom_text_enabled && product.custom_text_required && !cleanCustom) {
+      setSelectedHomeProduct(product);
+      return;
+    }
     const chosenVariant =
       variantLabel ||
       (product.variants && product.variants.length > 0 ? product.variants[0].label : '');
-    const key = `${product.id}::${chosenVariant}`;
+    const key = `${product.id}::${chosenVariant}::${cleanCustom}`;
     const existingCart = getLocalStoreCart();
     const existing = existingCart.find((x) => x.key === key);
     const nextCart = existing
       ? existingCart.map((x) =>
           x.key === key ? { ...x, qty: Math.min(product.stock, x.qty + qty) } : x
         )
-      : [...existingCart, { key, product, variant: chosenVariant, qty }];
+      : [...existingCart, { key, product, variant: chosenVariant, qty, custom_text: cleanCustom || undefined }];
     saveLocalStoreCart(nextCart);
     setCartCount(nextCart.reduce((sum, entry) => sum + entry.qty, 0));
     setSelectedHomeProduct(null);
@@ -1980,36 +1993,55 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
       {/* Main Content */}
       <main className="flex-1">{orderedSections.map((sec) => renderSection(sec.key))}</main>
 
-      {/* Clean Icon-Only Social Channels Footer */}
-      {footerSocialChannels.length > 0 && (
-        <footer className="border-t border-slate-200 bg-white py-5 px-4 sm:px-6">
-          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-center gap-2.5">
-            {footerSocialChannels.map((ch) => {
-              const safeHref = sanitizeExternalUrl(ch.url);
-              if (!safeHref) return null;
-              return (
-                <a
-                  key={ch.id}
-                  href={safeHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={ch.appName}
-                  aria-label={ch.appName}
-                  className={`w-10 h-10 rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 ${getSocialButtonStyle(
-                    ch.iconKey
-                  )}`}
-                >
-                  <BrandSocialSvg
-                    iconKey={ch.iconKey}
-                    iconUrl={ch.iconUrl}
-                    label={ch.appName}
-                  />
-                </a>
-              );
-            })}
-          </div>
-        </footer>
-      )}
+      {/* Footer: Social Channels + PDPA Privacy Policy */}
+      <footer className="border-t border-slate-200 bg-white py-6 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+          {footerSocialChannels.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {footerSocialChannels.map((ch) => {
+                const safeHref = sanitizeExternalUrl(ch.url);
+                if (!safeHref) return null;
+                return (
+                  <a
+                    key={ch.id}
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={ch.appName}
+                    aria-label={ch.appName}
+                    className={`w-10 h-10 rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 ${getSocialButtonStyle(
+                      ch.iconKey
+                    )}`}
+                  >
+                    <BrandSocialSvg
+                      iconKey={ch.iconKey}
+                      iconUrl={ch.iconUrl}
+                      label={ch.appName}
+                    />
+                  </a>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="text-xs font-bold text-slate-600">{academyName}</div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setPrivacyOpen(true)}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+            <span>
+              {currentLang === 'th'
+                ? 'นโยบายความเป็นส่วนตัว (PDPA) และเงื่อนไขบริการ'
+                : currentLang === 'en'
+                ? 'Privacy Policy (PDPA) & Terms'
+                : 'سياسة الخصوصية والشروط (PDPA)'}
+            </span>
+          </button>
+        </div>
+      </footer>
 
       {/* Gallery Multi-Image Lightbox Modal */}
       {lightboxState && (() => {
@@ -2189,7 +2221,9 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           isFavorite={favorites.includes(selectedHomeProduct.id)}
           onToggleFavorite={handleToggleFavorite}
           onClose={() => setSelectedHomeProduct(null)}
-          onAddToCart={(prod, variant, qty) => addToCartAndOpenStore(prod, variant, qty)}
+          onAddToCart={(prod, variant, qty, customText) =>
+            addToCartAndOpenStore(prod, variant, qty, customText)
+          }
         />
       )}
 
@@ -2218,6 +2252,16 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           onClose={() => setSelectedHomeProgram(null)}
         />
       )}
+
+      {/* Privacy Policy Modal (Training Portal + Store unified PDPA policy) */}
+      <PrivacyPolicyModal
+        open={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        lang={currentLang}
+        context="portal"
+        storeSettings={storeData?.settings}
+        brandName={academyName}
+      />
     </div>
   );
 };

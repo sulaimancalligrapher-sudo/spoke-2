@@ -196,7 +196,10 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  // Hero & Feature Cards state
+  // Hero Banners & Feature Cards state
+  const [selectedBannerId, setSelectedBannerId] = useState<string>(
+    () => storeData.banners[0]?.id || ''
+  );
   const [heroSlideInput, setHeroSlideInput] = useState('');
   const [translatingHero, setTranslatingHero] = useState(false);
   const [newFeatTitle, setNewFeatTitle] = useState('');
@@ -228,12 +231,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [newColorBgHex, setNewColorBgHex] = useState('#dcfce7');
   const [newColorAccentHex, setNewColorAccentHex] = useState('#166534');
 
-  // Catalog (Category & Banner forms)
+  // Catalog (Category form)
   const [catName, setCatName] = useState('');
   const [catImage, setCatImage] = useState('');
-  const [banTitle, setBanTitle] = useState('');
-  const [banSubtitle, setBanSubtitle] = useState('');
-  const [banImage, setBanImage] = useState('');
 
   // Marketing (Coupon & City forms)
   const [coupCode, setCoupCode] = useState('');
@@ -415,9 +415,18 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     });
   }, [storeData.orders, orderStatusFilter, orderVisibilityFilter]);
 
+  const sortedBanners = useMemo(
+    () =>
+      [...storeData.banners].sort(
+        (a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999)
+      ),
+    [storeData.banners]
+  );
+
   const heroBanner = useMemo<StoreBanner>(() => {
     return (
-      storeData.banners[0] || {
+      sortedBanners.find((b) => b.id === selectedBannerId) ||
+      sortedBanners[0] || {
         id: 'ban_main',
         title: 'متجر الخط العربي والأدوات التراثية',
         subtitle: 'أقلام قصب طبيعية وأوراق مقهرة أصلية لشغفك بالخط',
@@ -426,9 +435,12 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         link_url: '#catalog',
         sort_order: 1,
         is_active: true,
+        animate_slides: false,
+        starts_at: '',
+        ends_at: '',
       }
     );
-  }, [storeData.banners]);
+  }, [sortedBanners, selectedBannerId]);
 
   const heroSlides = useMemo(() => getBannerSlideUrls(heroBanner), [heroBanner]);
 
@@ -598,8 +610,56 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     const exists = storeData.banners.some((b) => b.id === base.id);
     const nextBanners = exists
       ? storeData.banners.map((b) => (b.id === base.id ? nextHero : b))
-      : [nextHero, ...storeData.banners];
+      : [...storeData.banners, nextHero];
     onUpdateStoreData({ ...storeData, banners: nextBanners });
+  };
+
+  const handleAddBannerCard = () => {
+    const newId = `ban_${Date.now().toString().slice(-6)}`;
+    const newBan: StoreBanner = {
+      id: newId,
+      title: `عرض أو بطاقة جديدة #${sortedBanners.length + 1}`,
+      subtitle: '',
+      image_url: '',
+      slides: [],
+      link_url: '#catalog',
+      sort_order: sortedBanners.length + 1,
+      is_active: true,
+      animate_slides: false,
+      starts_at: '',
+      ends_at: '',
+    };
+    onUpdateStoreData({
+      ...storeData,
+      banners: [...storeData.banners, newBan],
+    });
+    setSelectedBannerId(newId);
+    setHeroSlideInput('');
+  };
+
+  const handleDeleteBannerCard = (bannerId: string) => {
+    const remaining = storeData.banners.filter((b) => b.id !== bannerId);
+    onUpdateStoreData({
+      ...storeData,
+      banners: remaining.map((b, i) => ({ ...b, sort_order: i + 1 })),
+    });
+    if (selectedBannerId === bannerId) {
+      setSelectedBannerId(remaining[0]?.id || '');
+    }
+  };
+
+  const handleMoveBannerCard = (bannerId: string, dir: -1 | 1) => {
+    const ordered = [...sortedBanners];
+    const idx = ordered.findIndex((b) => b.id === bannerId);
+    const swapIdx = idx + dir;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.length) return;
+    const tmp = ordered[idx];
+    ordered[idx] = ordered[swapIdx];
+    ordered[swapIdx] = tmp;
+    onUpdateStoreData({
+      ...storeData,
+      banners: ordered.map((b, i) => ({ ...b, sort_order: i + 1 })),
+    });
   };
 
   const updateFeatureCards = (nextCards: StoreFeatureCard[]) => {
@@ -625,14 +685,12 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   };
 
   const handleAutoTranslateHeroAndFeatures = async () => {
+    const targetBanners = storeData.banners.length > 0 ? storeData.banners : [heroBanner];
     const batch: { id: string; text: string }[] = [];
-    if (heroBanner.title?.trim()) batch.push({ id: 'hero::title', text: heroBanner.title.trim() });
-    if (heroBanner.subtitle?.trim())
-      batch.push({ id: 'hero::sub', text: heroBanner.subtitle.trim() });
-    if (heroBanner.primary_btn_label?.trim())
-      batch.push({ id: 'hero::btn1', text: heroBanner.primary_btn_label.trim() });
-    if (heroBanner.secondary_btn_label?.trim())
-      batch.push({ id: 'hero::btn2', text: heroBanner.secondary_btn_label.trim() });
+    targetBanners.forEach((b) => {
+      if (b.title?.trim()) batch.push({ id: `ban::${b.id}::title`, text: b.title.trim() });
+      if (b.subtitle?.trim()) batch.push({ id: `ban::${b.id}::sub`, text: b.subtitle.trim() });
+    });
     featureCards.forEach((fc) => {
       if (fc.title?.trim()) batch.push({ id: `fc::${fc.id}::title`, text: fc.title.trim() });
       if (fc.description?.trim())
@@ -642,21 +700,13 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     setTranslatingHero(true);
     try {
       const res = await translateBatchWithAI(batch, geminiApiKey);
-      const nextHero: StoreBanner = {
-        ...heroBanner,
-        title_th: res['hero::title']?.th || heroBanner.title_th,
-        title_en: res['hero::title']?.en || heroBanner.title_en,
-        subtitle_th: res['hero::sub']?.th || heroBanner.subtitle_th,
-        subtitle_en: res['hero::sub']?.en || heroBanner.subtitle_en,
-        primary_btn_label_th: res['hero::btn1']?.th || heroBanner.primary_btn_label_th,
-        primary_btn_label_en: res['hero::btn1']?.en || heroBanner.primary_btn_label_en,
-        secondary_btn_label_th: res['hero::btn2']?.th || heroBanner.secondary_btn_label_th,
-        secondary_btn_label_en: res['hero::btn2']?.en || heroBanner.secondary_btn_label_en,
-      };
-      const exists = storeData.banners.some((b) => b.id === heroBanner.id);
-      const nextBanners = exists
-        ? storeData.banners.map((b) => (b.id === heroBanner.id ? nextHero : b))
-        : [nextHero, ...storeData.banners];
+      const nextBanners = targetBanners.map((b) => ({
+        ...b,
+        title_th: res[`ban::${b.id}::title`]?.th || b.title_th,
+        title_en: res[`ban::${b.id}::title`]?.en || b.title_en,
+        subtitle_th: res[`ban::${b.id}::sub`]?.th || b.subtitle_th,
+        subtitle_en: res[`ban::${b.id}::sub`]?.en || b.subtitle_en,
+      }));
       const nextCards = featureCards.map((fc) => ({
         ...fc,
         title_th: res[`fc::${fc.id}::title`]?.th || fc.title_th,
@@ -675,7 +725,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
       onUpdateStoreData(nextStore);
       setBanner({
         success: true,
-        text: 'تمت ترجمة البطاقة الرئيسية وبطاقات المميزات للتايلاندية والإنجليزية بنجاح!',
+        text: 'تمت ترجمة جميع بطاقات العرض وبطاقات المميزات للتايلاندية والإنجليزية بنجاح!',
       });
     } finally {
       setTranslatingHero(false);
@@ -1104,11 +1154,11 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
   const tabs: { id: StoreAdminTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'overview', label: 'نظرة عامة', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
-    { id: 'hero', label: 'البطاقة الرئيسية والمميزات', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+    { id: 'hero', label: 'بطاقات العرض والمميزات', icon: <ImageIcon className="w-3.5 h-3.5" />, badge: sortedBanners.length },
     { id: 'products', label: 'المنتجات والمخزون', icon: <ShoppingCart className="w-3.5 h-3.5" />, badge: storeData.products.length },
     { id: 'programMarketing', label: 'إدارة البرامج والتسويق', icon: <GraduationCap className="w-3.5 h-3.5" />, badge: portalPrograms.length },
     { id: 'orders', label: 'الطلبات', icon: <Package className="w-3.5 h-3.5" />, badge: pendingOrdersCount || undefined },
-    { id: 'catalog', label: 'الأقسام والبانرات', icon: <FolderTree className="w-3.5 h-3.5" /> },
+    { id: 'catalog', label: 'الأقسام', icon: <FolderTree className="w-3.5 h-3.5" />, badge: storeData.categories.length },
     { id: 'marketing', label: 'الكوبونات والتوصيل', icon: <Tag className="w-3.5 h-3.5" /> },
     { id: 'settings', label: 'إعدادات المتجر', icon: <SettingsIcon className="w-3.5 h-3.5" /> },
     { id: 'translations', label: '🌐 الترجمة', icon: <Languages className="w-3.5 h-3.5" />, badge: missingStoreTrCount || undefined },
@@ -1319,21 +1369,29 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         </div>
       )}
 
-      {/* TAB 1B: HERO SLIDESHOW & DYNAMIC FEATURE CARDS */}
+      {/* TAB 1B: MULTI-CARD SCHEDULED BANNERS & DYNAMIC FEATURE CARDS */}
       {tab === 'hero' && (
         <div className="space-y-5">
-          {/* Hero Slideshow & Copy Card */}
+          {/* Scheduled Banner Cards Manager */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-extrabold text-slate-900">
-                  البطاقة الرئيسية للمتجر والسلايد شو (متجر_البانرات)
+                  بطاقات العرض والسلايد شو المجدولة (متجر_البانرات)
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  تحكم في صور العرض المتعدد، النصوص والأزرار بثلاث لغات (العربية والتايلاندية والإنجليزية).
+                  أضف بطاقة واحدة أو أكثر بصور متعددة أو صور GIF متحركة، مع عنوان ووصف وتواريخ ظهور واختفاء تلقائية (بدون أزرار).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAddBannerCard}
+                  className="px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة بطاقة عرض</span>
+                </button>
                 <button
                   type="button"
                   disabled={translatingHero}
@@ -1345,7 +1403,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   ) : (
                     <Sparkles className="w-3.5 h-3.5" />
                   )}
-                  <span>ترجمة البطاقة والمميزات بالذكاء الاصطناعي</span>
+                  <span>ترجمة البطاقات والمميزات بالذكاء الاصطناعي</span>
                 </button>
                 <button
                   type="button"
@@ -1359,17 +1417,143 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               </div>
             </div>
 
+            {/* Cards List Selector */}
+            {sortedBanners.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {sortedBanners.map((b, bIdx) => {
+                  const isSel = b.id === heroBanner.id;
+                  const hasSched = Boolean(b.starts_at?.trim() || b.ends_at?.trim());
+                  return (
+                    <div
+                      key={b.id}
+                      onClick={() => setSelectedBannerId(b.id)}
+                      className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                        isSel
+                          ? 'bg-emerald-50/70 border-emerald-600 ring-1 ring-emerald-500/30'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900 truncate">
+                          #{bIdx + 1} · {b.title || 'بطاقة بدون عنوان'}
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
+                          <span className={b.is_active === false ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>
+                            {b.is_active === false ? 'مخفية' : hasSched ? 'مجدولة' : 'ظاهرة'}
+                          </span>
+                          {b.animate_slides && <span className="text-indigo-700 font-bold">GIF متحرك</span>}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          disabled={bIdx === 0}
+                          onClick={() => handleMoveBannerCard(b.id, -1)}
+                          className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
+                          title="تحريك للأعلى"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bIdx === sortedBanners.length - 1}
+                          onClick={() => handleMoveBannerCard(b.id, 1)}
+                          className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
+                          title="تحريك للأسفل"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBannerCard(b.id)}
+                          className="p-1 rounded text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          title="حذف البطاقة"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Schedule & Visibility Controls for Selected Card */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={heroBanner.is_active !== false}
+                    onChange={(e) => updateHeroBanner({ is_active: e.target.checked })}
+                    className="h-4 w-4 rounded accent-emerald-700"
+                  />
+                  <span>إظهار هذه البطاقة في المتجر</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold text-indigo-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(heroBanner.animate_slides)}
+                    onChange={(e) => updateHeroBanner({ animate_slides: e.target.checked })}
+                    className="h-4 w-4 rounded accent-indigo-600"
+                  />
+                  <span>صور متحركة (GIF / WebP) — عرض بالحركة والسرعة الأصلية</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    تاريخ الظهور التلقائي (اختياري — اتركه فارغاً للظهور الفوري)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    dir="ltr"
+                    value={
+                      heroBanner.starts_at
+                        ? heroBanner.starts_at.length === 10
+                          ? `${heroBanner.starts_at}T00:00`
+                          : heroBanner.starts_at.slice(0, 16)
+                        : ''
+                    }
+                    onChange={(e) => updateHeroBanner({ starts_at: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    تاريخ الاختفاء التلقائي (اختياري — اتركه فارغاً للاستمرار)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    dir="ltr"
+                    value={
+                      heroBanner.ends_at
+                        ? heroBanner.ends_at.length === 10
+                          ? `${heroBanner.ends_at}T23:59`
+                          : heroBanner.ends_at.slice(0, 16)
+                        : ''
+                    }
+                    onChange={(e) => updateHeroBanner({ ends_at: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
             {/* Slideshow Multi-Image Manager */}
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
               <label className="block text-xs font-extrabold text-slate-800">
-                صور السلايد شو للبطاقة الرئيسية ({heroSlides.length} صور)
+                صور السلايد شو للبطاقة المحددة ({heroSlides.length} صور) — تُعرض كاملة بدون قص أو تمديد
               </label>
               <div className="flex gap-2">
                 <input
                   dir="ltr"
                   value={heroSlideInput}
                   onChange={(e) => setHeroSlideInput(e.target.value)}
-                  placeholder="أضف رابط صورة جديدة للسلايد شو (رابط مباشر أو Google Drive)..."
+                  placeholder="أضف رابط صورة ثابتة أو متحركة (GIF) أو رابط Google Drive..."
                   className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
                 />
                 <button
@@ -1394,7 +1578,13 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       key={`${url}-${idx}`}
                       className="rounded-xl border border-slate-200 bg-white overflow-hidden space-y-1.5 p-1.5"
                     >
-                      <StoreImage src={url} alt={`Slide ${idx + 1}`} aspectClass="aspect-[16/10]" />
+                      <StoreImage
+                        src={url}
+                        alt={`Slide ${idx + 1}`}
+                        aspectClass="aspect-[16/10]"
+                        fitMode="contain"
+                        preserveAnimation={Boolean(heroBanner.animate_slides)}
+                      />
                       <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-slate-600 px-1">
                         <span>#{idx + 1}</span>
                         <div className="flex items-center gap-1">
@@ -1444,7 +1634,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               )}
             </div>
 
-            {/* Hero Copy & Button Labels (AR/TH/EN) */}
+            {/* Banner Title & Description (AR/TH/EN — No CTA buttons) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">العنوان الرئيسي (AR)</label>
@@ -1474,16 +1664,18 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف الفرعي (AR)</label>
-                <input
+                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف (AR)</label>
+                <textarea
+                  rows={2}
                   value={heroBanner.subtitle || ''}
                   onChange={(e) => updateHeroBanner({ subtitle: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف الفرعي (TH)</label>
-                <input
+                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف (TH)</label>
+                <textarea
+                  rows={2}
                   dir="ltr"
                   value={heroBanner.subtitle_th || ''}
                   onChange={(e) => updateHeroBanner({ subtitle_th: e.target.value })}
@@ -1491,67 +1683,12 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف الفرعي (EN)</label>
-                <input
+                <label className="mb-1 block text-xs font-bold text-slate-700">الوصف (EN)</label>
+                <textarea
+                  rows={2}
                   dir="ltr"
                   value={heroBanner.subtitle_en || ''}
                   onChange={(e) => updateHeroBanner({ subtitle_en: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">نص الزر الأساسي (AR)</label>
-                <input
-                  value={heroBanner.primary_btn_label || ''}
-                  onChange={(e) => updateHeroBanner({ primary_btn_label: e.target.value })}
-                  placeholder="تصفح الأدوات والمنتجات"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الأساسي (TH)</label>
-                <input
-                  dir="ltr"
-                  value={heroBanner.primary_btn_label_th || ''}
-                  onChange={(e) => updateHeroBanner({ primary_btn_label_th: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الأساسي (EN)</label>
-                <input
-                  dir="ltr"
-                  value={heroBanner.primary_btn_label_en || ''}
-                  onChange={(e) => updateHeroBanner({ primary_btn_label_en: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">نص الزر الثانوي (AR)</label>
-                <input
-                  value={heroBanner.secondary_btn_label || ''}
-                  onChange={(e) => updateHeroBanner({ secondary_btn_label: e.target.value })}
-                  placeholder="البرامج التدريبية"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الثانوي (TH)</label>
-                <input
-                  dir="ltr"
-                  value={heroBanner.secondary_btn_label_th || ''}
-                  onChange={(e) => updateHeroBanner({ secondary_btn_label_th: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">الزر الثانوي (EN)</label>
-                <input
-                  dir="ltr"
-                  value={heroBanner.secondary_btn_label_en || ''}
-                  onChange={(e) => updateHeroBanner({ secondary_btn_label_en: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
                 />
               </div>
@@ -3036,11 +3173,18 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
                         <div className="space-y-1 text-xs">
                           {o.items.map((it, idx) => (
-                            <div key={idx} className="flex justify-between text-slate-700">
-                              <span>
-                                {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
-                              </span>
-                              <span className="font-bold tabular-nums">
+                            <div key={idx} className="flex justify-between gap-2 text-slate-700">
+                              <div>
+                                <span>
+                                  {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                                </span>
+                                {it.custom_text && (
+                                  <span className="block text-[11px] font-bold text-amber-800">
+                                    النص المخصص: {it.custom_text}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-bold tabular-nums shrink-0">
                                 {it.line_total} {currency}
                               </span>
                             </div>
@@ -3074,9 +3218,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         </div>
       )}
 
-      {/* TAB 5: CATEGORIES & BANNERS */}
+      {/* TAB 5: CATEGORIES ONLY (Banners consolidated into Tab 1B) */}
       {tab === 'catalog' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="space-y-5">
           {/* Categories */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
             <h4 className="text-sm font-extrabold text-slate-900">الأقسام (متجر_الأقسام)</h4>
@@ -3126,7 +3270,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 <span>إضافة قسم</span>
               </button>
             </div>
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {storeData.categories.map((cat) => {
                 const countInCat = storeData.products.filter(
                   (p) => p.category_id === cat.id
@@ -3159,103 +3303,6 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   </div>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Banners */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
-            <h4 className="text-sm font-extrabold text-slate-900">البانرات الترويجية (متجر_البانرات)</h4>
-            <div className="space-y-2">
-              <input
-                value={banTitle}
-                onChange={(e) => setBanTitle(e.target.value)}
-                placeholder="عنوان البانر الرئيسي"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-              />
-              <input
-                value={banSubtitle}
-                onChange={(e) => setBanSubtitle(e.target.value)}
-                placeholder="النص الفرعي للبانر"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-              />
-              <div className="flex gap-2">
-                <input
-                  dir="ltr"
-                  value={banImage}
-                  onChange={(e) => setBanImage(e.target.value)}
-                  placeholder="رابط الصورة (اختياري)"
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!banTitle.trim()) return;
-                    const newBan: StoreBanner = {
-                      id: `ban_${Date.now().toString().slice(-5)}`,
-                      title: banTitle.trim(),
-                      subtitle: banSubtitle.trim(),
-                      image_url: banImage.trim(),
-                      link_url: '#catalog',
-                      sort_order: storeData.banners.length + 1,
-                      is_active: true,
-                    };
-                    const nextStore = { ...storeData, banners: [newBan, ...storeData.banners] };
-                    onUpdateStoreData(nextStore);
-                    setBanTitle('');
-                    setBanSubtitle('');
-                    setBanImage('');
-                    await handleSaveStore(nextStore);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>إضافة بانر</span>
-                </button>
-              </div>
-            </div>
-            <div className="space-y-2">
-              {storeData.banners.map((ban) => (
-                <div key={ban.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-900 truncate">{ban.title}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{ban.subtitle}</div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const nextStore = {
-                          ...storeData,
-                          banners: storeData.banners.map((b) =>
-                            b.id === ban.id ? { ...b, is_active: !b.is_active } : b
-                          ),
-                        };
-                        onUpdateStoreData(nextStore);
-                        await handleSaveStore(nextStore);
-                      }}
-                      className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
-                        ban.is_active ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {ban.is_active ? 'مفعّل' : 'معطّل'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const nextStore = {
-                          ...storeData,
-                          banners: storeData.banners.filter((b) => b.id !== ban.id),
-                        };
-                        onUpdateStoreData(nextStore);
-                        await handleSaveStore(nextStore);
-                      }}
-                      className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         </div>
@@ -3794,6 +3841,66 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
               />
               <span>إظهار أيقونة المتجر (عربة التسوق) وقسم المنتجات المختارة في الصفحة العامة</span>
             </label>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div>
+              <h4 className="text-xs font-extrabold text-slate-900">
+                ملاحظات إضافية لسياسة الخصوصية والشروط (اختياري)
+              </h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                النصوص الأساسية المتوافقة مع قانون PDPA وحماية المستهلك مدمجة تلقائياً في المتجر وبوابة البرامج. يمكنك إضافة بنود خاصة بك هنا (مثل أرقام الحسابات البنكية أو شروط شحن خاصة).
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">ملاحظة إضافية (AR)</label>
+                <textarea
+                  rows={2}
+                  value={storeData.settings.privacy_policy_text || ''}
+                  onChange={(e) =>
+                    onUpdateStoreData({
+                      ...storeData,
+                      settings: { ...storeData.settings, privacy_policy_text: e.target.value },
+                    })
+                  }
+                  placeholder="اختياري..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">ملاحظة إضافية (TH)</label>
+                <textarea
+                  rows={2}
+                  dir="ltr"
+                  value={storeData.settings.privacy_policy_text_th || ''}
+                  onChange={(e) =>
+                    onUpdateStoreData({
+                      ...storeData,
+                      settings: { ...storeData.settings, privacy_policy_text_th: e.target.value },
+                    })
+                  }
+                  placeholder="เพิ่มเติม..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">ملاحظة إضافية (EN)</label>
+                <textarea
+                  rows={2}
+                  dir="ltr"
+                  value={storeData.settings.privacy_policy_text_en || ''}
+                  onChange={(e) =>
+                    onUpdateStoreData({
+                      ...storeData,
+                      settings: { ...storeData.settings, privacy_policy_text_en: e.target.value },
+                    })
+                  }
+                  placeholder="Optional extra terms..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
+                />
+              </div>
+            </div>
           </div>
 
           <div>

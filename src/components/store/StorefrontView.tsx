@@ -22,15 +22,18 @@ import {
 import type {
   PortalContentItem,
   PortalSettingsConfig,
+  StoreBanner,
   StoreFeatureCardIcon,
   StoreProduct,
   StorePublicData,
+  StoreSettings,
   StoreTrainingFormat,
 } from '../../types';
 import {
   formatCountdownParts,
   getBannerSlideUrls,
   getProductPriceSummary,
+  isBannerCurrentlyActive,
   parseStoreFeatureCards,
   resolveEffectiveProductPricing,
 } from '../../utils/storeSheets';
@@ -46,8 +49,6 @@ import {
   resolveProgramCardVisuals,
 } from '../../utils/portalSheets';
 import {
-  getLocalizedStoreBannerPrimaryBtn,
-  getLocalizedStoreBannerSecondaryBtn,
   getLocalizedStoreBannerSubtitle,
   getLocalizedStoreBannerTitle,
   getLocalizedStoreCategoryName,
@@ -84,6 +85,108 @@ const FEATURE_ICON_MAP: Record<StoreFeatureCardIcon, { icon: React.ReactNode; to
   globe: { icon: <Globe className="w-4 h-4" />, tone: 'bg-cyan-50 text-cyan-800' },
 };
 
+const HeroBannerCard: React.FC<{
+  banner: StoreBanner;
+  settings: StoreSettings;
+  storeDisplayName: string;
+  tagSuffix: string;
+  lang: SupportedLang;
+  isPrimaryHeading: boolean;
+}> = ({ banner, storeDisplayName, tagSuffix, lang, isPrimaryHeading }) => {
+  const slideUrls = useMemo(() => getBannerSlideUrls(banner), [banner]);
+  const [slideIdx, setSlideIdx] = useState(0);
+
+  useEffect(() => {
+    setSlideIdx(0);
+  }, [banner.id, slideUrls.length]);
+
+  useEffect(() => {
+    if (slideUrls.length <= 1) return;
+    const id = window.setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % slideUrls.length);
+    }, 5500);
+    return () => window.clearInterval(id);
+  }, [slideUrls.length]);
+
+  const currentImg = slideUrls[slideIdx % Math.max(1, slideUrls.length)] || '';
+  const bannerTitle = getLocalizedStoreBannerTitle(banner, lang);
+  const bannerSubtitle = getLocalizedStoreBannerSubtitle(banner, lang);
+
+  return (
+    <div className="relative overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
+      <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
+        <div className="lg:col-span-6 p-7 sm:p-10 space-y-3.5">
+          <p className="text-xs font-extrabold uppercase tracking-wide text-amber-700">
+            {storeDisplayName} · {tagSuffix}
+          </p>
+          {isPrimaryHeading ? (
+            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 font-amiri leading-snug">
+              {bannerTitle}
+            </h1>
+          ) : (
+            <h2 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900 font-amiri leading-snug">
+              {bannerTitle}
+            </h2>
+          )}
+          {bannerSubtitle && (
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
+              {bannerSubtitle}
+            </p>
+          )}
+        </div>
+
+        {/* Clean Slideshow Column (Fit Contain + Optional Animated GIF Pass-Through) */}
+        <div className="lg:col-span-6 h-full relative group bg-slate-50 border-t lg:border-t-0 lg:border-s border-slate-100">
+          <StoreImage
+            src={currentImg}
+            alt={bannerTitle || storeDisplayName}
+            aspectClass="aspect-[16/10] lg:aspect-[16/11]"
+            fitMode="contain"
+            preserveAnimation={Boolean(banner.animate_slides)}
+          />
+          {slideUrls.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setSlideIdx((prev) => (prev - 1 + slideUrls.length) % slideUrls.length)
+                }
+                aria-label="Previous slide"
+                className="absolute top-1/2 -translate-y-1/2 left-3 w-9 h-9 rounded-xl bg-white/90 hover:bg-white text-slate-900 shadow-md flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSlideIdx((prev) => (prev + 1) % slideUrls.length)}
+                aria-label="Next slide"
+                className="absolute top-1/2 -translate-y-1/2 right-3 w-9 h-9 rounded-xl bg-white/90 hover:bg-white text-slate-900 shadow-md flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-1.5">
+                {slideUrls.map((_, sIdx) => (
+                  <button
+                    key={sIdx}
+                    type="button"
+                    onClick={() => setSlideIdx(sIdx)}
+                    aria-label={`Slide ${sIdx + 1}`}
+                    className={`h-2 rounded-full transition-all cursor-pointer ${
+                      sIdx === slideIdx
+                        ? 'w-6 bg-emerald-800 shadow'
+                        : 'w-2 bg-slate-400/70 hover:bg-slate-600'
+                    }`}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const StorefrontView: React.FC<StorefrontViewProps> = ({
   storeData,
   portalPrograms,
@@ -107,31 +210,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc' | 'favorites'>(
-    'featured'
-  );
+  const [sortBy, setSortBy] = useState<
+    'featured' | 'promos' | 'price_asc' | 'price_desc' | 'favorites'
+  >('featured');
   const [activeProgramTabId, setActiveProgramTabId] = useState<string>('all');
-  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const activeBanner = useMemo(
-    () => banners.find((b) => b.is_active) || banners[0],
-    [banners]
+  const activeBanners = useMemo(
+    () =>
+      banners
+        .filter((b) => isBannerCurrentlyActive(b, nowMs))
+        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)),
+    [banners, nowMs]
   );
-
-  const heroSlideUrls = useMemo(() => getBannerSlideUrls(activeBanner), [activeBanner]);
-
-  useEffect(() => {
-    setHeroSlideIdx(0);
-  }, [activeBanner?.id, heroSlideUrls.length]);
-
-  useEffect(() => {
-    if (heroSlideUrls.length <= 1) return;
-    const id = window.setInterval(() => {
-      setHeroSlideIdx((prev) => (prev + 1) % heroSlideUrls.length);
-    }, 5500);
-    return () => window.clearInterval(id);
-  }, [heroSlideUrls.length]);
 
   const hasTimedPromoWithCountdown = useMemo(
     () =>
@@ -162,12 +253,22 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     [categories]
   );
 
+  const activePromoCount = useMemo(
+    () =>
+      products.filter((p) => p.is_active && resolveEffectiveProductPricing(p, nowMs).isPromoActive)
+        .length,
+    [products, nowMs]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = products.filter((p) => {
       if (!p.is_active) return false;
       if (activeCategory !== 'all' && p.category_id !== activeCategory) return false;
       if (sortBy === 'favorites' && !favorites.includes(p.id)) return false;
+      if (sortBy === 'promos' && !resolveEffectiveProductPricing(p, nowMs).isPromoActive) {
+        return false;
+      }
       if (q) {
         const hay = [
           p.name,
@@ -227,96 +328,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   }, [categories, lang]);
 
   const storeDisplayName = getLocalizedStoreSetting(settings, 'store_name', lang);
-  const currentHeroImg = heroSlideUrls[heroSlideIdx % Math.max(1, heroSlideUrls.length)] || '';
 
   return (
     <div className="space-y-12 pb-16">
-      {/* Hero Banner & Dynamic Feature Cards */}
-      {activeBanner && (
-        <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-6 sm:pt-8">
-          <div className="relative overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
-            <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-              <div className="lg:col-span-6 p-7 sm:p-10 space-y-4">
-                <p className="text-xs font-extrabold uppercase tracking-wide text-amber-700">
-                  {storeDisplayName} · {tUi('hero_tag_suffix')}
-                </p>
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 font-amiri leading-snug">
-                  {getLocalizedStoreBannerTitle(activeBanner, lang)}
-                </h1>
-                <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-                  {getLocalizedStoreBannerSubtitle(activeBanner, lang)}
-                </p>
-                <div className="flex flex-wrap gap-3 pt-2">
-                  <a
-                    href="#store-catalog"
-                    className="px-6 py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-colors"
-                  >
-                    <Sparkles className="w-4 h-4 text-amber-300" />
-                    <span>{getLocalizedStoreBannerPrimaryBtn(activeBanner, settings, lang)}</span>
-                  </a>
-                  {storePrograms.length > 0 && (
-                    <a
-                      href="#store-programs"
-                      className="px-5 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-colors"
-                    >
-                      <GraduationCap className="w-4 h-4 text-emerald-800" />
-                      <span>
-                        {getLocalizedStoreBannerSecondaryBtn(activeBanner, settings, lang)} ({storePrograms.length})
-                      </span>
-                    </a>
-                  )}
-                </div>
-              </div>
-
-              {/* Slideshow Column */}
-              <div className="lg:col-span-6 h-full relative group">
-                <StoreImage
-                  src={currentHeroImg}
-                  alt={getLocalizedStoreBannerTitle(activeBanner, lang)}
-                  aspectClass="aspect-[16/10] lg:aspect-[16/11]"
-                />
-                {heroSlideUrls.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setHeroSlideIdx((prev) => (prev - 1 + heroSlideUrls.length) % heroSlideUrls.length)
-                      }
-                      aria-label="Previous slide"
-                      className="absolute top-1/2 -translate-y-1/2 left-3 w-9 h-9 rounded-xl bg-white/85 hover:bg-white text-slate-900 shadow-md flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHeroSlideIdx((prev) => (prev + 1) % heroSlideUrls.length)}
-                      aria-label="Next slide"
-                      className="absolute top-1/2 -translate-y-1/2 right-3 w-9 h-9 rounded-xl bg-white/85 hover:bg-white text-slate-900 shadow-md flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                    <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-1.5">
-                      {heroSlideUrls.map((_, sIdx) => (
-                        <button
-                          key={sIdx}
-                          type="button"
-                          onClick={() => setHeroSlideIdx(sIdx)}
-                          aria-label={`Slide ${sIdx + 1}`}
-                          className={`h-2 rounded-full transition-all cursor-pointer ${
-                            sIdx === heroSlideIdx ? 'w-6 bg-white shadow' : 'w-2 bg-white/60 hover:bg-white/90'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+      {/* Scheduled Multi-Card Banners & Dynamic Feature Cards */}
+      {(activeBanners.length > 0 || activeFeatureCards.length > 0) && (
+        <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-6 sm:pt-8 space-y-5">
+          {activeBanners.map((ban, idx) => (
+            <HeroBannerCard
+              key={ban.id}
+              banner={ban}
+              settings={settings}
+              storeDisplayName={storeDisplayName}
+              tagSuffix={tUi('hero_tag_suffix')}
+              lang={lang}
+              isPrimaryHeading={idx === 0}
+            />
+          ))}
 
           {/* Dynamic Service Feature Cards */}
           {activeFeatureCards.length > 0 && (
-            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {activeFeatureCards.map((fc) => {
                 const iconMeta = FEATURE_ICON_MAP[fc.icon] || FEATURE_ICON_MAP.sparkles;
                 const fcTitle =
@@ -388,6 +420,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
               >
                 <option value="featured">{tUi('sort_featured')}</option>
+                <option value="promos">
+                  {tUi('sort_promos')} ({activePromoCount})
+                </option>
                 <option value="price_asc">{tUi('sort_price_asc')}</option>
                 <option value="price_desc">{tUi('sort_price_desc')}</option>
                 <option value="favorites">

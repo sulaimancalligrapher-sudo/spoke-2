@@ -958,6 +958,7 @@ export interface StoreProductVariantOption {
   label_th?: string;
   label_en?: string;
   price?: number | null;
+  image_url?: string;
 }
 
 export interface StoreSettings {
@@ -984,6 +985,9 @@ export interface StoreSettings {
   ui_translations_json?: string;
   feature_cards_json?: string;
   subscriber_discount_json?: string;
+  privacy_policy_text?: string;
+  privacy_policy_text_th?: string;
+  privacy_policy_text_en?: string;
   notify_telegram_on_order: boolean;
   show_in_public_portal?: boolean;
 }
@@ -1014,7 +1018,15 @@ export interface StoreProduct {
   stock: number;
   image_url: string;
   gallery_urls: string[];
+  video_url?: string;
   variants: StoreProductVariantOption[];
+  custom_text_enabled?: boolean;
+  custom_text_label?: string;
+  custom_text_label_th?: string;
+  custom_text_label_en?: string;
+  custom_text_required?: boolean;
+  custom_text_max_length?: number;
+  custom_text_fee?: number;
   sort_order?: number;
   promo_enabled?: boolean;
   promo_price?: number | null;
@@ -1040,6 +1052,9 @@ export interface StoreBanner {
   subtitle_en?: string;
   image_url: string;
   slides?: string[];
+  animate_slides?: boolean;
+  starts_at?: string;
+  ends_at?: string;
   primary_btn_label?: string;
   primary_btn_label_th?: string;
   primary_btn_label_en?: string;
@@ -1081,6 +1096,8 @@ export interface StoreOrderItem {
   name: string;
   sku: string;
   variant: string;
+  custom_text?: string;
+  custom_fee?: number;
   qty: number;
   unit_price: number;
   line_total: number;
@@ -1114,6 +1131,7 @@ export interface StoreCartEntry {
   key: string;
   product: StoreProduct;
   variant: string;
+  custom_text?: string;
   qty: number;
 }
 

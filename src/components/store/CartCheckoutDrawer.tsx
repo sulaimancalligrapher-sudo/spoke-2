@@ -3,9 +3,12 @@ import {
   BadgeCheck,
   CheckCircle2,
   Loader2,
+  MapPin,
   MessageCircle,
   Minus,
+  PenLine,
   Plus,
+  ShieldCheck,
   ShoppingCart,
   Tag,
   Trash2,
@@ -22,12 +25,15 @@ import type {
 } from '../../types';
 import {
   buildLineContactUrl,
+  clearLocalStoreGuestProfile,
   createStoreOrderInSheets,
   evaluateStoreCoupon,
   evaluateSubscriberDiscount,
+  getLocalStoreGuestProfile,
   parseProductVariants,
   parseSubscriberDiscount,
-  resolveVariantUnitPrice,
+  resolveCartEntryUnitPrice,
+  saveLocalStoreGuestProfile,
   verifyStoreSubscriberInSheets,
 } from '../../utils/storeSheets';
 import { normalizeDigits } from '../../utils/googleSheets';
@@ -50,6 +56,7 @@ interface CartCheckoutDrawerProps {
   registrants?: StudentRegistrant[];
   lang?: SupportedLang;
   onClose: () => void;
+  onOpenPrivacy?: () => void;
   onUpdateQty: (key: string, qty: number) => void;
   onRemoveItem: (key: string) => void;
   onClearCart: () => void;
@@ -125,6 +132,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   registrants,
   lang = 'ar',
   onClose,
+  onOpenPrivacy,
   onUpdateQty,
   onRemoveItem,
   onClearCart,
@@ -147,24 +155,33 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   // Mandatory contact channels (multi-select + value input)
   const [selectedChannels, setSelectedChannels] = useState<StoreOrderContactChannelType[]>(['line']);
-  const [channelValues, setChannelValues] = useState<Partial<Record<StoreOrderContactChannelType, string>>>(
-    {}
-  );
+  const [channelValues, setChannelValues] = useState<
+    Partial<Record<StoreOrderContactChannelType, string>>
+  >({});
+
+  // Guest profile prefill tracking
+  const [guestPrefilled, setGuestPrefilled] = useState(false);
 
   // Coupon state
   const [couponInput, setCouponInput] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(
+    null
+  );
   const [couponMessage, setCouponMessage] = useState('');
 
-  // Subscriber verification state
+  // Subscriber verification + saved address state
   const [subscriberIdInput, setSubscriberIdInput] = useState('');
   const [verifyingSubscriber, setVerifyingSubscriber] = useState(false);
+  const [proceedBusy, setProceedBusy] = useState(false);
+  const [useCustomAddress, setUseCustomAddress] = useState(true);
   const [verifiedSubscriber, setVerifiedSubscriber] = useState<{
     id: string;
     name: string;
     phone: string;
     telegramUsername: string;
     lineId: string;
+    savedCity: string;
+    savedAddress: string;
     valid: boolean;
     message: string;
   } | null>(null);
@@ -179,6 +196,25 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       setCustomerCity(activeCities[0].name);
     }
   }, [activeCities, customerCity]);
+
+  // Prefill from saved guest profile when opening drawer for non-subscribers
+  useEffect(() => {
+    if (!open || verifiedSubscriber?.valid) return;
+    if (customerName.trim() || customerPhone.trim() || customerAddress.trim()) return;
+    const guest = getLocalStoreGuestProfile();
+    if (!guest) return;
+    if (guest.name) setCustomerName(guest.name);
+    if (guest.phone) setCustomerPhone(guest.phone);
+    if (guest.city) setCustomerCity(guest.city);
+    if (guest.address) setCustomerAddress(guest.address);
+    if (Array.isArray(guest.selectedChannels) && guest.selectedChannels.length > 0) {
+      setSelectedChannels(guest.selectedChannels);
+    }
+    if (guest.channelValues) setChannelValues(guest.channelValues);
+    if (guest.name || guest.phone || guest.address) {
+      setGuestPrefilled(true);
+    }
+  }, [open, verifiedSubscriber?.valid]);
 
   useEffect(() => {
     const tg = (
@@ -208,7 +244,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const subtotal = useMemo(
     () =>
       items.reduce(
-        (sum, x) => sum + resolveVariantUnitPrice(x.product, x.variant, nowMs) * x.qty,
+        (sum, x) => sum + resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs) * x.qty,
         0
       ),
     [items, nowMs]
@@ -256,19 +292,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   if (!open) return null;
 
-  const handleApplyCoupon = () => {
+  const handleApplyCoupon = (): boolean => {
     const res = evaluateStoreCoupon(coupons, couponInput, subtotal, settings.currency);
     if (res.valid) {
       setAppliedCoupon({ code: res.normalizedCode, discount: res.discount });
       setCouponMessage(res.message);
+      return true;
     } else {
       setAppliedCoupon(null);
       setCouponMessage(res.message);
+      return false;
     }
   };
 
-  const handleVerifySubscriber = async () => {
-    const clean = normalizeDigits(subscriberIdInput).trim();
+  const handleVerifySubscriber = async (overrideId?: string): Promise<boolean> => {
+    const clean = normalizeDigits(overrideId ?? subscriberIdInput).trim();
     if (!clean) {
       setVerifiedSubscriber({
         id: '',
@@ -276,6 +314,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         phone: '',
         telegramUsername: '',
         lineId: '',
+        savedCity: '',
+        savedAddress: '',
         valid: false,
         message:
           lang === 'th'
@@ -284,7 +324,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             ? 'Please enter your subscriber ID first.'
             : 'يرجى إدخال رقم المشترك أولاً.',
       });
-      return;
+      return false;
     }
 
     setVerifyingSubscriber(true);
@@ -298,19 +338,23 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       }
 
       const res = await verifyStoreSubscriberInSheets(webhookUrl, clean, localList);
+      const savedCity = String(res.savedCity || '').trim();
+      const savedAddress = String(res.savedAddress || '').trim();
       setVerifiedSubscriber({
         id: res.studentId,
         name: res.studentName,
         phone: res.phone,
         telegramUsername: res.telegramUsername,
         lineId: res.lineId,
+        savedCity,
+        savedAddress,
         valid: res.valid,
         message: res.message,
       });
 
       if (res.valid) {
-        if (!customerName && res.studentName) setCustomerName(res.studentName);
-        if (!customerPhone && res.phone) setCustomerPhone(res.phone);
+        if (res.studentName) setCustomerName(res.studentName);
+        if (res.phone) setCustomerPhone(res.phone);
         if (res.telegramUsername) {
           setSelectedChannels((prev) => (prev.includes('telegram') ? prev : [...prev, 'telegram']));
           setChannelValues((prev) => ({
@@ -325,9 +369,41 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             line: prev.line || res.lineId,
           }));
         }
+        if (savedCity || savedAddress) {
+          if (savedCity) setCustomerCity(savedCity);
+          if (savedAddress) setCustomerAddress(savedAddress);
+          setUseCustomAddress(false);
+        } else {
+          setUseCustomAddress(true);
+        }
       }
+      return res.valid;
     } finally {
       setVerifyingSubscriber(false);
+    }
+  };
+
+  // Auto-apply typed coupon & verify typed subscriber ID when clicking Proceed
+  const handleProceedToCheckout = async () => {
+    if (proceedBusy) return;
+    setProceedBusy(true);
+    try {
+      const trimmedCoupon = couponInput.trim().toUpperCase();
+      if (trimmedCoupon && trimmedCoupon !== appliedCoupon?.code) {
+        const okCoupon = handleApplyCoupon();
+        if (!okCoupon) return;
+      }
+
+      const trimmedSub = normalizeDigits(subscriberIdInput).trim();
+      if (trimmedSub && (!verifiedSubscriber?.valid || verifiedSubscriber.id !== trimmedSub)) {
+        const okSub = await handleVerifySubscriber(trimmedSub);
+        if (!okSub) return;
+      }
+
+      setErrorMsg('');
+      setStep('checkout');
+    } finally {
+      setProceedBusy(false);
     }
   };
 
@@ -335,6 +411,16 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     setSelectedChannels((prev) =>
       prev.includes(ch) ? prev.filter((item) => item !== ch) : [...prev, ch]
     );
+  };
+
+  const handleClearGuestPrefill = () => {
+    clearLocalStoreGuestProfile();
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerAddress('');
+    setSelectedChannels(['line']);
+    setChannelValues({});
+    setGuestPrefilled(false);
   };
 
   const handleClose = () => {
@@ -350,8 +436,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     if (submitting || items.length === 0) return;
 
     setErrorMsg('');
+    const isSub = Boolean(verifiedSubscriber?.valid);
 
-    if (!customerName.trim() || customerName.trim().length < 2) {
+    const finalName = isSub
+      ? (verifiedSubscriber?.name || customerName || '').trim()
+      : customerName.trim();
+
+    if (!finalName || finalName.length < 2) {
       setErrorMsg(
         lang === 'th'
           ? 'กรุณากรอกชื่อ-นามสกุลให้ถูกต้อง'
@@ -362,8 +453,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       return;
     }
 
-    const phoneCheck = validatePhoneStrict(customerPhone);
-    if (!phoneCheck.valid) {
+    const rawPhoneCandidate = isSub ? verifiedSubscriber?.phone || customerPhone : customerPhone;
+    const phoneCheck = validatePhoneStrict(rawPhoneCandidate);
+    if (!isSub && !phoneCheck.valid) {
       setErrorMsg(
         lang === 'th'
           ? 'กรุณากรอกเบอร์โทรศัพท์ที่ถูกต้อง (9–15 หลัก ขึ้นต้นด้วย 0 หรือ +)'
@@ -373,35 +465,69 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       );
       return;
     }
+    const finalPhone = phoneCheck.valid
+      ? phoneCheck.cleaned
+      : normalizeDigits(rawPhoneCandidate || '').trim();
 
     const cleanedChannels: Partial<Record<StoreOrderContactChannelType, string>> = {};
-    selectedChannels.forEach((ch) => {
-      const val = String(channelValues[ch] || '').trim();
-      if (val) cleanedChannels[ch] = val;
-    });
+    if (isSub) {
+      if (verifiedSubscriber?.lineId) cleanedChannels.line = verifiedSubscriber.lineId;
+      if (verifiedSubscriber?.telegramUsername) {
+        cleanedChannels.telegram = verifiedSubscriber.telegramUsername;
+      }
+      selectedChannels.forEach((ch) => {
+        const val = String(channelValues[ch] || '').trim();
+        if (val && !cleanedChannels[ch]) cleanedChannels[ch] = val;
+      });
+    } else {
+      selectedChannels.forEach((ch) => {
+        const val = String(channelValues[ch] || '').trim();
+        if (val) cleanedChannels[ch] = val;
+      });
+      if (Object.keys(cleanedChannels).length === 0) {
+        setErrorMsg(tUi('contact_channel_required_err'));
+        return;
+      }
+    }
 
-    if (Object.keys(cleanedChannels).length === 0) {
-      setErrorMsg(tUi('contact_channel_required_err'));
+    const finalCity =
+      isSub && !useCustomAddress && verifiedSubscriber?.savedCity
+        ? verifiedSubscriber.savedCity
+        : customerCity || activeCities[0]?.name || 'بانكوك';
+    const finalAddress =
+      isSub && !useCustomAddress && verifiedSubscriber?.savedAddress
+        ? verifiedSubscriber.savedAddress
+        : customerAddress.trim();
+
+    if (!finalAddress) {
+      setErrorMsg(
+        lang === 'th'
+          ? 'กรุณากรอกที่อยู่จัดส่ง'
+          : lang === 'en'
+          ? 'Please enter your shipping address.'
+          : 'يرجى كتابة العنوان التفصيلي للتوصيل.'
+      );
       return;
     }
 
     setSubmitting(true);
     try {
       const res = await createStoreOrderInSheets(webhookUrl, {
-        customer_name: customerName.trim(),
-        customer_phone: phoneCheck.cleaned,
-        customer_city: customerCity || activeCities[0]?.name || 'بانكوك',
-        customer_address: customerAddress.trim(),
+        customer_name: finalName,
+        customer_phone: finalPhone,
+        customer_city: finalCity,
+        customer_address: finalAddress,
         telegram_username: cleanedChannels.telegram || verifiedSubscriber?.telegramUsername || '',
         payment_method: 'direct_contact',
         coupon_code: appliedCoupon?.code || '',
-        subscriber_id: verifiedSubscriber?.valid ? verifiedSubscriber.id : '',
-        subscriber_verified: Boolean(verifiedSubscriber?.valid),
+        subscriber_id: isSub ? verifiedSubscriber!.id : '',
+        subscriber_verified: isSub,
         contact_channels: cleanedChannels,
         notes: notes.trim(),
         items: items.map((x) => ({
           product_id: x.product.id,
           variant: x.variant,
+          ...(x.custom_text ? { custom_text: x.custom_text } : {}),
           qty: x.qty,
         })),
         storeData,
@@ -417,6 +543,28 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               : 'تعذر إرسال الطلب حالياً، يرجى المحاولة مرة أخرى.')
         );
         return;
+      }
+
+      if (isSub && verifiedSubscriber) {
+        setVerifiedSubscriber((prev) =>
+          prev
+            ? {
+                ...prev,
+                savedCity: finalCity,
+                savedAddress: finalAddress,
+              }
+            : prev
+        );
+      } else {
+        saveLocalStoreGuestProfile({
+          name: finalName,
+          phone: finalPhone,
+          city: finalCity,
+          address: finalAddress,
+          selectedChannels,
+          channelValues: cleanedChannels,
+          updatedAt: new Date().toISOString(),
+        });
       }
 
       setReceipt(res.order);
@@ -503,15 +651,20 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       : tUi('buyer_visitor_badge')}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">{tUi('phone_label')}</span>
-                  <span className="tabular-nums font-bold text-slate-900" dir="ltr">
-                    {receipt.customer_phone}
+                {receipt.customer_phone && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">{tUi('phone_label')}</span>
+                    <span className="tabular-nums font-bold text-slate-900" dir="ltr">
+                      {receipt.customer_phone}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 shrink-0">{tUi('city_label')}</span>
+                  <span className="font-bold text-slate-900 text-end">
+                    {receiptCityDisplay}
+                    {receipt.customer_address ? ` — ${receipt.customer_address}` : ''}
                   </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">{tUi('city_label')}</span>
-                  <span className="font-bold text-slate-900">{receiptCityDisplay}</span>
                 </div>
                 {receipt.contact_channels && Object.keys(receipt.contact_channels).length > 0 && (
                   <div className="flex justify-between gap-2 text-xs pt-1 border-t border-slate-100">
@@ -523,24 +676,65 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     </span>
                   </div>
                 )}
-                {receipt.discount_amount > 0 && (
-                  <div className="flex justify-between text-emerald-700 font-bold text-xs">
-                    <span>
-                      {tUi('coupon_discount_label')} ({receipt.coupon_code}):
-                    </span>
-                    <span className="tabular-nums">
-                      -{receipt.discount_amount} {settings.currency}
+
+                {/* Full Itemized Breakdown */}
+                <div className="border-t border-slate-100 pt-2.5 space-y-1.5">
+                  {receipt.items.map((it, idx) => (
+                    <div key={idx} className="text-xs space-y-0.5">
+                      <div className="flex justify-between text-slate-800">
+                        <span className="font-semibold">
+                          {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                        </span>
+                        <span className="font-bold tabular-nums shrink-0">
+                          {it.line_total} {settings.currency}
+                        </span>
+                      </div>
+                      {it.custom_text && (
+                        <p className="text-[11px] font-bold text-teal-800 flex items-center gap-1">
+                          <PenLine className="w-3 h-3 shrink-0" />
+                          <span>{it.custom_text}</span>
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Financial Totals Breakdown */}
+                <div className="border-t border-slate-100 pt-2.5 space-y-1 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>{tUi('subtotal_label')}</span>
+                    <span className="tabular-nums font-bold text-slate-900">
+                      {receipt.subtotal} {settings.currency}
                     </span>
                   </div>
-                )}
-                {(receipt.subscriber_discount || 0) > 0 && (
-                  <div className="flex justify-between text-emerald-700 font-bold text-xs">
-                    <span>{tUi('subscriber_discount_applied_label')}:</span>
-                    <span className="tabular-nums">
-                      -{receipt.subscriber_discount} {settings.currency}
+                  <div className="flex justify-between text-slate-600">
+                    <span>{tUi('delivery_fee_label')}</span>
+                    <span className="tabular-nums font-bold text-slate-900">
+                      {receipt.delivery_fee === 0
+                        ? tUi('free_label')
+                        : `${receipt.delivery_fee} ${settings.currency}`}
                     </span>
                   </div>
-                )}
+                  {receipt.discount_amount > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>
+                        {tUi('coupon_discount_label')} ({receipt.coupon_code})
+                      </span>
+                      <span className="tabular-nums">
+                        -{receipt.discount_amount} {settings.currency}
+                      </span>
+                    </div>
+                  )}
+                  {(receipt.subscriber_discount || 0) > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>{tUi('subscriber_discount_applied_label')}</span>
+                      <span className="tabular-nums">
+                        -{receipt.subscriber_discount} {settings.currency}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex justify-between border-t border-slate-200 pt-2.5 text-base">
                   <span className="font-extrabold text-slate-900">{tUi('total_label')}</span>
                   <span className="font-extrabold text-emerald-900 tabular-nums">
@@ -601,7 +795,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             <div className="space-y-4">
               <div className="space-y-3">
                 {items.map((item) => {
-                  const unitPrice = resolveVariantUnitPrice(item.product, item.variant, nowMs);
+                  const unitPrice = resolveCartEntryUnitPrice(
+                    item.product,
+                    item.variant,
+                    item.custom_text,
+                    nowMs
+                  );
                   const prodName = getLocalizedStoreProductName(item.product, lang);
                   const matchedVar = parseProductVariants(item.product.variants).find(
                     (v) => v.label === item.variant
@@ -609,6 +808,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   const variantDisplay = matchedVar
                     ? getLocalizedStoreVariantLabel(matchedVar, lang)
                     : item.variant;
+                  const thumbUrl = matchedVar?.image_url?.trim() || item.product.image_url;
                   return (
                     <div
                       key={item.key}
@@ -616,7 +816,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     >
                       <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shrink-0 bg-white">
                         <StoreImage
-                          src={item.product.image_url}
+                          src={thumbUrl}
                           alt={prodName}
                           aspectClass="w-full h-full"
                           fitMode="contain"
@@ -637,7 +837,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                           </button>
                         </div>
                         {variantDisplay && (
-                          <p className="text-[11px] text-slate-500 font-semibold">{variantDisplay}</p>
+                          <p className="text-[11px] text-slate-500 font-semibold">
+                            {variantDisplay}
+                          </p>
+                        )}
+                        {item.custom_text && (
+                          <p className="text-[11px] font-bold text-teal-800 inline-flex items-center gap-1 break-words">
+                            <PenLine className="w-3 h-3 shrink-0" />
+                            <span>{item.custom_text}</span>
+                          </p>
                         )}
                         <div className="flex items-center justify-between pt-1">
                           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50">
@@ -717,6 +925,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       onClick={() => {
                         setVerifiedSubscriber(null);
                         setSubscriberIdInput('');
+                        setUseCustomAddress(true);
                       }}
                       className="text-[11px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
                     >
@@ -735,7 +944,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   <button
                     type="button"
                     disabled={verifyingSubscriber}
-                    onClick={handleVerifySubscriber}
+                    onClick={() => handleVerifySubscriber()}
                     className="rounded-xl bg-emerald-800 hover:bg-emerald-900 px-3.5 py-2 text-xs font-extrabold text-white cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
                   >
                     {verifyingSubscriber && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -774,163 +983,246 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               {/* Buyer Identity Status Banner */}
               <div
-                className={`rounded-2xl border p-3 flex items-center justify-between gap-2 text-xs ${
+                className={`rounded-2xl border p-3.5 space-y-1.5 text-xs ${
                   verifiedSubscriber?.valid
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
                     : 'border-slate-200 bg-white text-slate-700'
                 }`}
               >
-                <div className="flex items-center gap-2 font-extrabold">
-                  {verifiedSubscriber?.valid ? (
-                    <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                  ) : (
-                    <UserRound className="w-4 h-4 text-slate-500 shrink-0" />
-                  )}
-                  <span>
-                    {verifiedSubscriber?.valid
-                      ? `${tUi('buyer_subscriber_badge')} (#${verifiedSubscriber.id})`
-                      : tUi('buyer_visitor_badge')}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setStep('cart')}
-                  className="text-[11px] font-bold text-emerald-800 underline cursor-pointer shrink-0"
-                >
-                  {verifiedSubscriber?.valid ? 'تعديل' : tUi('subscriber_verify_btn')}
-                </button>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  {tUi('full_name_label')}
-                </label>
-                <input
-                  required
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder={tUi('full_name_placeholder')}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  {tUi('phone_label')}
-                </label>
-                <input
-                  required
-                  type="tel"
-                  dir="ltr"
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="08xxxxxxxx"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-700 focus:outline-none"
-                />
-              </div>
-
-              {/* Mandatory Contact Channels Picker */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5">
-                <div>
-                  <label className="block text-xs font-extrabold text-slate-900">
-                    {tUi('contact_channels_title')} *
-                  </label>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    {tUi('contact_channels_hint')}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {CONTACT_CHANNEL_OPTIONS.map((ch) => {
-                    const checked = selectedChannels.includes(ch.id);
-                    const lbl =
-                      lang === 'th' ? ch.labelTh : lang === 'en' ? ch.labelEn : ch.labelAr;
-                    return (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        onClick={() => toggleContactChannel(ch.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                          checked
-                            ? 'bg-emerald-800 border-emerald-800 text-white'
-                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectedChannels.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    {selectedChannels.map((chId) => {
-                      const meta = CONTACT_CHANNEL_OPTIONS.find((x) => x.id === chId)!;
-                      const lbl =
-                        lang === 'th' ? meta.labelTh : lang === 'en' ? meta.labelEn : meta.labelAr;
-                      return (
-                        <div key={chId} className="flex items-center gap-2">
-                          <span className="w-20 text-[11px] font-extrabold text-slate-700 shrink-0">
-                            {lbl}
-                          </span>
-                          <input
-                            dir="ltr"
-                            value={channelValues[chId] || ''}
-                            onChange={(e) =>
-                              setChannelValues((prev) => ({ ...prev, [chId]: e.target.value }))
-                            }
-                            placeholder={meta.placeholder}
-                            className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
-                          />
-                        </div>
-                      );
-                    })}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-extrabold">
+                    {verifiedSubscriber?.valid ? (
+                      <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    ) : (
+                      <UserRound className="w-4 h-4 text-slate-500 shrink-0" />
+                    )}
+                    <span>
+                      {verifiedSubscriber?.valid
+                        ? `${verifiedSubscriber.name} (#${verifiedSubscriber.id})`
+                        : tUi('buyer_visitor_badge')}
+                    </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep('cart')}
+                    className="text-[11px] font-bold text-emerald-800 underline cursor-pointer shrink-0"
+                  >
+                    {verifiedSubscriber?.valid ? 'تعديل' : tUi('subscriber_verify_btn')}
+                  </button>
+                </div>
+                {verifiedSubscriber?.valid && (
+                  <p className="text-[11px] font-semibold text-emerald-800">
+                    {tUi('subscriber_verified_identity')}
+                  </p>
                 )}
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  {tUi('delivery_city_label')}
-                </label>
-                <select
-                  required
-                  value={customerCity}
-                  onChange={(e) => setCustomerCity(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-emerald-700 focus:outline-none"
-                >
-                  {activeCities.length > 0 ? (
-                    activeCities.map((c) => (
-                      <option key={c.id} value={c.name}>
-                        {getLocalizedStoreCityName(c, lang)} ({c.delivery_fee} {settings.currency} ·{' '}
-                        {getLocalizedStoreCityDays(c, lang)})
-                      </option>
-                    ))
-                  ) : (
-                    <option value="بانكوك">
-                      {lang === 'th'
-                        ? `จัดส่งมาตรฐาน (${settings.default_delivery_fee} ${settings.currency})`
-                        : lang === 'en'
-                        ? `Standard Delivery (${settings.default_delivery_fee} ${settings.currency})`
-                        : `التوصيل القياسي (${settings.default_delivery_fee} ${settings.currency})`}
-                    </option>
-                  )}
-                </select>
-              </div>
+              {/* Guest Prefill Notice */}
+              {!verifiedSubscriber?.valid && guestPrefilled && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-bold text-sky-900">
+                  <span>{tUi('guest_prefilled_note')}</span>
+                  <button
+                    type="button"
+                    onClick={handleClearGuestPrefill}
+                    className="text-sky-700 underline hover:text-rose-700 cursor-pointer shrink-0"
+                  >
+                    {tUi('clear_saved_info_btn')}
+                  </button>
+                </div>
+              )}
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  {tUi('address_label')}
-                </label>
-                <textarea
-                  required
-                  rows={2}
-                  value={customerAddress}
-                  onChange={(e) => setCustomerAddress(e.target.value)}
-                  placeholder={tUi('address_placeholder')}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
-                />
-              </div>
+              {/* Visitor-only Identity & Contact Fields (Hidden cleanly for Verified Subscribers) */}
+              {!verifiedSubscriber?.valid && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {tUi('full_name_label')}
+                    </label>
+                    <input
+                      required
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder={tUi('full_name_placeholder')}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {tUi('phone_label')}
+                    </label>
+                    <input
+                      required
+                      type="tel"
+                      dir="ltr"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="08xxxxxxxx"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Mandatory Contact Channels Picker */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5">
+                    <div>
+                      <label className="block text-xs font-extrabold text-slate-900">
+                        {tUi('contact_channels_title')} *
+                      </label>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {tUi('contact_channels_hint')}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {CONTACT_CHANNEL_OPTIONS.map((ch) => {
+                        const checked = selectedChannels.includes(ch.id);
+                        const lbl =
+                          lang === 'th' ? ch.labelTh : lang === 'en' ? ch.labelEn : ch.labelAr;
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => toggleContactChannel(ch.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-emerald-800 border-emerald-800 text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedChannels.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        {selectedChannels.map((chId) => {
+                          const meta = CONTACT_CHANNEL_OPTIONS.find((x) => x.id === chId)!;
+                          const lbl =
+                            lang === 'th'
+                              ? meta.labelTh
+                              : lang === 'en'
+                              ? meta.labelEn
+                              : meta.labelAr;
+                          return (
+                            <div key={chId} className="flex items-center gap-2">
+                              <span className="w-20 text-[11px] font-extrabold text-slate-700 shrink-0">
+                                {lbl}
+                              </span>
+                              <input
+                                dir="ltr"
+                                value={channelValues[chId] || ''}
+                                onChange={(e) =>
+                                  setChannelValues((prev) => ({
+                                    ...prev,
+                                    [chId]: e.target.value,
+                                  }))
+                                }
+                                placeholder={meta.placeholder}
+                                className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Subscriber Saved Address Memory OR Standard City + Address Form */}
+              {verifiedSubscriber?.valid &&
+              (verifiedSubscriber.savedCity || verifiedSubscriber.savedAddress) &&
+              !useCustomAddress ? (
+                <div className="rounded-2xl border border-emerald-200 bg-white p-4 space-y-2 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                      <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>{tUi('saved_address_title')}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setUseCustomAddress(true)}
+                      className="text-xs font-extrabold text-emerald-800 hover:underline cursor-pointer"
+                    >
+                      {tUi('change_address_btn')}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-700 font-semibold leading-relaxed">
+                    {selectedCityDisplayName}
+                    {verifiedSubscriber.savedAddress
+                      ? ` — ${verifiedSubscriber.savedAddress}`
+                      : ''}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {verifiedSubscriber?.valid &&
+                    (verifiedSubscriber.savedCity || verifiedSubscriber.savedAddress) && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (verifiedSubscriber.savedCity) {
+                              setCustomerCity(verifiedSubscriber.savedCity);
+                            }
+                            if (verifiedSubscriber.savedAddress) {
+                              setCustomerAddress(verifiedSubscriber.savedAddress);
+                            }
+                            setUseCustomAddress(false);
+                          }}
+                          className="text-xs font-bold text-emerald-800 underline cursor-pointer"
+                        >
+                          {tUi('use_saved_address_btn')}
+                        </button>
+                      </div>
+                    )}
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {tUi('delivery_city_label')}
+                    </label>
+                    <select
+                      required
+                      value={customerCity}
+                      onChange={(e) => setCustomerCity(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-emerald-700 focus:outline-none"
+                    >
+                      {activeCities.length > 0 ? (
+                        activeCities.map((c) => (
+                          <option key={c.id} value={c.name}>
+                            {getLocalizedStoreCityName(c, lang)} ({c.delivery_fee}{' '}
+                            {settings.currency} · {getLocalizedStoreCityDays(c, lang)})
+                          </option>
+                        ))
+                      ) : (
+                        <option value="بانكوك">
+                          {lang === 'th'
+                            ? `จัดส่งมาตรฐาน (${settings.default_delivery_fee} ${settings.currency})`
+                            : lang === 'en'
+                            ? `Standard Delivery (${settings.default_delivery_fee} ${settings.currency})`
+                            : `التوصيل القياسي (${settings.default_delivery_fee} ${settings.currency})`}
+                        </option>
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {tUi('address_label')}
+                    </label>
+                    <textarea
+                      required
+                      rows={2}
+                      value={customerAddress}
+                      onChange={(e) => setCustomerAddress(e.target.value)}
+                      placeholder={tUi('address_placeholder')}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
 
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-bold text-emerald-950">
                 {tUi('direct_contact_payment_label')}
@@ -946,6 +1238,22 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   placeholder={tUi('order_notes_placeholder')}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-emerald-700 focus:outline-none"
                 />
+              </div>
+
+              {/* PDPA Privacy Consent Notice */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-600 leading-relaxed flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <span>
+                  {tUi('privacy_consent_store')}{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenPrivacy?.()}
+                    className="font-extrabold text-emerald-800 underline hover:text-emerald-950 cursor-pointer"
+                  >
+                    {tUi('privacy_policy_link')}
+                  </button>
+                  .
+                </span>
               </div>
             </form>
           )}
@@ -984,7 +1292,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               <div className="flex justify-between text-slate-600">
                 <span>
                   {tUi('delivery_fee_label')}{' '}
-                  {step === 'checkout' && selectedCityDisplayName ? `(${selectedCityDisplayName})` : ''}
+                  {step === 'checkout' && selectedCityDisplayName
+                    ? `(${selectedCityDisplayName})`
+                    : ''}
                 </span>
                 <span className="tabular-nums font-bold text-slate-900">
                   {deliveryFee === 0 ? tUi('free_label') : `${deliveryFee} ${settings.currency}`}
@@ -992,8 +1302,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               </div>
               {effectiveFreeMin > 0 && subtotal < effectiveFreeMin && (
                 <p className="text-[11px] font-bold text-amber-700">
-                  {tUi('free_shipping_add_prefix')} {effectiveFreeMin - subtotal} {settings.currency}{' '}
-                  {tUi('free_shipping_add_suffix')}
+                  {tUi('free_shipping_add_prefix')} {effectiveFreeMin - subtotal}{' '}
+                  {settings.currency} {tUi('free_shipping_add_suffix')}
                 </p>
               )}
               <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-extrabold text-slate-900">
@@ -1007,10 +1317,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             {step === 'cart' ? (
               <button
                 type="button"
-                onClick={() => setStep('checkout')}
-                className="w-full rounded-xl bg-emerald-800 hover:bg-emerald-900 py-3.5 text-sm font-extrabold text-white transition-colors cursor-pointer"
+                disabled={proceedBusy}
+                onClick={handleProceedToCheckout}
+                className="w-full rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 py-3.5 text-sm font-extrabold text-white transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
               >
-                {tUi('proceed_checkout_btn')}
+                {proceedBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{tUi('proceed_checkout_btn')}</span>
               </button>
             ) : (
               <div className="flex gap-2">

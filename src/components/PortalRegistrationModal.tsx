@@ -45,6 +45,7 @@ import {
   sanitizeExternalUrl,
 } from '../utils/googleSheets';
 import { SupportedLang } from '../utils/translations';
+import { PrivacyPolicyModal } from './store/PrivacyPolicyModal';
 
 interface PortalRegistrationModalProps {
   isOpen: boolean;
@@ -500,6 +501,7 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
   const [copiedTgLink, setCopiedTgLink] = useState(false);
   const [tgQrDataUrl, setTgQrDataUrl] = useState<string>('');
   const [blockedMode, setBlockedMode] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Human verification ("أنا لست روبوتاً"): hidden on first registration from device, shown on repeat registrations
@@ -2034,6 +2036,28 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
               )}
 
               <div className="pt-2 space-y-3">
+                <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-600 leading-relaxed">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>
+                    {currentLang === 'th'
+                      ? 'การส่งแบบฟอร์มถือว่าคุณรับทราบและยินยอมให้ใช้ข้อมูลเพื่อการสมัครและติดตามการเรียนตาม '
+                      : currentLang === 'en'
+                      ? 'By submitting, you agree to our handling of your data for enrollment and training support under the '
+                      : 'بإرسال استمارة التسجيل فإنك توافق على استخدام بياناتك لأغراض القبول والمتابعة التعليمية وفق '}
+                    <button
+                      type="button"
+                      onClick={() => setPrivacyOpen(true)}
+                      className="font-extrabold text-emerald-800 underline hover:text-emerald-950 cursor-pointer"
+                    >
+                      {currentLang === 'th'
+                        ? 'นโยบายความเป็นส่วนตัว (PDPA)'
+                        : currentLang === 'en'
+                        ? 'Privacy Policy (PDPA)'
+                        : 'سياسة الخصوصية والشروط (PDPA)'}
+                    </button>
+                  </span>
+                </div>
+
                 <button
                   type="submit"
                   disabled={submitting || Boolean(uploadingQId)}
@@ -2151,6 +2175,14 @@ export const PortalRegistrationModal: React.FC<PortalRegistrationModalProps> = (
           </div>
         </div>
       )}
+
+      <PrivacyPolicyModal
+        open={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        lang={currentLang}
+        context="portal"
+        brandName={portalSettings?.academyName}
+      />
     </div>
   );
 };

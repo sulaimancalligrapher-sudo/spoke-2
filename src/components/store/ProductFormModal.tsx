@@ -6,9 +6,11 @@ import {
   Clock,
   Languages,
   Loader2,
+  PenLine,
   Plus,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import type { StoreCategory, StoreProduct, StoreProductVariantOption } from '../../types';
@@ -31,6 +33,7 @@ interface VariantDraftRow {
   label_th: string;
   label_en: string;
   priceText: string;
+  imageUrl: string;
 }
 
 function toDatetimeLocalValue(raw?: string): string {
@@ -76,12 +79,28 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [stock, setStock] = useState(product ? String(product.stock) : '15');
   const [imageUrl, setImageUrl] = useState(product?.image_url || '');
   const [galleryText, setGalleryText] = useState((product?.gallery_urls || []).join(', '));
+  const [videoUrl, setVideoUrl] = useState(product?.video_url || '');
   const [description, setDescription] = useState(product?.description || '');
   const [descriptionTh, setDescriptionTh] = useState(product?.description_th || '');
   const [descriptionEn, setDescriptionEn] = useState(product?.description_en || '');
   const [isFeatured, setIsFeatured] = useState(product?.is_featured ?? true);
   const [showOnHome, setShowOnHome] = useState(product?.show_on_home ?? false);
   const [isActive, setIsActive] = useState(product?.is_active ?? true);
+
+  // Custom Personalization (كتابة اسم أو عبارة خاصة)
+  const [customTextEnabled, setCustomTextEnabled] = useState(Boolean(product?.custom_text_enabled));
+  const [customTextLabel, setCustomTextLabel] = useState(
+    product?.custom_text_label || 'كتابة الاسم أو العبارة المطلوبة على المنتج'
+  );
+  const [customTextLabelTh, setCustomTextLabelTh] = useState(product?.custom_text_label_th || '');
+  const [customTextLabelEn, setCustomTextLabelEn] = useState(product?.custom_text_label_en || '');
+  const [customTextRequired, setCustomTextRequired] = useState(Boolean(product?.custom_text_required));
+  const [customTextMaxLength, setCustomTextMaxLength] = useState(
+    String(product?.custom_text_max_length || 60)
+  );
+  const [customTextFee, setCustomTextFee] = useState(
+    product?.custom_text_fee ? String(product.custom_text_fee) : '0'
+  );
 
   // Timed Promotional Discount state
   const [promoEnabled, setPromoEnabled] = useState(Boolean(product?.promo_enabled));
@@ -112,6 +131,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       label_th: v.label_th || '',
       label_en: v.label_en || '',
       priceText: v.price !== null && v.price !== undefined ? String(v.price) : '',
+      imageUrl: v.image_url || '',
     }));
   });
 
@@ -123,6 +143,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     if (name.trim()) batch.push({ id: 'name', text: name.trim() });
     if (description.trim()) batch.push({ id: 'desc', text: description.trim() });
     if (promoLabel.trim()) batch.push({ id: 'promo_label', text: promoLabel.trim() });
+    if (customTextEnabled && customTextLabel.trim()) {
+      batch.push({ id: 'custom_label', text: customTextLabel.trim() });
+    }
     variantRows.forEach((v, idx) => {
       if (v.label.trim()) batch.push({ id: `var_${idx}`, text: v.label.trim() });
     });
@@ -142,6 +165,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       if (res.promo_label) {
         setPromoLabelTh(res.promo_label.th || promoLabelTh);
         setPromoLabelEn(res.promo_label.en || promoLabelEn);
+      }
+      if (res.custom_label) {
+        setCustomTextLabelTh(res.custom_label.th || customTextLabelTh);
+        setCustomTextLabelEn(res.custom_label.en || customTextLabelEn);
       }
       setVariantRows((prev) =>
         prev.map((row, idx) => {
@@ -171,6 +198,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         return {
           label,
           price: pNum !== null && !Number.isNaN(pNum) && pNum >= 0 ? pNum : null,
+          ...(r.imageUrl.trim() ? { image_url: r.imageUrl.trim() } : {}),
           ...(r.label_th.trim() ? { label_th: r.label_th.trim() } : {}),
           ...(r.label_en.trim() ? { label_en: r.label_en.trim() } : {}),
         };
@@ -197,7 +225,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       stock: Math.max(0, Math.floor(Number(stock) || 0)),
       image_url: imageUrl.trim(),
       gallery_urls: galleryUrls,
+      video_url: videoUrl.trim() || undefined,
       variants: cleanedVariants,
+      custom_text_enabled: customTextEnabled,
+      custom_text_label: customTextEnabled ? customTextLabel.trim() || undefined : undefined,
+      custom_text_label_th: customTextEnabled ? customTextLabelTh.trim() || undefined : undefined,
+      custom_text_label_en: customTextEnabled ? customTextLabelEn.trim() || undefined : undefined,
+      custom_text_required: customTextEnabled ? customTextRequired : false,
+      custom_text_max_length: Math.max(10, Math.floor(Number(customTextMaxLength) || 60)),
+      custom_text_fee: customTextEnabled ? Math.max(0, Number(customTextFee) || 0) : 0,
       description: description.trim(),
       description_th: descriptionTh.trim() || undefined,
       description_en: descriptionEn.trim() || undefined,
@@ -452,13 +488,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             )}
           </div>
 
-          {/* Per-Variant Custom Pricing Builder */}
+          {/* Per-Variant Custom Pricing + Per-Variant Image Builder */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-extrabold text-slate-900">الخيارات والمقاسات مع تسعير مخصص</p>
+                <p className="text-xs font-extrabold text-slate-900">
+                  الخيارات والمقاسات (مع تسعير وصورة خاصة لكل خيار)
+                </p>
                 <p className="text-[11px] text-slate-500">
-                  أضف خيارات (مثل: مقاس A4، مقاس A3) واترك السعر فارغاً لاستخدام السعر الأساسي.
+                  أضف خيارات (مثل: اللون الأسود، مقاس A4) ويمكنك ربط صورة خاصة تظهر عند اختياره.
                 </p>
               </div>
               <button
@@ -466,7 +504,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 onClick={() =>
                   setVariantRows((prev) => [
                     ...prev,
-                    { label: '', label_th: '', label_en: '', priceText: '' },
+                    { label: '', label_th: '', label_en: '', priceText: '', imageUrl: '' },
                   ])
                 }
                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-800 hover:text-white transition-colors cursor-pointer"
@@ -477,49 +515,80 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
 
             {variantRows.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {variantRows.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-6">
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2"
+                  >
+                    <div className="grid grid-cols-12 gap-2 items-center">
+                      <div className="col-span-6">
+                        <input
+                          value={row.label}
+                          onChange={(e) =>
+                            setVariantRows((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, label: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder="اسم الخيار (مثال: أسود / A4)"
+                          className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                      <div className="col-span-5">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={row.priceText}
+                          onChange={(e) =>
+                            setVariantRows((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, priceText: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder={`السعر (${price || 'الأساسي'} ${currency})`}
+                          className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs tabular-nums focus:border-emerald-700 focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                      <div className="col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setVariantRows((prev) => prev.filter((_, i) => i !== idx))}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                          title="حذف الخيار"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
                       <input
-                        value={row.label}
+                        dir="ltr"
+                        value={row.imageUrl}
                         onChange={(e) =>
                           setVariantRows((prev) =>
                             prev.map((item, i) =>
-                              i === idx ? { ...item, label: e.target.value } : item
+                              i === idx ? { ...item, imageUrl: e.target.value } : item
                             )
                           )
                         }
-                        placeholder="اسم الخيار (مثال: A4 - 25 ورقة)"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-emerald-700 focus:outline-none"
+                        placeholder="اختياري: رابط صورة خاصة بهذا الخيار (Drive أو رابط مباشر)"
+                        className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono focus:border-emerald-700 focus:bg-white focus:outline-none"
                       />
-                    </div>
-                    <div className="col-span-5">
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={row.priceText}
-                        onChange={(e) =>
-                          setVariantRows((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, priceText: e.target.value } : item
-                            )
-                          )
-                        }
-                        placeholder={`السعر (${price || 'الأساسي'} ${currency})`}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums focus:border-emerald-700 focus:outline-none"
-                      />
-                    </div>
-                    <div className="col-span-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setVariantRows((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
-                        title="حذف الخيار"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {row.imageUrl.trim() && (
+                        <div className="w-9 h-9 rounded-lg border border-slate-200 overflow-hidden bg-white shrink-0">
+                          <StoreImage
+                            src={row.imageUrl}
+                            alt={row.label || 'خيار'}
+                            aspectClass="w-full h-full"
+                            fitMode="contain"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -527,17 +596,101 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             )}
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-bold text-slate-700">
-              روابط صور إضافية (اختياري، مفصولة بفاصلة)
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                روابط صور إضافية (اختياري، مفصولة بفاصلة)
+              </label>
+              <input
+                dir="ltr"
+                value={galleryText}
+                onChange={(e) => setGalleryText(e.target.value)}
+                placeholder="https://..., https://..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                <Video className="w-3.5 h-3.5 text-emerald-700" />
+                <span>رابط فيديو توضيحي للمنتج (اختياري)</span>
+              </label>
+              <input
+                dir="ltr"
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                placeholder="YouTube / Google Drive / Vimeo / MP4"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-mono focus:border-emerald-700 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Custom Personalization Option (كتابة اسم أو عبارة خاصة) */}
+          <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
+            <label className="inline-flex items-center gap-2 text-xs font-extrabold text-teal-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={customTextEnabled}
+                onChange={(e) => setCustomTextEnabled(e.target.checked)}
+                className="h-4 w-4 rounded accent-teal-700"
+              />
+              <PenLine className="w-4 h-4 text-teal-700" />
+              <span>تفعيل التخصيص حسب الطلب (كتابة اسم / عبارة مخصصة من العميل)</span>
             </label>
-            <input
-              dir="ltr"
-              value={galleryText}
-              onChange={(e) => setGalleryText(e.target.value)}
-              placeholder="https://..., https://..."
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
-            />
+
+            {customTextEnabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    نص السؤال أو التوجيه الذي يظهر للعميل
+                  </label>
+                  <input
+                    value={customTextLabel}
+                    onChange={(e) => setCustomTextLabel(e.target.value)}
+                    placeholder="مثال: اكتب الاسم المطلوب نقشه أو كتابته"
+                    className="w-full rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    رسوم إضافية للتخصيص ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={customTextFee}
+                    onChange={(e) => setCustomTextFee(e.target.value)}
+                    placeholder="0 = مجاني"
+                    className="w-full rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs tabular-nums focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    الحد الأقصى للحروف
+                  </label>
+                  <input
+                    type="number"
+                    min="10"
+                    max="250"
+                    value={customTextMaxLength}
+                    onChange={(e) => setCustomTextMaxLength(e.target.value)}
+                    className="w-full rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs tabular-nums focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-end pb-1.5">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customTextRequired}
+                      onChange={(e) => setCustomTextRequired(e.target.checked)}
+                      className="h-4 w-4 rounded accent-teal-700"
+                    />
+                    <span>حقل إجباري</span>
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -662,6 +815,33 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                         dir="ltr"
                         value={promoLabelEn}
                         onChange={(e) => setPromoLabelEn(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {customTextEnabled && customTextLabel.trim() && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                        سؤال التخصيص (TH)
+                      </label>
+                      <input
+                        dir="ltr"
+                        value={customTextLabelTh}
+                        onChange={(e) => setCustomTextLabelTh(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                        سؤال التخصيص (EN)
+                      </label>
+                      <input
+                        dir="ltr"
+                        value={customTextLabelEn}
+                        onChange={(e) => setCustomTextLabelEn(e.target.value)}
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                       />
                     </div>

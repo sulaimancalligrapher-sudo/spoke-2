@@ -47,6 +47,7 @@ export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
   { key: 'catalog_title', group: 'الكتالوج والمنتجات' },
   { key: 'search_placeholder', group: 'الكتالوج والمنتجات' },
   { key: 'sort_featured', group: 'الكتالوج والمنتجات' },
+  { key: 'sort_promos', group: 'الكتالوج والمنتجات' },
   { key: 'sort_price_asc', group: 'الكتالوج والمنتجات' },
   { key: 'sort_price_desc', group: 'الكتالوج والمنتجات' },
   { key: 'sort_favorites', group: 'الكتالوج والمنتجات' },
@@ -59,6 +60,10 @@ export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
   { key: 'low_stock_suffix', group: 'الكتالوج والمنتجات' },
   { key: 'add_to_cart', group: 'الكتالوج والمنتجات' },
   { key: 'choose_variant', group: 'الكتالوج والمنتجات' },
+  { key: 'watch_video_btn', group: 'الكتالوج والمنتجات' },
+  { key: 'video_modal_title', group: 'الكتالوج والمنتجات' },
+  { key: 'custom_text_default_label', group: 'الكتالوج والمنتجات' },
+  { key: 'custom_text_required_err', group: 'الكتالوج والمنتجات' },
   { key: 'ask_tg_product', group: 'الكتالوج والمنتجات' },
   { key: 'close_label', group: 'الكتالوج والمنتجات' },
   { key: 'decrease_qty', group: 'الكتالوج والمنتجات' },
@@ -163,6 +168,14 @@ export const STORE_UI_TEXT_METADATA: StoreUiTextMeta[] = [
   { key: 'share_product_btn', group: 'الكتالوج والمنتجات' },
   { key: 'copy_btn', group: 'سلة التسوق وإتمام الطلب' },
   { key: 'copied_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'saved_address_title', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'change_address_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'use_saved_address_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'guest_prefilled_note', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'clear_saved_info_btn', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'privacy_policy_link', group: 'سلة التسوق وإتمام الطلب' },
+  { key: 'privacy_consent_store', group: 'سلة التسوق وإتمام الطلب', multiline: true },
+  { key: 'subscriber_verified_identity', group: 'سلة التسوق وإتمام الطلب' },
 
   // تتبع الطلبات
   { key: 'orders_title', group: 'تتبع الطلبات' },
@@ -206,6 +219,7 @@ export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
   catalog_title: { ar: 'كتالوج مستلزمات الخط والتدريب', th: 'แคตตาล็อกอุปกรณ์คัดลายมือและฝึกอบรม', en: 'Calligraphy & Training Supplies Catalog' },
   search_placeholder: { ar: 'ابحث بالاسم أو الكود...', th: 'ค้นหาด้วยชื่อหรือรหัสสินค้า...', en: 'Search by name or SKU...' },
   sort_featured: { ar: 'المميزة أولاً', th: 'สินค้าแนะนำ', en: 'Featured First' },
+  sort_promos: { ar: 'عروض', th: 'โปรโมชัน', en: 'Offers & Promos' },
   sort_price_asc: { ar: 'السعر: الأقل', th: 'ราคา: ต่ำไปสูง', en: 'Price: Low to High' },
   sort_price_desc: { ar: 'السعر: الأعلى', th: 'ราคา: สูงไปต่ำ', en: 'Price: High to Low' },
   sort_favorites: { ar: 'المفضلة', th: 'รายการโปรด', en: 'Favorites' },
@@ -218,6 +232,10 @@ export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
   low_stock_suffix: { ar: 'قطع', th: 'ชิ้น', en: 'left' },
   add_to_cart: { ar: 'أضف للسلة', th: 'เพิ่มลงตะกร้า', en: 'Add to Cart' },
   choose_variant: { ar: 'اختر الخيار:', th: 'เลือกตัวเลือก:', en: 'Choose option:' },
+  watch_video_btn: { ar: 'شاهد فيديو توضيحي للمنتج', th: 'ดูวิดีโอแนะนำสินค้า', en: 'Watch Product Video' },
+  video_modal_title: { ar: 'فيديو توضيحي للمنتج', th: 'วิดีโอแนะนำสินค้า', en: 'Product Video' },
+  custom_text_default_label: { ar: 'تخصيص المنتج حسب الطلب (اكتب الاسم أو العبارة)', th: 'ระบุชื่อหรือข้อความที่ต้องการสลัก/พิมพ์', en: 'Custom Personalization (Name or Note)' },
+  custom_text_required_err: { ar: 'يرجى كتابة نص التخصيص المطلوب أولاً.', th: 'กรุณากรอกข้อความสำหรับปรับแต่งสินค้าก่อน', en: 'Please enter the required personalization text first.' },
   ask_tg_product: { ar: 'استفسر عن المنتج مباشرة عبر تيليجرام', th: 'สอบถามสินค้าผ่าน Telegram โดยตรง', en: 'Ask about this product via Telegram' },
   close_label: { ar: 'إغلاق', th: 'ปิด', en: 'Close' },
   decrease_qty: { ar: 'إنقاص الكمية', th: 'ลดจำนวน', en: 'Decrease quantity' },
@@ -320,6 +338,14 @@ export const DEFAULT_STORE_UI_TEXTS: Record<string, StoreUiTextEntry> = {
   share_product_btn: { ar: 'نسخ رابط المنتج', th: 'คัดลอกลิงก์สินค้า', en: 'Copy Product Link' },
   copy_btn: { ar: 'نسخ', th: 'คัดลอก', en: 'Copy' },
   copied_btn: { ar: 'تم النسخ', th: 'คัดลอกแล้ว', en: 'Copied' },
+  saved_address_title: { ar: 'عنوانك المحفوظ للشحن:', th: 'ที่อยู่จัดส่งที่บันทึกไว้:', en: 'Your Saved Shipping Address:' },
+  change_address_btn: { ar: 'تغيير العنوان', th: 'เปลี่ยนที่อยู่', en: 'Change Address' },
+  use_saved_address_btn: { ar: 'استخدام العنوان المحفوظ', th: 'ใช้ที่อยู่ที่บันทึกไว้', en: 'Use Saved Address' },
+  guest_prefilled_note: { ar: 'تم تعبئة بياناتك تلقائياً من طلبك السابق', th: 'กรอกข้อมูลของคุณอัตโนมัติจากคำสั่งซื้อก่อนหน้า', en: 'Pre-filled from your previous order' },
+  clear_saved_info_btn: { ar: 'مسح البيانات المحفوظة', th: 'ล้างข้อมูลที่บันทึกไว้', en: 'Clear Saved Info' },
+  privacy_policy_link: { ar: 'سياسة الخصوصية والشروط', th: 'นโยบายความเป็นส่วนตัวและเงื่อนไข', en: 'Privacy Policy & Terms' },
+  privacy_consent_store: { ar: 'بإرسال الطلب، أنت توافق على معالجة بيانات التواصل والتوصيل لتنفيذ طلبك فقط وفقاً لـ', th: 'การส่งคำสั่งซื้อถือว่าคุณยินยอมให้ใช้ข้อมูลติดต่อและที่อยู่เพื่อจัดส่งคำสั่งซื้อของคุณเท่านั้น ตาม', en: 'By placing this order, you agree to our use of your contact & shipping details solely to fulfill your order per our' },
+  subscriber_verified_identity: { ar: 'مشترك موثق — تُستخدم بيانات اتصالك المسجلة في النظام تلقائياً', th: 'ยืนยันสมาชิกแล้ว — ระบบใช้ข้อมูลติดต่อที่ลงทะเบียนไว้โดยอัตโนมัติ', en: 'Verified subscriber — your registered contact info is applied automatically' },
 
   orders_title: { ar: 'تتبع الطلبات وطلباتي', th: 'ติดตามคำสั่งซื้อและรายการของฉัน', en: 'Track Orders & My Orders' },
   orders_subtitle: { ar: 'استعلم عن حالة طلبك مباشرة من قاعدة البيانات عبر رقم الطلب ورقم الجوال.', th: 'ตรวจสอบสถานะคำสั่งซื้อจากฐานข้อมูลโดยตรงด้วยรหัสคำสั่งซื้อและเบอร์โทรศัพท์', en: 'Check your order status directly using your Order ID and mobile number.' },
@@ -416,6 +442,25 @@ export function getLocalizedStoreProductDesc(prod: StoreProduct, lang: Supported
   if (lang === 'th') return (prod.description_th || '').trim() || prod.description;
   if (lang === 'en') return (prod.description_en || '').trim() || prod.description;
   return prod.description;
+}
+
+export function getLocalizedStoreProductCustomLabel(
+  prod: StoreProduct,
+  settings: Pick<StoreSettings, 'ui_translations_json'> | undefined,
+  lang: SupportedLang
+): string {
+  const ar = (prod.custom_text_label || '').trim();
+  if (lang === 'th') {
+    const th = (prod.custom_text_label_th || '').trim();
+    if (th) return th;
+    if (ar) return ar;
+  }
+  if (lang === 'en') {
+    const en = (prod.custom_text_label_en || '').trim();
+    if (en) return en;
+    if (ar) return ar;
+  }
+  return ar || getStoreUiText(settings, 'custom_text_default_label', lang);
 }
 
 export function getLocalizedStoreVariantLabel(

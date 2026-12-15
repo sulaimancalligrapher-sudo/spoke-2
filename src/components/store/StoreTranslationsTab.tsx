@@ -59,6 +59,7 @@ export function countMissingStoreTranslations(
   const s = storeData.settings;
   if (s.store_name?.trim() && (!s.store_name_th?.trim() || !s.store_name_en?.trim())) count++;
   if (s.announcement_text?.trim() && (!s.announcement_text_th?.trim() || !s.announcement_text_en?.trim())) count++;
+  if (s.privacy_policy_text?.trim() && (!s.privacy_policy_text_th?.trim() || !s.privacy_policy_text_en?.trim())) count++;
 
   storeData.categories.forEach((c) => {
     if (c.name?.trim() && (!c.name_th?.trim() || !c.name_en?.trim())) count++;
@@ -77,6 +78,7 @@ export function countMissingStoreTranslations(
   storeData.products.forEach((p) => {
     if (p.name?.trim() && (!p.name_th?.trim() || !p.name_en?.trim())) count++;
     if (p.description?.trim() && (!p.description_th?.trim() || !p.description_en?.trim())) count++;
+    if (p.custom_text_label?.trim() && (!p.custom_text_label_th?.trim() || !p.custom_text_label_en?.trim())) count++;
     parseProductVariants(p.variants).forEach((v) => {
       if (v.label?.trim() && (!v.label_th?.trim() || !v.label_en?.trim())) count++;
     });
@@ -146,7 +148,10 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
       | 'store_name_en'
       | 'announcement_text'
       | 'announcement_text_th'
-      | 'announcement_text_en',
+      | 'announcement_text_en'
+      | 'privacy_policy_text'
+      | 'privacy_policy_text_th'
+      | 'privacy_policy_text_en',
     val: string
   ) => {
     onUpdateStoreData({
@@ -202,7 +207,10 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
       | 'name_en'
       | 'description'
       | 'description_th'
-      | 'description_en',
+      | 'description_en'
+      | 'custom_text_label'
+      | 'custom_text_label_th'
+      | 'custom_text_label_en',
     val: string
   ) => {
     onUpdateStoreData({
@@ -286,6 +294,9 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
     if (s.announcement_text?.trim() && (!s.announcement_text_th?.trim() || !s.announcement_text_en?.trim())) {
       queue.push({ id: 'set::announcement_text', text: s.announcement_text.trim() });
     }
+    if (s.privacy_policy_text?.trim() && (!s.privacy_policy_text_th?.trim() || !s.privacy_policy_text_en?.trim())) {
+      queue.push({ id: 'set::privacy_policy_text', text: s.privacy_policy_text.trim() });
+    }
 
     storeData.categories.forEach((c) => {
       if (c.name?.trim() && (!c.name_th?.trim() || !c.name_en?.trim())) {
@@ -317,6 +328,9 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
       }
       if (p.description?.trim() && (!p.description_th?.trim() || !p.description_en?.trim())) {
         queue.push({ id: `prod::${p.id}::desc`, text: p.description.trim() });
+      }
+      if (p.custom_text_label?.trim() && (!p.custom_text_label_th?.trim() || !p.custom_text_label_en?.trim())) {
+        queue.push({ id: `prod::${p.id}::custom`, text: p.custom_text_label.trim() });
       }
       parseProductVariants(p.variants).forEach((v, vIdx) => {
         if (v.label?.trim() && (!v.label_th?.trim() || !v.label_en?.trim())) {
@@ -398,6 +412,10 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
             s.announcement_text_th?.trim() || results['set::announcement_text']?.th || '',
           announcement_text_en:
             s.announcement_text_en?.trim() || results['set::announcement_text']?.en || '',
+          privacy_policy_text_th:
+            s.privacy_policy_text_th?.trim() || results['set::privacy_policy_text']?.th || '',
+          privacy_policy_text_en:
+            s.privacy_policy_text_en?.trim() || results['set::privacy_policy_text']?.en || '',
           ui_translations_json: JSON.stringify(nextUiDict),
         },
         categories: storeData.categories.map((c) => {
@@ -434,6 +452,7 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
         products: storeData.products.map((p) => {
           const rn = results[`prod::${p.id}::name`];
           const rd = results[`prod::${p.id}::desc`];
+          const rc = results[`prod::${p.id}::custom`];
           const parsedVars = parseProductVariants(p.variants).map((v, vIdx) => {
             const rv = results[`var::${p.id}::${vIdx}`];
             if (!rv) return v;
@@ -449,6 +468,8 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
             name_en: p.name_en?.trim() || rn?.en || '',
             description_th: p.description_th?.trim() || rd?.th || '',
             description_en: p.description_en?.trim() || rd?.en || '',
+            custom_text_label_th: p.custom_text_label_th?.trim() || rc?.th || '',
+            custom_text_label_en: p.custom_text_label_en?.trim() || rc?.en || '',
             variants: parsedVars,
           };
         }),
@@ -733,6 +754,20 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
             enKey: 'announcement_text_en' as const,
             arKey: 'announcement_text' as const,
           },
+          ...(s.privacy_policy_text?.trim() || s.privacy_policy_text_th?.trim() || s.privacy_policy_text_en?.trim()
+            ? [
+                {
+                  key: 'privacy_policy_text',
+                  label: 'ملاحظات إضافية لسياسة الخصوصية',
+                  ar: s.privacy_policy_text || '',
+                  th: s.privacy_policy_text_th || '',
+                  en: s.privacy_policy_text_en || '',
+                  thKey: 'privacy_policy_text_th' as const,
+                  enKey: 'privacy_policy_text_en' as const,
+                  arKey: 'privacy_policy_text' as const,
+                },
+              ]
+            : []),
         ].filter((r) => {
           if (filter === 'missing' && (!r.ar.trim() || (r.th.trim() && r.en.trim()))) return false;
           return matchesQuery(r.label, r.ar, r.th, r.en);
@@ -954,6 +989,30 @@ export const StoreTranslationsTab: React.FC<StoreTranslationsTabProps> = ({
                             ),
                           }),
                         true
+                      )}
+                    {(p.custom_text_label?.trim() || p.custom_text_label_th?.trim() || p.custom_text_label_en?.trim()) &&
+                      renderTriRow(
+                        `prod_custom_${p.id}`,
+                        'عنوان حقل النص المخصص (كتابة اسم / عبارة)',
+                        p.custom_text_label || '',
+                        p.custom_text_label_th || '',
+                        p.custom_text_label_en || '',
+                        (v) => updateProductField(p.id, 'custom_text_label', v),
+                        (v) => updateProductField(p.id, 'custom_text_label_th', v),
+                        (v) => updateProductField(p.id, 'custom_text_label_en', v),
+                        (res) =>
+                          onUpdateStoreData({
+                            ...storeData,
+                            products: storeData.products.map((x) =>
+                              x.id === p.id
+                                ? {
+                                    ...x,
+                                    custom_text_label_th: res.th || x.custom_text_label_th || '',
+                                    custom_text_label_en: res.en || x.custom_text_label_en || '',
+                                  }
+                                : x
+                            ),
+                          })
                       )}
                     {parsedVars.length > 0 && (
                       <div className="space-y-2 pt-1">

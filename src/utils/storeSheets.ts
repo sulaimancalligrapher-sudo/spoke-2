@@ -35,12 +35,30 @@ import {
   getLocalProgramRequests,
   saveLocalProgramRequests,
 } from './portalSheets';
-import { getDirectImageUrl } from './mediaUrl';
+import { getDirectAnimatedImageUrl, getDirectImageUrl } from './mediaUrl';
 
 const STORAGE_KEY_STORE_DATA = 'faseeh_store_data_v1';
 const STORAGE_KEY_STORE_CART = 'faseeh_store_cart_v1';
 const STORAGE_KEY_STORE_FAVORITES = 'faseeh_store_favorites_v1';
 const STORAGE_KEY_STORE_SAVED_ORDERS = 'faseeh_store_orders_v1';
+const STORAGE_KEY_STORE_GUEST_PROFILE = 'faseeh_store_guest_profile_v1';
+const STORAGE_KEY_SUBSCRIBER_ADDRESSES = 'faseeh_subscriber_addresses_v1';
+
+export interface StoreGuestProfile {
+  name: string;
+  phone: string;
+  city: string;
+  address: string;
+  selectedChannels: StoreOrderContactChannelType[];
+  channelValues: Partial<Record<StoreOrderContactChannelType, string>>;
+  updatedAt: string;
+}
+
+export interface StoreSavedAddressRecord {
+  city: string;
+  address: string;
+  updatedAt: string;
+}
 
 // =========================================================================
 // Feature Cards & Subscriber Discount Parsers
@@ -279,6 +297,7 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
     let label = '';
     let label_th: string | undefined;
     let label_en: string | undefined;
+    let image_url: string | undefined;
     let price: number | null = null;
 
     if (typeof item === 'string') {
@@ -291,10 +310,17 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
         label = item.trim();
       }
     } else if (item && typeof item === 'object') {
-      const obj = item as { label?: unknown; label_th?: unknown; label_en?: unknown; price?: unknown };
+      const obj = item as {
+        label?: unknown;
+        label_th?: unknown;
+        label_en?: unknown;
+        price?: unknown;
+        image_url?: unknown;
+      };
       label = String(obj.label || '').trim();
       if (obj.label_th) label_th = String(obj.label_th).trim();
       if (obj.label_en) label_en = String(obj.label_en).trim();
+      if (obj.image_url) image_url = String(obj.image_url).trim();
       if (obj.price !== null && obj.price !== undefined && obj.price !== '') {
         const pNum = Number(obj.price);
         if (!Number.isNaN(pNum) && pNum >= 0) price = pNum;
@@ -306,6 +332,7 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
       const entry: StoreProductVariantOption = { label, price };
       if (label_th) entry.label_th = label_th;
       if (label_en) entry.label_en = label_en;
+      if (image_url) entry.image_url = image_url;
       out.push(entry);
     }
   }
@@ -387,10 +414,51 @@ export function getProductPriceSummary(
   };
 }
 
-export function resolveStoreImageUrl(raw?: string): string {
+export function resolveCustomFeeForItem(
+  product: Pick<StoreProduct, 'custom_text_enabled' | 'custom_text_fee'>,
+  customText?: string
+): number {
+  if (!product.custom_text_enabled || !String(customText || '').trim()) return 0;
+  return Math.max(0, Number(product.custom_text_fee) || 0);
+}
+
+export function resolveCartEntryUnitPrice(
+  product: Pick<
+    StoreProduct,
+    | 'price'
+    | 'compare_at_price'
+    | 'variants'
+    | 'promo_enabled'
+    | 'promo_price'
+    | 'promo_starts_at'
+    | 'promo_ends_at'
+    | 'promo_show_countdown'
+    | 'custom_text_enabled'
+    | 'custom_text_fee'
+  >,
+  variantLabel: string,
+  customText?: string,
+  nowMs = Date.now()
+): number {
+  return resolveVariantUnitPrice(product, variantLabel, nowMs) + resolveCustomFeeForItem(product, customText);
+}
+
+export function resolveStoreImageUrl(raw?: string, preserveAnimation = false): string {
   const s = (raw || '').trim();
   if (!s) return DEFAULT_STORE_HERO_IMAGE;
+  if (preserveAnimation) {
+    return getDirectAnimatedImageUrl(s) || DEFAULT_STORE_HERO_IMAGE;
+  }
   return getDirectImageUrl(s) || DEFAULT_STORE_HERO_IMAGE;
+}
+
+export function isBannerCurrentlyActive(banner: StoreBanner, nowMs = Date.now()): boolean {
+  if (banner.is_active === false) return false;
+  const startsMs = parseStartDateMs(banner.starts_at);
+  const endsMs = parseEndDateMs(banner.ends_at);
+  if (startsMs !== null && nowMs < startsMs) return false;
+  if (endsMs !== null && nowMs > endsMs) return false;
+  return true;
 }
 
 export function getBannerSlideUrls(banner?: StoreBanner | null): string[] {
@@ -487,7 +555,15 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     stock: Math.max(0, Number(p.stock ?? 0) || 0),
     image_url: String(p.image_url || '').trim(),
     gallery_urls: Array.isArray(p.gallery_urls) ? p.gallery_urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
+    video_url: String(p.video_url || '').trim(),
     variants: parseProductVariants(p.variants),
+    custom_text_enabled: Boolean(p.custom_text_enabled),
+    custom_text_label: String(p.custom_text_label || ''),
+    custom_text_label_th: String(p.custom_text_label_th || ''),
+    custom_text_label_en: String(p.custom_text_label_en || ''),
+    custom_text_required: Boolean(p.custom_text_required),
+    custom_text_max_length: Math.max(10, Number(p.custom_text_max_length) || 60),
+    custom_text_fee: Math.max(0, Number(p.custom_text_fee) || 0),
     sort_order: Number(p.sort_order) || idx + 1,
     promo_enabled: Boolean(p.promo_enabled),
     promo_price:
@@ -524,6 +600,9 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
       subtitle_en: b.subtitle_en ? String(b.subtitle_en).trim() : '',
       image_url: fallbackSlide || slides[0] || '',
       slides,
+      animate_slides: Boolean(b.animate_slides),
+      starts_at: String(b.starts_at || ''),
+      ends_at: String(b.ends_at || ''),
       primary_btn_label: b.primary_btn_label ? String(b.primary_btn_label).trim() : '',
       primary_btn_label_th: b.primary_btn_label_th ? String(b.primary_btn_label_th).trim() : '',
       primary_btn_label_en: b.primary_btn_label_en ? String(b.primary_btn_label_en).trim() : '',
@@ -645,6 +724,59 @@ export function saveLocalSavedStoreOrders(orders: StoreOrder[]): void {
   } catch {}
 }
 
+export function getLocalStoreGuestProfile(): StoreGuestProfile | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STORE_GUEST_PROFILE);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed as StoreGuestProfile;
+    }
+  } catch {}
+  return null;
+}
+
+export function saveLocalStoreGuestProfile(profile: StoreGuestProfile): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_STORE_GUEST_PROFILE, JSON.stringify(profile));
+  } catch {}
+}
+
+export function clearLocalStoreGuestProfile(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY_STORE_GUEST_PROFILE);
+  } catch {}
+}
+
+export function getLocalSubscriberAddress(studentId: string): StoreSavedAddressRecord | null {
+  const cleanId = normalizeDigits(String(studentId || '')).trim();
+  if (!cleanId) return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SUBSCRIBER_ADDRESSES);
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, StoreSavedAddressRecord>;
+      if (map && map[cleanId] && (map[cleanId].city || map[cleanId].address)) {
+        return map[cleanId];
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export function saveLocalSubscriberAddress(studentId: string, city: string, address: string): void {
+  const cleanId = normalizeDigits(String(studentId || '')).trim();
+  if (!cleanId || (!city.trim() && !address.trim())) return;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SUBSCRIBER_ADDRESSES);
+    const map: Record<string, StoreSavedAddressRecord> = raw ? JSON.parse(raw) : {};
+    map[cleanId] = {
+      city: city.trim(),
+      address: address.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(STORAGE_KEY_SUBSCRIBER_ADDRESSES, JSON.stringify(map));
+  } catch {}
+}
+
 // =========================================================================
 // Coupon & Delivery Calculation Helper
 // =========================================================================
@@ -705,6 +837,8 @@ export interface VerifySubscriberResult {
   phone: string;
   telegramUsername: string;
   lineId: string;
+  savedCity?: string;
+  savedAddress?: string;
   message: string;
 }
 
@@ -727,6 +861,7 @@ export async function verifyStoreSubscriberInSheets(
     };
   }
 
+  const localAddr = getLocalSubscriberAddress(cleanId);
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
   if (url.startsWith('http')) {
     try {
@@ -735,6 +870,11 @@ export async function verifyStoreSubscriberInSheets(
         studentId: cleanId,
       });
       if (res.success && res.data?.storeHandled) {
+        const cloudCity = String(res.data.savedCity || '').trim();
+        const cloudAddr = String(res.data.savedAddress || '').trim();
+        if (cloudCity || cloudAddr) {
+          saveLocalSubscriberAddress(cleanId, cloudCity, cloudAddr);
+        }
         return {
           found: Boolean(res.data.found),
           valid: Boolean(res.data.valid),
@@ -743,6 +883,8 @@ export async function verifyStoreSubscriberInSheets(
           phone: String(res.data.phone || ''),
           telegramUsername: String(res.data.telegramUsername || ''),
           lineId: String(res.data.lineId || ''),
+          savedCity: cloudCity || localAddr?.city || '',
+          savedAddress: cloudAddr || localAddr?.address || '',
           message: String(
             res.data.message ||
               (res.data.valid
@@ -769,6 +911,8 @@ export async function verifyStoreSubscriberInSheets(
         phone: '',
         telegramUsername: '',
         lineId: '',
+        savedCity: localAddr?.city || '',
+        savedAddress: localAddr?.address || '',
         message: disabled
           ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
           : `مرحباً ${matched.name} — تم التحقق من رقمك بنجاح.`,
@@ -891,7 +1035,7 @@ export async function createStoreOrderInSheets(
     subscriber_verified?: boolean;
     contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
     notes?: string;
-    items: { product_id: string; variant: string; qty: number }[];
+    items: { product_id: string; variant: string; custom_text?: string; qty: number }[];
     storeData: StorePublicData;
   }
 ): Promise<{
@@ -907,13 +1051,17 @@ export async function createStoreOrderInSheets(
     .map((entry) => {
       const prod = storeData.products.find((p) => p.id === entry.product_id);
       if (!prod) return null;
-      const unitPrice = resolveVariantUnitPrice(prod, entry.variant, nowMs);
+      const customText = String(entry.custom_text || '').trim();
+      const customFee = resolveCustomFeeForItem(prod, customText);
+      const unitPrice = resolveCartEntryUnitPrice(prod, entry.variant, customText, nowMs);
       const qty = Math.max(1, Math.floor(Number(entry.qty) || 1));
       return {
         product_id: prod.id,
         name: prod.name,
         sku: prod.sku,
         variant: entry.variant || '',
+        ...(customText ? { custom_text: customText } : {}),
+        ...(customFee > 0 ? { custom_fee: customFee } : {}),
         qty,
         unit_price: unitPrice,
         line_total: unitPrice * qty,
@@ -975,6 +1123,10 @@ export async function createStoreOrderInSheets(
     notes: (payload.notes || '').trim(),
   };
 
+  if (localOrder.subscriber_id && (localOrder.customer_city || localOrder.customer_address)) {
+    saveLocalSubscriberAddress(localOrder.subscriber_id, localOrder.customer_city, localOrder.customer_address);
+  }
+
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
   if (url.startsWith('http')) {
     try {
@@ -987,6 +1139,13 @@ export async function createStoreOrderInSheets(
 
       if (res.success && res.data?.storeHandled && res.data?.order) {
         const confirmedOrder: StoreOrder = res.data.order;
+        if (confirmedOrder.subscriber_id && (confirmedOrder.customer_city || confirmedOrder.customer_address)) {
+          saveLocalSubscriberAddress(
+            confirmedOrder.subscriber_id,
+            confirmedOrder.customer_city,
+            confirmedOrder.customer_address
+          );
+        }
         const savedList = [confirmedOrder, ...getLocalSavedStoreOrders().filter((o) => o.id !== confirmedOrder.id)];
         saveLocalSavedStoreOrders(savedList);
 

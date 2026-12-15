@@ -7,6 +7,7 @@ import {
   LogIn,
   Menu,
   PackageSearch,
+  ShieldCheck,
   ShoppingCart,
   X,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ import { OrdersTrackingView } from './OrdersTrackingView';
 import { ProductModal } from './ProductModal';
 import { StoreProgramModal } from './StoreProgramModal';
 import { CartCheckoutDrawer } from './CartCheckoutDrawer';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
 interface StorePortalShellProps {
   storeData: StorePublicData;
@@ -95,6 +97,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(null);
   const [selectedProgram, setSelectedProgram] = useState<PortalContentItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
@@ -155,12 +158,18 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
     return storeData.products.filter((p) => p.is_active && idSet.has(p.id));
   }, [selectedProgram, storeData.products]);
 
-  const handleAddToCart = (product: StoreProduct, variantLabel?: string, qty = 1) => {
+  const handleAddToCart = (
+    product: StoreProduct,
+    variantLabel?: string,
+    qty = 1,
+    customText?: string
+  ) => {
     if (product.stock <= 0) return;
     const chosenVariant =
       variantLabel ||
       (product.variants && product.variants.length > 0 ? product.variants[0].label : '');
-    const key = `${product.id}::${chosenVariant}`;
+    const cleanCustom = String(customText || '').trim();
+    const key = `${product.id}::${chosenVariant}::${cleanCustom}`;
 
     setCart((prev) => {
       const existing = prev.find((x) => x.key === key);
@@ -168,7 +177,16 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
         ? prev.map((x) =>
             x.key === key ? { ...x, qty: Math.min(product.stock, x.qty + qty) } : x
           )
-        : [...prev, { key, product, variant: chosenVariant, qty }];
+        : [
+            ...prev,
+            {
+              key,
+              product,
+              variant: chosenVariant,
+              ...(cleanCustom ? { custom_text: cleanCustom } : {}),
+              qty,
+            },
+          ];
       saveLocalStoreCart(next);
       return next;
     });
@@ -500,12 +518,33 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             botUsername={botUsername}
             lang={activeLang}
             onSelectProduct={(p) => setSelectedProduct(p)}
-            onQuickAdd={(p) => handleAddToCart(p)}
+            onQuickAdd={(p) => {
+              if (p.custom_text_enabled && p.custom_text_required) {
+                setSelectedProduct(p);
+              } else {
+                handleAddToCart(p);
+              }
+            }}
             onToggleFavorite={handleToggleFavorite}
             onSelectProgram={(prog) => setSelectedProgram(prog)}
           />
         )}
       </main>
+
+      {/* Quiet Store Footer with Privacy Policy */}
+      <footer className="border-t border-slate-200 bg-white py-4 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 font-semibold">
+          <span>{storeDisplayName}</span>
+          <button
+            type="button"
+            onClick={() => setPrivacyOpen(true)}
+            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-emerald-800 font-bold cursor-pointer transition-colors"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{tUi('privacy_policy_link')}</span>
+          </button>
+        </div>
+      </footer>
 
       {/* Toast Feedback */}
       {toastMsg && (
@@ -529,7 +568,9 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             setSelectedProduct(null);
             onClearInitialProductId?.();
           }}
-          onAddToCart={(prod, variant, qty) => handleAddToCart(prod, variant, qty)}
+          onAddToCart={(prod, variant, qty, customText) =>
+            handleAddToCart(prod, variant, qty, customText)
+          }
         />
       )}
 
@@ -559,10 +600,20 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
         registrants={registrants}
         lang={activeLang}
         onClose={() => setCartOpen(false)}
+        onOpenPrivacy={() => setPrivacyOpen(true)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onClearCart={handleClearCart}
         onOrderCreated={handleOrderCreated}
+      />
+
+      <PrivacyPolicyModal
+        open={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        lang={activeLang}
+        context="store"
+        storeSettings={storeData.settings}
+        brandName={storeDisplayName}
       />
     </div>
   );

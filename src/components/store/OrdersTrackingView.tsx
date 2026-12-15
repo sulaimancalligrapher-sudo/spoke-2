@@ -115,15 +115,60 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
 
         <div className="space-y-1.5 text-sm">
           {order.items.map((item, idx) => (
-            <div key={`${item.product_id}-${idx}`} className="flex justify-between text-slate-700">
-              <span>
-                {item.name} {item.variant ? `(${item.variant})` : ''} × {item.qty}
-              </span>
-              <span className="tabular-nums font-bold text-slate-900">
-                {item.line_total} {settings.currency}
-              </span>
+            <div key={`${item.product_id}-${idx}`} className="space-y-0.5">
+              <div className="flex justify-between text-slate-700">
+                <span>
+                  {item.name} {item.variant ? `(${item.variant})` : ''} × {item.qty}
+                </span>
+                <span className="tabular-nums font-bold text-slate-900">
+                  {item.line_total} {settings.currency}
+                </span>
+              </div>
+              {item.custom_text && (
+                <p className="text-xs font-bold text-teal-800">
+                  {item.custom_text}
+                </p>
+              )}
             </div>
           ))}
+        </div>
+
+        <div className="border-t border-slate-100 pt-2.5 space-y-1 text-xs">
+          <div className="flex justify-between text-slate-600">
+            <span>{tUi('subtotal_label')}</span>
+            <span className="tabular-nums font-bold text-slate-900">
+              {order.subtotal} {settings.currency}
+            </span>
+          </div>
+          <div className="flex justify-between text-slate-600">
+            <span>{tUi('delivery_fee_label')}</span>
+            <span className="tabular-nums font-bold text-slate-900">
+              {order.delivery_fee === 0
+                ? tUi('free_label')
+                : `${order.delivery_fee} ${settings.currency}`}
+            </span>
+          </div>
+          {order.discount_amount > 0 && (
+            <div className="flex justify-between text-emerald-700 font-bold">
+              <span>
+                {tUi('coupon_discount_label')} ({order.coupon_code})
+              </span>
+              <span className="tabular-nums">
+                -{order.discount_amount} {settings.currency}
+              </span>
+            </div>
+          )}
+          {(order.subscriber_discount || 0) > 0 && (
+            <div className="flex justify-between text-emerald-700 font-bold">
+              <span>
+                {tUi('subscriber_discount_applied_label')}{' '}
+                {order.subscriber_id ? `(#${order.subscriber_id})` : ''}
+              </span>
+              <span className="tabular-nums">
+                -{order.subscriber_discount} {settings.currency}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
@@ -133,10 +178,6 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
               : order.payment_method === 'cod'
               ? tUi('cod_label')
               : tUi('direct_contact_payment_label')}
-            {order.coupon_code ? ` · ${order.coupon_code}` : ''}
-            {order.subscriber_id && (order.subscriber_discount || 0) > 0
-              ? ` · #${order.subscriber_id} (-${order.subscriber_discount} ${settings.currency})`
-              : ''}
           </span>
           <span className="font-extrabold text-emerald-900 tabular-nums">
             {tUi('total_label')} {order.total} {settings.currency}

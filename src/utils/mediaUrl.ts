@@ -84,10 +84,26 @@ export function normalizeMediaUrl(
 }
 
 /**
- * Specifically format Image URLs
+ * Specifically format Image URLs (fast resized CDN thumbnail for Drive)
  */
 export function getDirectImageUrl(url: string | undefined): string {
   return normalizeMediaUrl(url, 'image');
+}
+
+/**
+ * Preserve original bytes (no server/CDN recompression) for animated GIF / WebP banners & showcases
+ */
+export function getDirectAnimatedImageUrl(url: string | undefined): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  const driveId = extractDriveFileId(trimmed);
+  if (driveId) {
+    return `/api/proxy-image?id=${encodeURIComponent(driveId)}&original=1`;
+  }
+  return normalizeMediaUrl(trimmed, 'image');
 }
 
 /**
