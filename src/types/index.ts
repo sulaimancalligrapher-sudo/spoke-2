@@ -948,6 +948,8 @@ export interface StoreSubscriberDiscountConfig {
   discount_type: StoreCouponDiscountType;
   discount_value: number;
   min_order: number;
+  min_order_scope?: 'eligible_items' | 'order_subtotal';
+  product_ids?: string[];
   max_uses: number;
   used_count: number;
   expires_at: string;
@@ -1038,6 +1040,8 @@ export interface StoreProduct {
   promo_label_en?: string;
   is_featured: boolean;
   show_on_home?: boolean;
+  free_shipping?: boolean;
+  animate_image?: boolean;
   is_active: boolean;
   created_at: string;
 }
@@ -1086,6 +1090,8 @@ export interface StoreCoupon {
   discount_type: StoreCouponDiscountType;
   discount_value: number;
   min_order: number;
+  min_order_scope?: 'eligible_items' | 'order_subtotal';
+  product_ids?: string[];
   max_uses: number;
   used_count: number;
   expires_at: string;

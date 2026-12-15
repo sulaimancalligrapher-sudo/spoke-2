@@ -19,12 +19,17 @@ export const StoreImage: React.FC<StoreImageProps> = ({
   fitMode = 'cover',
   preserveAnimation = false,
 }) => {
-  const resolved = resolveStoreImageUrl(src, preserveAnimation);
+  const primaryResolved = resolveStoreImageUrl(src, preserveAnimation);
+  const fallbackResolved = preserveAnimation ? resolveStoreImageUrl(src, false) : '';
+  const [useFallback, setUseFallback] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    setUseFallback(false);
     setFailed(false);
-  }, [resolved]);
+  }, [primaryResolved, fallbackResolved]);
+
+  const activeSrc = useFallback && fallbackResolved ? fallbackResolved : primaryResolved;
 
   const imgClass =
     className ||
@@ -36,15 +41,22 @@ export const StoreImage: React.FC<StoreImageProps> = ({
 
   return (
     <div className={`relative overflow-hidden ${wrapperBg} ${aspectClass}`}>
-      {!failed && resolved ? (
+      {!failed && activeSrc ? (
         <img
-          src={resolved}
+          src={activeSrc}
           alt={alt}
           width={800}
           height={600}
           referrerPolicy="no-referrer"
           loading={preserveAnimation ? 'eager' : 'lazy'}
-          onError={() => setFailed(true)}
+          decoding={preserveAnimation ? 'async' : 'auto'}
+          onError={() => {
+            if (!useFallback && fallbackResolved && fallbackResolved !== primaryResolved) {
+              setUseFallback(true);
+            } else {
+              setFailed(true);
+            }
+          }}
           className={imgClass}
         />
       ) : (

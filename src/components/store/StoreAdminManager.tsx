@@ -241,9 +241,22 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   const [coupCode, setCoupCode] = useState('');
   const [coupType, setCoupType] = useState<'percent' | 'fixed'>('percent');
   const [coupVal, setCoupVal] = useState('10');
+  const [coupUseMinOrder, setCoupUseMinOrder] = useState(false);
   const [coupMin, setCoupMin] = useState('300');
+  const [coupMinScope, setCoupMinScope] = useState<'eligible_items' | 'order_subtotal'>('eligible_items');
+  const [coupProductIds, setCoupProductIds] = useState<string[]>([]);
   const [coupMaxUses, setCoupMaxUses] = useState('200');
   const [coupExpires, setCoupExpires] = useState('2027-12-31');
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
+  const [editCoupCode, setEditCoupCode] = useState('');
+  const [editCoupType, setEditCoupType] = useState<'percent' | 'fixed'>('percent');
+  const [editCoupVal, setEditCoupVal] = useState('10');
+  const [editCoupUseMinOrder, setEditCoupUseMinOrder] = useState(false);
+  const [editCoupMin, setEditCoupMin] = useState('0');
+  const [editCoupMinScope, setEditCoupMinScope] = useState<'eligible_items' | 'order_subtotal'>('eligible_items');
+  const [editCoupProductIds, setEditCoupProductIds] = useState<string[]>([]);
+  const [editCoupMaxUses, setEditCoupMaxUses] = useState('0');
+  const [editCoupExpires, setEditCoupExpires] = useState('');
 
   const [cityName, setCityName] = useState('');
   const [cityFee, setCityFee] = useState('60');
@@ -3376,16 +3389,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 />
                 <input
                   type="number"
-                  value={coupMin}
-                  onChange={(e) => setCoupMin(e.target.value)}
-                  placeholder="السعر الأدنى للطلب"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
-                />
-                <input
-                  type="number"
                   value={coupMaxUses}
                   onChange={(e) => setCoupMaxUses(e.target.value)}
-                  placeholder="عدد الاستخدام"
+                  placeholder="عدد الاستخدام (0=بلا حد)"
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
                 />
                 <input
@@ -3396,6 +3402,96 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   title="تاريخ انتهاء العرض"
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs"
                 />
+                <div className="flex items-center px-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={coupUseMinOrder}
+                      onChange={(e) => setCoupUseMinOrder(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-emerald-700"
+                    />
+                    <span>شرط حد أدنى</span>
+                  </label>
+                </div>
+
+                {coupUseMinOrder && (
+                  <div className="col-span-2 sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      value={coupMin}
+                      onChange={(e) => setCoupMin(e.target.value)}
+                      placeholder={`السعر الأدنى للطلب (${currency})`}
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs tabular-nums"
+                    />
+                    {coupProductIds.length > 0 && (
+                      <select
+                        value={coupMinScope}
+                        onChange={(e) =>
+                          setCoupMinScope(
+                            e.target.value as 'eligible_items' | 'order_subtotal'
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                      >
+                        <option value="eligible_items">الحد الأدنى على المنتجات المحددة فقط</option>
+                        <option value="order_subtotal">الحد الأدنى على إجمالي السلة</option>
+                      </select>
+                    )}
+                  </div>
+                )}
+
+                {/* Product-specific Coupon selector */}
+                <div className="col-span-2 sm:col-span-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700">
+                    <span>
+                      تخصيص لمنتجات محددة (
+                      {coupProductIds.length === 0
+                        ? 'كل المنتجات'
+                        : `${coupProductIds.length} منتج محدد`}
+                      )
+                    </span>
+                    {coupProductIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCoupProductIds([])}
+                        className="text-emerald-800 underline cursor-pointer"
+                      >
+                        تطبيق على الكل
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {storeData.products.map((prod) => {
+                      const checked = coupProductIds.includes(prod.id);
+                      return (
+                        <label
+                          key={prod.id}
+                          className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                            checked
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-bold'
+                              : 'bg-white border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setCoupProductIds((prev) =>
+                                prev.includes(prod.id)
+                                  ? prev.filter((id) => id !== prod.id)
+                                  : [...prev, prod.id]
+                              )
+                            }
+                            className="h-3.5 w-3.5 rounded accent-emerald-700 shrink-0"
+                          />
+                          <span className="truncate">{prod.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={async () => {
@@ -3405,7 +3501,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       code: coupCode.trim().toUpperCase(),
                       discount_type: coupType,
                       discount_value: Math.max(0, Number(coupVal) || 0),
-                      min_order: Math.max(0, Number(coupMin) || 0),
+                      min_order: coupUseMinOrder ? Math.max(0, Number(coupMin) || 0) : 0,
+                      min_order_scope: coupMinScope,
+                      product_ids: [...coupProductIds],
                       max_uses: Math.max(0, Number(coupMaxUses) || 0),
                       used_count: 0,
                       expires_at: coupExpires,
@@ -3414,6 +3512,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                     const nextStore = { ...storeData, coupons: [newCoup, ...storeData.coupons] };
                     onUpdateStoreData(nextStore);
                     setCoupCode('');
+                    setCoupProductIds([]);
                     await handleSaveStore(nextStore);
                   }}
                   className="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
@@ -3423,63 +3522,263 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 </button>
               </div>
               <div className="space-y-2">
-                {storeData.coupons.map((c) => (
-                  <div
-                    key={c.id}
-                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs gap-2"
-                  >
-                    <div>
-                      <span className="font-mono font-extrabold text-slate-900">{c.code}</span>{' '}
-                      <span className="text-emerald-800 font-bold">
-                        (
-                        {c.discount_type === 'percent'
-                          ? `${c.discount_value}%`
-                          : `${c.discount_value} ${currency}`}
-                        )
-                      </span>
-                      <div className="text-[11px] text-slate-500">
-                        حد أدنى: {c.min_order} · الاستخدام: {c.used_count}/{c.max_uses || '∞'}
-                        {c.expires_at ? ` · ينتهي: ${c.expires_at}` : ''}
+                {storeData.coupons.map((c) => {
+                  const targetCount = Array.isArray(c.product_ids) ? c.product_ids.length : 0;
+                  const targetNames = targetCount
+                    ? c.product_ids!
+                        .map((pid) => storeData.products.find((p) => p.id === pid)?.name)
+                        .filter(Boolean)
+                        .join('، ')
+                    : '';
+
+                  if (editingCouponId === c.id) {
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-3 rounded-xl border border-emerald-400 bg-emerald-50/40 space-y-2.5 text-xs"
+                      >
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          <input
+                            value={editCoupCode}
+                            onChange={(e) => setEditCoupCode(e.target.value.toUpperCase())}
+                            placeholder="الكود"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono uppercase text-xs"
+                          />
+                          <select
+                            value={editCoupType}
+                            onChange={(e) => setEditCoupType(e.target.value as 'percent' | 'fixed')}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                          >
+                            <option value="percent">نسبة %</option>
+                            <option value="fixed">ثابت ({currency})</option>
+                          </select>
+                          <input
+                            type="number"
+                            value={editCoupVal}
+                            onChange={(e) => setEditCoupVal(e.target.value)}
+                            placeholder="القيمة"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tabular-nums"
+                          />
+                          <input
+                            type="number"
+                            value={editCoupMaxUses}
+                            onChange={(e) => setEditCoupMaxUses(e.target.value)}
+                            placeholder="عدد الاستخدام"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tabular-nums"
+                          />
+                          <input
+                            type="date"
+                            dir="ltr"
+                            value={editCoupExpires}
+                            onChange={(e) => setEditCoupExpires(e.target.value)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer px-1">
+                            <input
+                              type="checkbox"
+                              checked={editCoupUseMinOrder}
+                              onChange={(e) => setEditCoupUseMinOrder(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded accent-emerald-700"
+                            />
+                            <span>شرط حد أدنى</span>
+                          </label>
+                        </div>
+                        {editCoupUseMinOrder && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              min="0"
+                              value={editCoupMin}
+                              onChange={(e) => setEditCoupMin(e.target.value)}
+                              placeholder={`الحد الأدنى (${currency})`}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tabular-nums"
+                            />
+                            {editCoupProductIds.length > 0 && (
+                              <select
+                                value={editCoupMinScope}
+                                onChange={(e) =>
+                                  setEditCoupMinScope(
+                                    e.target.value as 'eligible_items' | 'order_subtotal'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                              >
+                                <option value="eligible_items">على المنتجات المحددة فقط</option>
+                                <option value="order_subtotal">على إجمالي السلة</option>
+                              </select>
+                            )}
+                          </div>
+                        )}
+                        <div className="rounded-lg border border-slate-200 bg-white p-2 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                            <span>
+                              المنتجات المشمولة ({editCoupProductIds.length === 0 ? 'كل المنتجات' : editCoupProductIds.length})
+                            </span>
+                            {editCoupProductIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setEditCoupProductIds([])}
+                                className="text-emerald-800 underline cursor-pointer"
+                              >
+                                الكل
+                              </button>
+                            )}
+                          </div>
+                          <div className="max-h-24 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
+                            {storeData.products.map((prod) => {
+                              const checked = editCoupProductIds.includes(prod.id);
+                              return (
+                                <label
+                                  key={prod.id}
+                                  className="flex items-center gap-1.5 text-[11px] cursor-pointer"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setEditCoupProductIds((prev) =>
+                                        prev.includes(prod.id)
+                                          ? prev.filter((id) => id !== prod.id)
+                                          : [...prev, prod.id]
+                                      )
+                                    }
+                                    className="h-3.5 w-3.5 rounded accent-emerald-700 shrink-0"
+                                  />
+                                  <span className="truncate">{prod.name}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!editCoupCode.trim()) return;
+                              const nextStore = {
+                                ...storeData,
+                                coupons: storeData.coupons.map((x) =>
+                                  x.id === c.id
+                                    ? {
+                                        ...x,
+                                        code: editCoupCode.trim().toUpperCase(),
+                                        discount_type: editCoupType,
+                                        discount_value: Math.max(0, Number(editCoupVal) || 0),
+                                        min_order: editCoupUseMinOrder
+                                          ? Math.max(0, Number(editCoupMin) || 0)
+                                          : 0,
+                                        min_order_scope: editCoupMinScope,
+                                        product_ids: [...editCoupProductIds],
+                                        max_uses: Math.max(0, Number(editCoupMaxUses) || 0),
+                                        expires_at: editCoupExpires,
+                                      }
+                                    : x
+                                ),
+                              };
+                              onUpdateStoreData(nextStore);
+                              setEditingCouponId(null);
+                              await handleSaveStore(nextStore);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>حفظ</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCouponId(null)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={c.id}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs gap-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono font-extrabold text-slate-900">{c.code}</span>{' '}
+                        <span className="text-emerald-800 font-bold">
+                          (
+                          {c.discount_type === 'percent'
+                            ? `${c.discount_value}%`
+                            : `${c.discount_value} ${currency}`}
+                          )
+                        </span>
+                        <div className="text-[11px] text-slate-500">
+                          {c.min_order > 0 ? `حد أدنى: ${c.min_order}` : 'بدون حد أدنى'} · الاستخدام:{' '}
+                          {c.used_count}/{c.max_uses || '∞'}
+                          {c.expires_at ? ` · ينتهي: ${c.expires_at}` : ''}
+                        </div>
+                        <div className="text-[11px] text-teal-800 font-bold truncate">
+                          {targetCount > 0
+                            ? `مخصص لـ ${targetCount} منتج: ${targetNames}`
+                            : 'يشمل كل المنتجات'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextStore = {
+                              ...storeData,
+                              coupons: storeData.coupons.map((x) =>
+                                x.id === c.id ? { ...x, is_active: !x.is_active } : x
+                              ),
+                            };
+                            onUpdateStoreData(nextStore);
+                            await handleSaveStore(nextStore);
+                          }}
+                          className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                            c.is_active
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {c.is_active ? 'فعّال' : 'معطّل'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCouponId(c.id);
+                            setEditCoupCode(c.code);
+                            setEditCoupType(c.discount_type);
+                            setEditCoupVal(String(c.discount_value));
+                            setEditCoupUseMinOrder((c.min_order || 0) > 0);
+                            setEditCoupMin(String(c.min_order || 0));
+                            setEditCoupMinScope(c.min_order_scope || 'eligible_items');
+                            setEditCoupProductIds(Array.isArray(c.product_ids) ? c.product_ids : []);
+                            setEditCoupMaxUses(String(c.max_uses || 0));
+                            setEditCoupExpires(c.expires_at || '');
+                          }}
+                          className="p-1 rounded text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                          title="تعديل الكوبون"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextStore = {
+                              ...storeData,
+                              coupons: storeData.coupons.filter((x) => x.id !== c.id),
+                            };
+                            onUpdateStoreData(nextStore);
+                            await handleSaveStore(nextStore);
+                          }}
+                          className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const nextStore = {
-                            ...storeData,
-                            coupons: storeData.coupons.map((x) =>
-                              x.id === c.id ? { ...x, is_active: !x.is_active } : x
-                            ),
-                          };
-                          onUpdateStoreData(nextStore);
-                          await handleSaveStore(nextStore);
-                        }}
-                        className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
-                          c.is_active
-                            ? 'bg-emerald-100 text-emerald-900'
-                            : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {c.is_active ? 'فعّال' : 'معطّل'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const nextStore = {
-                            ...storeData,
-                            coupons: storeData.coupons.filter((x) => x.id !== c.id),
-                          };
-                          onUpdateStoreData(nextStore);
-                          await handleSaveStore(nextStore);
-                        }}
-                        className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -3543,12 +3842,28 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                    السعر الأدنى للطلب ({currency})
+                  <label className="mb-1 flex items-center justify-between gap-1 text-[11px] font-bold text-slate-700">
+                    <span>الحد الأدنى ({currency})</span>
+                    <input
+                      type="checkbox"
+                      checked={subscriberDiscount.min_order > 0}
+                      onChange={(e) =>
+                        updateSubscriberDiscount({
+                          min_order: e.target.checked
+                            ? subscriberDiscount.min_order > 0
+                              ? subscriberDiscount.min_order
+                              : 300
+                            : 0,
+                        })
+                      }
+                      title="تفعيل أو إلغاء شرط الحد الأدنى للطلب"
+                      className="h-3.5 w-3.5 rounded accent-emerald-700 cursor-pointer"
+                    />
                   </label>
                   <input
                     type="number"
                     min="0"
+                    placeholder="0 = بدون حد أدنى"
                     value={subscriberDiscount.min_order}
                     onChange={(e) =>
                       updateSubscriberDiscount({
@@ -3606,6 +3921,79 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                       </button>
                     )}
                   </div>
+                </div>
+              </div>
+
+              {(subscriberDiscount.product_ids?.length || 0) > 0 &&
+                subscriberDiscount.min_order > 0 && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                      نطاق شرط الحد الأدنى للطلب
+                    </label>
+                    <select
+                      value={subscriberDiscount.min_order_scope || 'eligible_items'}
+                      onChange={(e) =>
+                        updateSubscriberDiscount({
+                          min_order_scope: e.target.value as 'eligible_items' | 'order_subtotal',
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                    >
+                      <option value="eligible_items">الحد الأدنى على المنتجات المحددة فقط</option>
+                      <option value="order_subtotal">الحد الأدنى على إجمالي السلة</option>
+                    </select>
+                  </div>
+                )}
+
+              {/* Product-specific Subscriber Discount selector */}
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-emerald-950">
+                  <span>
+                    تخصيص خصم المشتركين لمنتجات محددة (
+                    {(subscriberDiscount.product_ids?.length || 0) === 0
+                      ? 'كل المنتجات'
+                      : `${subscriberDiscount.product_ids!.length} منتج محدد`}
+                    )
+                  </span>
+                  {(subscriberDiscount.product_ids?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => updateSubscriberDiscount({ product_ids: [] })}
+                      className="text-emerald-800 underline cursor-pointer"
+                    >
+                      تطبيق على الكل
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-32 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {storeData.products.map((prod) => {
+                    const selectedIds = subscriberDiscount.product_ids || [];
+                    const checked = selectedIds.includes(prod.id);
+                    return (
+                      <label
+                        key={prod.id}
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                          checked
+                            ? 'bg-emerald-100/80 border-emerald-400 text-emerald-950 font-bold'
+                            : 'bg-white border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            updateSubscriberDiscount({
+                              product_ids: checked
+                                ? selectedIds.filter((id) => id !== prod.id)
+                                : [...selectedIds, prod.id],
+                            })
+                          }
+                          className="h-3.5 w-3.5 rounded accent-emerald-700 shrink-0"
+                        />
+                        <span className="truncate">{prod.name}</span>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 

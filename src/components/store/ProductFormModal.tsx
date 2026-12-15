@@ -85,6 +85,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [descriptionEn, setDescriptionEn] = useState(product?.description_en || '');
   const [isFeatured, setIsFeatured] = useState(product?.is_featured ?? true);
   const [showOnHome, setShowOnHome] = useState(product?.show_on_home ?? false);
+  const [freeShipping, setFreeShipping] = useState(Boolean(product?.free_shipping));
+  const [animateImage, setAnimateImage] = useState(Boolean(product?.animate_image));
   const [isActive, setIsActive] = useState(product?.is_active ?? true);
 
   // Custom Personalization (كتابة اسم أو عبارة خاصة)
@@ -248,6 +250,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       promo_label_en: promoLabelEn.trim() || undefined,
       is_featured: isFeatured,
       show_on_home: showOnHome,
+      free_shipping: freeShipping,
+      animate_image: animateImage,
       is_active: isActive,
       created_at: product?.created_at || new Date().toISOString(),
     };
@@ -396,6 +400,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 المقاس المثالي: <span className="font-mono font-bold text-slate-800">800×600</span> أو{' '}
                 <span className="font-mono font-bold text-slate-800">800×800</span> px (حجم 100–250 KB) — تظهر كاملة بدون قص أو تمطيط.
               </div>
+              <label className="inline-flex items-center gap-2 text-xs font-extrabold text-indigo-900 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={animateImage}
+                  onChange={(e) => setAnimateImage(e.target.checked)}
+                  className="h-4 w-4 rounded accent-indigo-600"
+                />
+                <span>صورة متحركة (GIF / WebP) — الحفاظ على الحركة وتخزين سريع</span>
+              </label>
             </div>
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
               <StoreImage
@@ -403,6 +416,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 alt={name || 'معاينة الصورة'}
                 aspectClass="aspect-[4/3]"
                 fitMode="contain"
+                preserveAnimation={animateImage}
               />
             </div>
           </div>
@@ -917,6 +931,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 className="h-4 w-4 rounded accent-emerald-700"
               />
               <span>عرض في الصفحة العامة</span>
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs font-extrabold text-teal-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={freeShipping}
+                onChange={(e) => setFreeShipping(e.target.checked)}
+                className="h-4 w-4 rounded accent-teal-700"
+              />
+              <span>السعر شامل التوصيل (توصيل مجاني لهذا المنتج)</span>
             </label>
           </div>
 

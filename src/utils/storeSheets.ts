@@ -35,7 +35,13 @@ import {
   getLocalProgramRequests,
   saveLocalProgramRequests,
 } from './portalSheets';
-import { getDirectAnimatedImageUrl, getDirectImageUrl } from './mediaUrl';
+import {
+  getDirectAnimatedImageUrl,
+  getDirectImageUrl,
+  isLikelyAnimatedUrl,
+} from './mediaUrl';
+import type { SupportedLang } from './translations';
+import { getStoreUiText } from './storeI18n';
 
 const STORAGE_KEY_STORE_DATA = 'faseeh_store_data_v1';
 const STORAGE_KEY_STORE_CART = 'faseeh_store_cart_v1';
@@ -87,6 +93,92 @@ export function parseStoreFeatureCards(rawJson?: string): StoreFeatureCard[] {
   return DEFAULT_STORE_FEATURE_CARDS.map((c) => ({ ...c }));
 }
 
+export function parseProductIdList(raw: unknown): string[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return Array.from(new Set(raw.map((x) => String(x || '').trim()).filter(Boolean)));
+  }
+  const s = String(raw).trim();
+  if (!s) return [];
+  if (s.startsWith('[')) {
+    try {
+      const arr = JSON.parse(s);
+      if (Array.isArray(arr)) {
+        return Array.from(new Set(arr.map((x) => String(x || '').trim()).filter(Boolean)));
+      }
+    } catch {}
+  }
+  return Array.from(
+    new Set(
+      s
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+export function resolveProductPreserveAnimation(product?: {
+  image_url?: string;
+  animate_image?: boolean;
+}): boolean {
+  if (!product) return false;
+  return Boolean(product.animate_image) || isLikelyAnimatedUrl(product.image_url);
+}
+
+export interface DiscountEvalCartItem {
+  product_id: string;
+  line_total: number;
+}
+
+export function calculateStoreCartShipping(
+  items: Array<{ line_total: number; free_shipping?: boolean }>,
+  cityFee: number,
+  effectiveFreeMin: number
+): {
+  deliveryFee: number;
+  allFreeShipping: boolean;
+  hasAnyFreeShippingItem: boolean;
+  shippingEligibleSubtotal: number;
+  remainingForFreeShipping: number;
+} {
+  if (!Array.isArray(items) || items.length === 0) {
+    return {
+      deliveryFee: 0,
+      allFreeShipping: false,
+      hasAnyFreeShippingItem: false,
+      shippingEligibleSubtotal: 0,
+      remainingForFreeShipping: 0,
+    };
+  }
+  const hasAnyFreeShippingItem = items.some((x) => Boolean(x.free_shipping));
+  const allFreeShipping = items.every((x) => Boolean(x.free_shipping));
+  const shippingEligibleSubtotal = items.reduce(
+    (sum, x) => (x.free_shipping ? sum : sum + Math.max(0, Number(x.line_total) || 0)),
+    0
+  );
+  if (allFreeShipping || shippingEligibleSubtotal <= 0) {
+    return {
+      deliveryFee: 0,
+      allFreeShipping: true,
+      hasAnyFreeShippingItem,
+      shippingEligibleSubtotal: 0,
+      remainingForFreeShipping: 0,
+    };
+  }
+  const cleanFreeMin = Math.max(0, Number(effectiveFreeMin) || 0);
+  const cleanCityFee = Math.max(0, Number(cityFee) || 0);
+  const reachedFreeMin = cleanFreeMin > 0 && shippingEligibleSubtotal >= cleanFreeMin;
+  return {
+    deliveryFee: reachedFreeMin ? 0 : cleanCityFee,
+    allFreeShipping: false,
+    hasAnyFreeShippingItem,
+    shippingEligibleSubtotal,
+    remainingForFreeShipping:
+      cleanFreeMin > 0 && !reachedFreeMin ? cleanFreeMin - shippingEligibleSubtotal : 0,
+  };
+}
+
 export function parseSubscriberDiscount(rawJson?: string): StoreSubscriberDiscountConfig {
   if (!rawJson || !rawJson.trim()) {
     return { ...DEFAULT_SUBSCRIBER_DISCOUNT };
@@ -99,6 +191,8 @@ export function parseSubscriberDiscount(rawJson?: string): StoreSubscriberDiscou
         discount_type: p.discount_type === 'fixed' ? 'fixed' : 'percent',
         discount_value: Math.max(0, Number(p.discount_value) || 0),
         min_order: Math.max(0, Number(p.min_order) || 0),
+        min_order_scope: p.min_order_scope === 'order_subtotal' ? 'order_subtotal' : 'eligible_items',
+        product_ids: parseProductIdList(p.product_ids),
         max_uses: Math.max(0, Number(p.max_uses) || 0),
         used_count: Math.max(0, Number(p.used_count) || 0),
         expires_at: String(p.expires_at || ''),
@@ -126,47 +220,90 @@ export function evaluateSubscriberDiscount(
   subtotal: number,
   currency: string,
   isVerifiedSubscriber: boolean,
-  subscriberUsedCount = 0
-): { valid: boolean; discount: number; message: string } {
+  subscriberUsedCount = 0,
+  cartItems?: DiscountEvalCartItem[],
+  lang: SupportedLang = 'ar',
+  settings?: StoreSettings
+): { valid: boolean; discount: number; eligibleSubtotal: number; message: string } {
+  const t = (key: string) => getStoreUiText(settings, key, lang);
+
   if (!isVerifiedSubscriber) {
-    return { valid: false, discount: 0, message: 'يرجى التحقق من رقم المشترك أولاً.' };
+    return {
+      valid: false,
+      discount: 0,
+      eligibleSubtotal: 0,
+      message: t('subscriber_enter_id_err'),
+    };
   }
   if (!config.enabled) {
     return {
       valid: false,
       discount: 0,
-      message: 'تم التحقق من رقم المشترك، ولكن خصم المشتركين غير مفعّل حالياً في المتجر.',
+      eligibleSubtotal: 0,
+      message: t('subscriber_discount_disabled_msg'),
     };
   }
   if (config.expires_at) {
     const expTime = parseEndDateMs(config.expires_at);
     if (expTime !== null && Date.now() > expTime) {
-      return { valid: false, discount: 0, message: 'انتهت مدة عرض خصم المشتركين.' };
+      return {
+        valid: false,
+        discount: 0,
+        eligibleSubtotal: 0,
+        message: t('subscriber_discount_expired_err'),
+      };
     }
   }
   if (config.max_uses > 0 && subscriberUsedCount >= config.max_uses) {
     return {
       valid: false,
       discount: 0,
-      message: `لقد استنفدت الحد الأقصى لاستخدام خصم المشتركين المسموح لحسابك (${config.max_uses}).`,
+      eligibleSubtotal: 0,
+      message: `${t('subscriber_max_uses_err')} (${config.max_uses}).`,
     };
   }
-  if (subtotal < config.min_order) {
-    return {
-      valid: false,
-      discount: 0,
-      message: `تم التحقق من اشتراكك! الحد الأدنى لتطبيق خصم المشتركين هو ${config.min_order} ${currency}.`,
-    };
+
+  const targetIds = Array.isArray(config.product_ids) ? config.product_ids.filter(Boolean) : [];
+  let eligibleSubtotal = subtotal;
+  if (targetIds.length > 0 && Array.isArray(cartItems)) {
+    const allowedSet = new Set(targetIds);
+    eligibleSubtotal = cartItems.reduce(
+      (sum, item) => (allowedSet.has(item.product_id) ? sum + Math.max(0, Number(item.line_total) || 0) : sum),
+      0
+    );
+    if (eligibleSubtotal <= 0) {
+      return {
+        valid: false,
+        discount: 0,
+        eligibleSubtotal: 0,
+        message: t('discount_not_applicable_products_err'),
+      };
+    }
   }
+
+  if (config.min_order > 0) {
+    const minBase =
+      config.min_order_scope === 'order_subtotal' ? subtotal : eligibleSubtotal;
+    if (minBase < config.min_order) {
+      return {
+        valid: false,
+        discount: 0,
+        eligibleSubtotal,
+        message: `${t('subscriber_min_order_err')} ${config.min_order} ${currency}.`,
+      };
+    }
+  }
+
   const rawDiscount =
     config.discount_type === 'percent'
-      ? Math.round((subtotal * config.discount_value) / 100)
+      ? Math.round((eligibleSubtotal * config.discount_value) / 100)
       : config.discount_value;
-  const discount = Math.min(subtotal, Math.max(0, rawDiscount));
+  const discount = Math.min(eligibleSubtotal, Math.max(0, rawDiscount));
   return {
     valid: true,
     discount,
-    message: `تم التحقق من الاشتراك وتطبيق خصم المشتركين (${discount} ${currency}).`,
+    eligibleSubtotal,
+    message: `${t('subscriber_discount_applied_msg')} (${discount} ${currency}).`,
   };
 }
 
@@ -671,6 +808,8 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     promo_label_en: String(p.promo_label_en || ''),
     is_featured: Boolean(p.is_featured),
     show_on_home: p.show_on_home !== undefined ? Boolean(p.show_on_home) : idx < 3,
+    free_shipping: Boolean(p.free_shipping),
+    animate_image: Boolean(p.animate_image),
     is_active: p.is_active !== false,
     created_at: String(p.created_at || new Date().toISOString()),
   }));
@@ -736,6 +875,8 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     discount_type: c.discount_type === 'fixed' ? 'fixed' : 'percent',
     discount_value: Math.max(0, Number(c.discount_value) || 0),
     min_order: Math.max(0, Number(c.min_order) || 0),
+    min_order_scope: c.min_order_scope === 'order_subtotal' ? 'order_subtotal' : 'eligible_items',
+    product_ids: parseProductIdList(c.product_ids),
     max_uses: Math.max(0, Number(c.max_uses) || 0),
     used_count: Math.max(0, Number(c.used_count) || 0),
     expires_at: String(c.expires_at || ''),
@@ -879,43 +1020,104 @@ export function evaluateStoreCoupon(
   coupons: StoreCoupon[],
   code: string,
   subtotal: number,
-  currency: string
-): { valid: boolean; discount: number; normalizedCode: string; message: string } {
+  currency: string,
+  cartItems?: DiscountEvalCartItem[],
+  lang: SupportedLang = 'ar',
+  settings?: StoreSettings
+): {
+  valid: boolean;
+  discount: number;
+  eligibleSubtotal: number;
+  normalizedCode: string;
+  message: string;
+} {
+  const t = (key: string) => getStoreUiText(settings, key, lang);
   const cleanCode = code.trim().toUpperCase();
   if (!cleanCode) {
-    return { valid: false, discount: 0, normalizedCode: '', message: 'يرجى إدخال كود الكوبون.' };
+    return {
+      valid: false,
+      discount: 0,
+      eligibleSubtotal: 0,
+      normalizedCode: '',
+      message: t('coupon_enter_code_err'),
+    };
   }
   const coupon = coupons.find((c) => c.code.trim().toUpperCase() === cleanCode);
   if (!coupon || !coupon.is_active) {
-    return { valid: false, discount: 0, normalizedCode: cleanCode, message: 'كود الخصم غير صالح أو متوقف.' };
+    return {
+      valid: false,
+      discount: 0,
+      eligibleSubtotal: 0,
+      normalizedCode: cleanCode,
+      message: t('coupon_invalid_err'),
+    };
   }
   if (coupon.expires_at) {
     const expTime = parseEndDateMs(coupon.expires_at);
     if (expTime !== null && Date.now() > expTime) {
-      return { valid: false, discount: 0, normalizedCode: cleanCode, message: 'انتهت صلاحية هذا الكوبون.' };
+      return {
+        valid: false,
+        discount: 0,
+        eligibleSubtotal: 0,
+        normalizedCode: cleanCode,
+        message: t('coupon_expired_err'),
+      };
     }
   }
   if (coupon.max_uses > 0 && coupon.used_count >= coupon.max_uses) {
-    return { valid: false, discount: 0, normalizedCode: cleanCode, message: 'تم استنفاد الحد الأقصى لاستخدام الكوبون.' };
-  }
-  if (subtotal < coupon.min_order) {
     return {
       valid: false,
       discount: 0,
+      eligibleSubtotal: 0,
       normalizedCode: cleanCode,
-      message: `الحد الأدنى لتطبيق الكوبون هو ${coupon.min_order} ${currency}.`,
+      message: t('coupon_max_uses_err'),
     };
   }
+
+  const targetIds = Array.isArray(coupon.product_ids) ? coupon.product_ids.filter(Boolean) : [];
+  let eligibleSubtotal = subtotal;
+  if (targetIds.length > 0 && Array.isArray(cartItems)) {
+    const allowedSet = new Set(targetIds);
+    eligibleSubtotal = cartItems.reduce(
+      (sum, item) => (allowedSet.has(item.product_id) ? sum + Math.max(0, Number(item.line_total) || 0) : sum),
+      0
+    );
+    if (eligibleSubtotal <= 0) {
+      return {
+        valid: false,
+        discount: 0,
+        eligibleSubtotal: 0,
+        normalizedCode: cleanCode,
+        message: t('discount_not_applicable_products_err'),
+      };
+    }
+  }
+
+  if (coupon.min_order > 0) {
+    const minBase =
+      coupon.min_order_scope === 'order_subtotal' ? subtotal : eligibleSubtotal;
+    if (minBase < coupon.min_order) {
+      return {
+        valid: false,
+        discount: 0,
+        eligibleSubtotal,
+        normalizedCode: cleanCode,
+        message: `${t('coupon_min_order_err')} ${coupon.min_order} ${currency}.`,
+      };
+    }
+  }
+
   const rawDiscount =
     coupon.discount_type === 'percent'
-      ? Math.round((subtotal * coupon.discount_value) / 100)
+      ? Math.round((eligibleSubtotal * coupon.discount_value) / 100)
       : coupon.discount_value;
-  const discount = Math.min(subtotal, Math.max(0, rawDiscount));
+  const discount = Math.min(eligibleSubtotal, Math.max(0, rawDiscount));
   return {
     valid: true,
     discount,
+    eligibleSubtotal,
     normalizedCode: cleanCode,
-    message: `تم تطبيق خصم ${discount} ${currency}`,
+    message: `${t('coupon_applied_msg')} ${discount} ${currency}`,
   };
 }
 
@@ -1179,9 +1381,21 @@ export async function createStoreOrderInSheets(
   }
 
   const subtotal = orderItems.reduce((sum, x) => sum + x.line_total, 0);
+  const evalItems: DiscountEvalCartItem[] = orderItems.map((x) => ({
+    product_id: x.product_id,
+    line_total: x.line_total,
+  }));
   const couponRes = payload.coupon_code
-    ? evaluateStoreCoupon(storeData.coupons, payload.coupon_code, subtotal, storeData.settings.currency)
-    : { valid: false, discount: 0, normalizedCode: '', message: '' };
+    ? evaluateStoreCoupon(
+        storeData.coupons,
+        payload.coupon_code,
+        subtotal,
+        storeData.settings.currency,
+        evalItems,
+        'ar',
+        storeData.settings
+      )
+    : { valid: false, discount: 0, eligibleSubtotal: 0, normalizedCode: '', message: '' };
 
   const subDiscCfg = parseSubscriberDiscount(storeData.settings.subscriber_discount_json);
   const perSubUsed = Math.max(
@@ -1190,8 +1404,17 @@ export async function createStoreOrderInSheets(
   );
   const subDiscRes =
     payload.subscriber_id && payload.subscriber_verified
-      ? evaluateSubscriberDiscount(subDiscCfg, subtotal, storeData.settings.currency, true, perSubUsed)
-      : { valid: false, discount: 0, message: '' };
+      ? evaluateSubscriberDiscount(
+          subDiscCfg,
+          subtotal,
+          storeData.settings.currency,
+          true,
+          perSubUsed,
+          evalItems,
+          'ar',
+          storeData.settings
+        )
+      : { valid: false, discount: 0, eligibleSubtotal: 0, message: '' };
 
   const totalDiscount = Math.min(subtotal, couponRes.discount + subDiscRes.discount);
 
@@ -1201,7 +1424,15 @@ export async function createStoreOrderInSheets(
     selectedCity && selectedCity.free_shipping_min > 0
       ? selectedCity.free_shipping_min
       : storeData.settings.free_shipping_min;
-  const deliveryFee = freeMin > 0 && subtotal >= freeMin ? 0 : cityFee;
+  const shippingCalc = calculateStoreCartShipping(
+    orderItems.map((x) => {
+      const prod = storeData.products.find((p) => p.id === x.product_id);
+      return { line_total: x.line_total, free_shipping: Boolean(prod?.free_shipping) };
+    }),
+    cityFee,
+    freeMin
+  );
+  const deliveryFee = shippingCalc.deliveryFee;
   const total = Math.max(0, subtotal - totalDiscount + deliveryFee);
 
   const channelsObj = payload.contact_channels || {};

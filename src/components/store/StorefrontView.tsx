@@ -38,6 +38,7 @@ import {
   parseStoreFeatureCards,
   resolveDisplayedStoreBanners,
   resolveEffectiveProductPricing,
+  resolveProductPreserveAnimation,
 } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
 import {
@@ -620,12 +621,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             alt={prodName}
                             aspectClass="aspect-[4/3]"
                             fitMode="contain"
+                            preserveAnimation={resolveProductPreserveAnimation(product)}
                             className="w-full h-full object-contain p-3"
                           />
 
                           {pricing.isPromoActive && pricing.discountPercent > 0 && (
                             <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shadow-xs tabular-nums">
                               -{pricing.discountPercent}%{promoBadgeText ? ` · ${promoBadgeText}` : ''}
+                            </div>
+                          )}
+
+                          {product.free_shipping && (
+                            <div
+                              className={`absolute ${
+                                pricing.isPromoActive && pricing.discountPercent > 0 ? 'top-11' : 'top-3'
+                              } right-3 px-2 py-0.5 rounded-lg bg-teal-700 text-white text-[10px] font-extrabold shadow-xs inline-flex items-center gap-1`}
+                            >
+                              <Truck className="w-3 h-3 shrink-0" />
+                              <span>{tUi('free_shipping_included_badge')}</span>
                             </div>
                           )}
 
@@ -830,6 +843,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             alt={prodName}
                             aspectClass="aspect-square"
                             fitMode="contain"
+                            preserveAnimation={resolveProductPreserveAnimation(product)}
                           />
                           {pricing.isPromoActive && pricing.discountPercent > 0 && (
                             <span className="absolute bottom-0.5 right-0.5 px-1 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold tabular-nums">
@@ -842,8 +856,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           onClick={() => onSelectProduct(product)}
                           className="min-w-0 flex-1 cursor-pointer space-y-0.5"
                         >
-                          <div className="text-[10px] font-bold text-slate-500 truncate">
-                            {catLabel}
+                          <div className="text-[10px] font-bold text-slate-500 truncate flex items-center gap-1.5">
+                            <span className="truncate">{catLabel}</span>
+                            {product.free_shipping && (
+                              <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 font-extrabold text-[9px] shrink-0 inline-flex items-center gap-0.5">
+                                <Truck className="w-2.5 h-2.5" />
+                                <span>{tUi('free_shipping_included_badge')}</span>
+                              </span>
+                            )}
                           </div>
                           <h3 className="text-sm font-extrabold text-slate-900 truncate">
                             {prodName}
@@ -940,12 +960,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           alt={prodName}
                           aspectClass="aspect-[4/3]"
                           fitMode="contain"
+                          preserveAnimation={resolveProductPreserveAnimation(product)}
                           className="w-full h-full object-contain p-2 group-hover:scale-[1.03] transition-transform duration-300"
                         />
 
                         {pricing.isPromoActive && pricing.discountPercent > 0 && (
                           <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shadow-xs tabular-nums">
                             -{pricing.discountPercent}%{promoBadgeText ? ` · ${promoBadgeText}` : ''}
+                          </div>
+                        )}
+
+                        {product.free_shipping && (
+                          <div
+                            className={`absolute ${
+                              pricing.isPromoActive && pricing.discountPercent > 0 ? 'top-11' : 'top-3'
+                            } right-3 px-2 py-0.5 rounded-lg bg-teal-700 text-white text-[10px] font-extrabold shadow-xs inline-flex items-center gap-1`}
+                          >
+                            <Truck className="w-3 h-3 shrink-0" />
+                            <span>{tUi('free_shipping_included_badge')}</span>
                           </div>
                         )}
 

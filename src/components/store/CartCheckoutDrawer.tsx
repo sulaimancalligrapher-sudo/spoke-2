@@ -12,6 +12,7 @@ import {
   ShoppingCart,
   Tag,
   Trash2,
+  Truck,
   UserCheck,
   UserRound,
   X,
@@ -25,9 +26,11 @@ import type {
 } from '../../types';
 import {
   buildLineContactUrl,
+  calculateStoreCartShipping,
   clearLocalStoreGuestProfile,
   countSubscriberDiscountOrders,
   createStoreOrderInSheets,
+  type DiscountEvalCartItem,
   evaluateStoreCoupon,
   evaluateSubscriberDiscount,
   getLocalStoreGuestProfile,
@@ -35,6 +38,7 @@ import {
   parseProductVariants,
   parseSubscriberDiscount,
   resolveCartEntryUnitPrice,
+  resolveProductPreserveAnimation,
   saveLocalStoreGuestProfile,
   verifyStoreSubscriberInSheets,
 } from '../../utils/storeSheets';
@@ -188,7 +192,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     savedAddress: string;
     usedCount: number;
     valid: boolean;
-    message: string;
+    statusKind: 'auto_linked' | 'verified' | 'disabled' | 'not_found' | 'enter_id';
   } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
@@ -233,9 +237,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             savedAddress: localAddr?.address || '',
             usedCount: localUsed,
             valid: !isDisabled,
-            message: isDisabled
-              ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
-              : `أهلاً ${activeStudent.name} — تم ربط اشتراكك تلقائياً.`,
+            statusKind: isDisabled ? 'disabled' : 'auto_linked',
           }
     );
 
@@ -249,6 +251,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           Number(res.subscriberUsedCount) || 0,
           countSubscriberDiscountOrders(orders, cleanId)
         );
+        const effValid = res.found ? res.valid : !isDisabled;
         setVerifiedSubscriber({
           id: res.studentId || cleanId,
           name: res.studentName || activeStudent.name || '',
@@ -258,12 +261,14 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           savedCity: savedCity || localAddr?.city || '',
           savedAddress: savedAddress || localAddr?.address || '',
           usedCount: effectiveUsed,
-          valid: res.found ? res.valid : !isDisabled,
-          message: res.found
-            ? res.message
+          valid: effValid,
+          statusKind: res.found
+            ? res.valid
+              ? 'verified'
+              : 'disabled'
             : isDisabled
-            ? 'هذا الحساب معطّل حالياً ولا يستحق خصم المشتركين.'
-            : `أهلاً ${activeStudent.name} — تم ربط اشتراكك تلقائياً.`,
+            ? 'disabled'
+            : 'auto_linked',
         });
         if (res.phone) setCustomerPhone(res.phone);
         if (savedCity) setCustomerCity(savedCity);
@@ -323,20 +328,36 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const nowMs = Date.now();
 
-  const subtotal = useMemo(
+  const evalCartItems = useMemo<DiscountEvalCartItem[]>(
     () =>
-      items.reduce(
-        (sum, x) => sum + resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs) * x.qty,
-        0
-      ),
+      items.map((x) => ({
+        product_id: x.product.id,
+        line_total:
+          resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs) * x.qty,
+      })),
     [items, nowMs]
   );
 
-  const activeCouponDiscount = useMemo(() => {
-    if (!appliedCoupon) return 0;
-    const check = evaluateStoreCoupon(coupons, appliedCoupon.code, subtotal, settings.currency);
-    return check.valid ? check.discount : 0;
-  }, [appliedCoupon, coupons, subtotal, settings.currency]);
+  const subtotal = useMemo(
+    () => evalCartItems.reduce((sum, x) => sum + x.line_total, 0),
+    [evalCartItems]
+  );
+
+  const activeCouponEval = useMemo(() => {
+    if (!appliedCoupon) return null;
+    return evaluateStoreCoupon(
+      coupons,
+      appliedCoupon.code,
+      subtotal,
+      settings.currency,
+      evalCartItems,
+      lang,
+      settings
+    );
+  }, [appliedCoupon, coupons, subtotal, settings, evalCartItems, lang]);
+
+  const activeCouponDiscount =
+    activeCouponEval && activeCouponEval.valid ? activeCouponEval.discount : 0;
 
   const effectiveSubscriberUsedCount = useMemo(() => {
     if (!verifiedSubscriber?.id) return 0;
@@ -348,20 +369,41 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
   const activeSubscriberDiscountEval = useMemo(() => {
     if (!verifiedSubscriber?.valid) {
-      return { valid: false, discount: 0, message: '' };
+      return { valid: false, discount: 0, eligibleSubtotal: 0, message: '' };
     }
     return evaluateSubscriberDiscount(
       subDiscountCfg,
       subtotal,
       settings.currency,
       true,
-      effectiveSubscriberUsedCount
+      effectiveSubscriberUsedCount,
+      evalCartItems,
+      lang,
+      settings
     );
-  }, [verifiedSubscriber, subDiscountCfg, subtotal, settings.currency, effectiveSubscriberUsedCount]);
+  }, [verifiedSubscriber, subDiscountCfg, subtotal, settings, effectiveSubscriberUsedCount, evalCartItems, lang]);
 
   const activeSubscriberDiscount = activeSubscriberDiscountEval.valid
     ? activeSubscriberDiscountEval.discount
     : 0;
+
+  const verifiedSubscriberMessage = useMemo(() => {
+    if (!verifiedSubscriber) return '';
+    const subName = verifiedSubscriber.name || activeStudent?.name || '';
+    switch (verifiedSubscriber.statusKind) {
+      case 'verified':
+        return `${tUi('subscriber_welcome_prefix')} ${subName} — ${tUi('subscriber_verified_ok')}`;
+      case 'auto_linked':
+        return `${tUi('subscriber_welcome_prefix')} ${subName} — ${tUi('subscriber_auto_linked_msg')}`;
+      case 'disabled':
+        return tUi('subscriber_disabled_err');
+      case 'enter_id':
+        return tUi('subscriber_enter_id_err');
+      case 'not_found':
+      default:
+        return tUi('subscriber_not_found_err');
+    }
+  }, [verifiedSubscriber, activeStudent?.name, lang, settings.ui_translations_json]);
 
   const combinedDiscount = Math.min(subtotal, activeCouponDiscount + activeSubscriberDiscount);
 
@@ -374,12 +416,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     selectedCityZone && selectedCityZone.free_shipping_min > 0
       ? selectedCityZone.free_shipping_min
       : settings.free_shipping_min;
-  const deliveryFee =
-    items.length === 0
-      ? 0
-      : effectiveFreeMin > 0 && subtotal >= effectiveFreeMin
-      ? 0
-      : cityFee;
+
+  const shippingCalc = useMemo(
+    () =>
+      calculateStoreCartShipping(
+        items.map((x) => ({
+          line_total:
+            resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs) * x.qty,
+          free_shipping: Boolean(x.product.free_shipping),
+        })),
+        cityFee,
+        effectiveFreeMin
+      ),
+    [items, cityFee, effectiveFreeMin, nowMs]
+  );
+  const deliveryFee = shippingCalc.deliveryFee;
 
   const total = Math.max(0, subtotal - combinedDiscount + deliveryFee);
 
@@ -389,7 +440,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   if (!open) return null;
 
   const handleApplyCoupon = (): boolean => {
-    const res = evaluateStoreCoupon(coupons, couponInput, subtotal, settings.currency);
+    const res = evaluateStoreCoupon(
+      coupons,
+      couponInput,
+      subtotal,
+      settings.currency,
+      evalCartItems,
+      lang,
+      settings
+    );
     if (res.valid) {
       setAppliedCoupon({ code: res.normalizedCode, discount: res.discount });
       setCouponMessage(res.message);
@@ -414,12 +473,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         savedAddress: '',
         usedCount: 0,
         valid: false,
-        message:
-          lang === 'th'
-            ? 'กรุณากรอกรหัสสมาชิกก่อน'
-            : lang === 'en'
-            ? 'Please enter your subscriber ID first.'
-            : 'يرجى إدخال رقم المشترك أولاً.',
+        statusKind: 'enter_id',
       });
       return false;
     }
@@ -451,7 +505,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         savedAddress,
         usedCount,
         valid: res.valid,
-        message: res.message,
+        statusKind: res.valid ? 'verified' : res.found ? 'disabled' : 'not_found',
       });
 
       if (res.valid) {
@@ -925,6 +979,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                           alt={prodName}
                           aspectClass="w-full h-full"
                           fitMode="contain"
+                          preserveAnimation={resolveProductPreserveAnimation(item.product)}
                         />
                       </div>
                       <div className="flex-1 min-w-0 space-y-1">
@@ -944,6 +999,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         {variantDisplay && (
                           <p className="text-[11px] text-slate-500 font-semibold">
                             {variantDisplay}
+                          </p>
+                        )}
+                        {item.product.free_shipping && (
+                          <p className="text-[10px] font-extrabold text-teal-800 inline-flex items-center gap-1">
+                            <Truck className="w-3 h-3 shrink-0" />
+                            <span>{tUi('free_shipping_included_badge')}</span>
                           </p>
                         )}
                         {item.custom_text && (
@@ -1006,13 +1067,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     {tUi('coupon_apply')}
                   </button>
                 </div>
-                {couponMessage && (
+                {(activeCouponEval?.message || couponMessage) && (
                   <p
                     className={`text-xs font-bold ${
-                      appliedCoupon ? 'text-emerald-700' : 'text-rose-700'
+                      activeCouponDiscount > 0 ? 'text-emerald-700' : 'text-rose-700'
                     }`}
                   >
-                    {couponMessage}
+                    {appliedCoupon && activeCouponEval ? activeCouponEval.message : couponMessage}
                   </p>
                 )}
               </div>
@@ -1037,7 +1098,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         verifiedSubscriber.valid ? 'text-emerald-800' : 'text-rose-700'
                       }`}
                     >
-                      {verifiedSubscriber.message}
+                      {verifiedSubscriberMessage}
                     </p>
                   )}
                   {verifiedSubscriber?.valid && subDiscountCfg.enabled && (
@@ -1096,7 +1157,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                           verifiedSubscriber.valid ? 'text-emerald-800' : 'text-rose-700'
                         }`}
                       >
-                        {verifiedSubscriber.message}
+                        {verifiedSubscriberMessage}
                       </p>
                       {verifiedSubscriber.valid && subDiscountCfg.enabled && (
                         <p
@@ -1180,7 +1241,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       onClick={() => setStep('cart')}
                       className="text-[11px] font-bold text-emerald-800 underline cursor-pointer shrink-0"
                     >
-                      {verifiedSubscriber?.valid ? 'تعديل' : tUi('subscriber_verify_btn')}
+                      {verifiedSubscriber?.valid
+                        ? lang === 'th'
+                          ? 'แก้ไข'
+                          : lang === 'en'
+                          ? 'Edit'
+                          : 'تعديل'
+                        : tUi('subscriber_verify_btn')}
                     </button>
                   )}
                 </div>
@@ -1490,12 +1557,20 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   {deliveryFee === 0 ? tUi('free_label') : `${deliveryFee} ${settings.currency}`}
                 </span>
               </div>
-              {effectiveFreeMin > 0 && subtotal < effectiveFreeMin && (
-                <p className="text-[11px] font-bold text-amber-700">
-                  {tUi('free_shipping_add_prefix')} {effectiveFreeMin - subtotal}{' '}
-                  {settings.currency} {tUi('free_shipping_add_suffix')}
-                  {selectedCityDisplayName ? ` (${selectedCityDisplayName} · ${effectiveFreeMin} ${settings.currency})` : ''}
+              {shippingCalc.allFreeShipping ? (
+                <p className="text-[11px] font-bold text-teal-800">
+                  {tUi('free_shipping_all_items_note')}
                 </p>
+              ) : (
+                shippingCalc.remainingForFreeShipping > 0 && (
+                  <p className="text-[11px] font-bold text-amber-700">
+                    {tUi('free_shipping_add_prefix')} {shippingCalc.remainingForFreeShipping}{' '}
+                    {settings.currency} {tUi('free_shipping_add_suffix')}
+                    {selectedCityDisplayName
+                      ? ` (${selectedCityDisplayName} · ${effectiveFreeMin} ${settings.currency})`
+                      : ''}
+                  </p>
+                )
               )}
               <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-extrabold text-slate-900">
                 <span>{tUi('final_total_label')}</span>

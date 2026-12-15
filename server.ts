@@ -677,6 +677,16 @@ app.get('/api/proxy-audio', async (req, res) => {
   }
 });
 
+interface ProxyImageCacheEntry {
+  buffer: Buffer;
+  contentType: string;
+  cachedAt: number;
+}
+const proxyImageCache = new Map<string, ProxyImageCacheEntry>();
+const PROXY_IMAGE_CACHE_TTL_MS = 30 * 60 * 1000;
+const PROXY_IMAGE_MAX_ITEM_BYTES = 12 * 1024 * 1024;
+const PROXY_IMAGE_MAX_ENTRIES = 28;
+
 /**
  * Proxy Google Drive / external images with CORS headers for Canvas annotation & captureStream recording
  */
@@ -699,12 +709,32 @@ app.get('/api/proxy-image', async (req, res) => {
       fileIdParam = extractDriveId(rawUrl);
     }
 
+    const preferOriginal = req.query.original === '1' || req.query.original === 'true';
+    const cacheKey = fileIdParam
+      ? `drive:${fileIdParam}:${preferOriginal ? 'orig' : 'opt'}`
+      : rawUrl
+      ? `url:${rawUrl}:${preferOriginal ? 'orig' : 'opt'}`
+      : '';
+
+    if (cacheKey) {
+      const hit = proxyImageCache.get(cacheKey);
+      if (hit && Date.now() - hit.cachedAt < PROXY_IMAGE_CACHE_TTL_MS) {
+        // Refresh LRU order
+        proxyImageCache.delete(cacheKey);
+        proxyImageCache.set(cacheKey, hit);
+        res.setHeader('Content-Type', hit.contentType);
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        return res.send(hit.buffer);
+      }
+      if (hit) proxyImageCache.delete(cacheKey);
+    }
+
     if (fileIdParam) {
       if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileIdParam)) {
         return res.status(400).send('Invalid file ID');
       }
       const encId = encodeURIComponent(fileIdParam);
-      const preferOriginal = req.query.original === '1' || req.query.original === 'true';
       if (preferOriginal) {
         candidates.push(
           `https://drive.usercontent.google.com/download?id=${encId}&export=download&authuser=0`,
@@ -781,9 +811,22 @@ app.get('/api/proxy-image', async (req, res) => {
         const buffer = Buffer.from(arrayBuffer);
         if (buffer.length === 0) continue;
 
-        res.setHeader('Content-Type', contentType.startsWith('image/') ? contentType : 'image/jpeg');
+        const finalContentType = contentType.startsWith('image/') ? contentType : 'image/jpeg';
+        if (cacheKey && buffer.length <= PROXY_IMAGE_MAX_ITEM_BYTES) {
+          if (proxyImageCache.size >= PROXY_IMAGE_MAX_ENTRIES) {
+            const oldestKey = proxyImageCache.keys().next().value;
+            if (oldestKey) proxyImageCache.delete(oldestKey);
+          }
+          proxyImageCache.set(cacheKey, {
+            buffer,
+            contentType: finalContentType,
+            cachedAt: Date.now(),
+          });
+        }
+
+        res.setHeader('Content-Type', finalContentType);
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
         return res.send(buffer);
       } catch {
         // try next mirror

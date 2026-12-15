@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyZh_Uco65K1d4jmud1d5a5TAULEcAt-2mI2MK3bAM1gIA-dL0TVXpGDZdE4BxNE_jpTg/exec';
+  'https://script.google.com/macros/s/AKfycbyW_XWrmD0cpuj7ARhWAWaU-SFMVPJW_JDFMZS8gFL0QTWgPNEzqWVKwg9wEPmjzc9wIQ/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -10292,6 +10292,8 @@ function readStoreDataGS(ss, includeAdminOrders) {
       custom_text_fee: Number(r.custom_text_fee) || 0,
       is_featured: storeBoolGS(r.is_featured, false),
       show_on_home: (r.show_on_home !== undefined && r.show_on_home !== "") ? storeBoolGS(r.show_on_home, false) : (idx < 3),
+      free_shipping: storeBoolGS(r.free_shipping, false),
+      animate_image: storeBoolGS(r.animate_image, false),
       is_active: storeBoolGS(r.is_active, true),
       created_at: String(r.created_at || new Date().toISOString())
     };
@@ -10315,12 +10317,24 @@ function readStoreDataGS(ss, includeAdminOrders) {
 
   var coupObjs = storeSheetToObjectsGS(ss.getSheetByName(STORE_COUPONS_SHEET));
   var coupons = coupObjs.map(function(r, idx) {
+    var prodIds = [];
+    try {
+      var rawPids = String(r.product_ids || "").trim();
+      if (rawPids.indexOf("[") === 0) {
+        var parsedPids = JSON.parse(rawPids);
+        if (Array.isArray(parsedPids)) prodIds = parsedPids.map(function(x) { return String(x || "").trim(); }).filter(Boolean);
+      } else if (rawPids) {
+        prodIds = rawPids.split(",").map(function(x) { return x.trim(); }).filter(Boolean);
+      }
+    } catch (e) {}
     return {
       id: String(r.id || ("coup_" + (idx + 1))).trim(),
       code: String(r.code || "").trim().toUpperCase(),
       discount_type: String(r.discount_type || "percent") === "fixed" ? "fixed" : "percent",
       discount_value: Number(r.discount_value) || 0,
       min_order: Number(r.min_order) || 0,
+      min_order_scope: String(r.min_order_scope || "eligible_items") === "order_subtotal" ? "order_subtotal" : "eligible_items",
+      product_ids: prodIds,
       max_uses: Number(r.max_uses) || 0,
       used_count: Number(r.used_count) || 0,
       expires_at: fmtStoreScheduleValGS(r.expires_at),
@@ -10450,7 +10464,8 @@ function writeStoreDataGS(ss, storeData) {
       "sort_order", "promo_enabled", "promo_price", "promo_starts_at", "promo_ends_at",
       "promo_show_countdown", "promo_label", "promo_label_th", "promo_label_en",
       "video_url", "custom_text_enabled", "custom_text_label", "custom_text_label_th",
-      "custom_text_label_en", "custom_text_required", "custom_text_max_length", "custom_text_fee"
+      "custom_text_label_en", "custom_text_required", "custom_text_max_length", "custom_text_fee",
+      "free_shipping", "animate_image"
     ];
     var prodSheet = ensureStoreSheetGS(ss, STORE_PRODUCTS_SHEET, prodHeaders, "#115e59");
     if (prodSheet.getLastColumn() < prodHeaders.length) {
@@ -10495,7 +10510,9 @@ function writeStoreDataGS(ss, storeData) {
           String(p.custom_text_label_en || ""),
           p.custom_text_required ? "true" : "false",
           Number(p.custom_text_max_length) || 60,
-          Number(p.custom_text_fee) || 0
+          Number(p.custom_text_fee) || 0,
+          p.free_shipping ? "true" : "false",
+          p.animate_image ? "true" : "false"
         ];
       });
       prodSheet.getRange(2, 23, prodRows.length, 2).setNumberFormat("@");
@@ -10519,9 +10536,12 @@ function writeStoreDataGS(ss, storeData) {
   }
 
   if (Array.isArray(storeData.coupons)) {
-    var coupHeaders = ["id", "code", "discount_type", "discount_value", "min_order", "max_uses", "used_count", "expires_at", "is_active"];
+    var coupHeaders = ["id", "code", "discount_type", "discount_value", "min_order", "max_uses", "used_count", "expires_at", "is_active", "product_ids", "min_order_scope"];
     var coupSheet = ensureStoreSheetGS(ss, STORE_COUPONS_SHEET, coupHeaders, "#92400e");
-    if (coupSheet.getLastRow() > 1) coupSheet.getRange(2, 1, coupSheet.getLastRow() - 1, coupHeaders.length).clearContent();
+    if (coupSheet.getLastColumn() < coupHeaders.length) {
+      coupSheet.getRange(1, 1, 1, coupHeaders.length).setValues([coupHeaders]).setBackground("#92400e").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    if (coupSheet.getLastRow() > 1) coupSheet.getRange(2, 1, coupSheet.getLastRow() - 1, Math.max(coupHeaders.length, coupSheet.getLastColumn())).clearContent();
     if (storeData.coupons.length > 0) {
       var coupRows = storeData.coupons.map(function(c, i) {
         return [
@@ -10533,7 +10553,9 @@ function writeStoreDataGS(ss, storeData) {
           Number(c.max_uses) || 0,
           Number(c.used_count) || 0,
           String(c.expires_at || ""),
-          c.is_active === false ? "false" : "true"
+          c.is_active === false ? "false" : "true",
+          JSON.stringify(Array.isArray(c.product_ids) ? c.product_ids : []),
+          String(c.min_order_scope || "eligible_items")
         ];
       });
       coupSheet.getRange(2, 8, coupRows.length, 1).setNumberFormat("@");

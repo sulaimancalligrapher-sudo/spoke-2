@@ -9,6 +9,7 @@ import {
   PenLine,
   PlayCircle,
   ShoppingCart,
+  Truck,
   Plus,
   X,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import {
   formatCountdownParts,
   resolveCartEntryUnitPrice,
   resolveEffectiveProductPricing,
+  resolveProductPreserveAnimation,
   resolveVariantUnitPrice,
 } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
@@ -253,10 +255,21 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 alt={prodName}
                 aspectClass="aspect-[4/3]"
                 fitMode="contain"
+                preserveAnimation={resolveProductPreserveAnimation(product)}
               />
               {pricing.isPromoActive && pricing.discountPercent > 0 && (
                 <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-extrabold shadow-xs tabular-nums">
                   -{pricing.discountPercent}%
+                </div>
+              )}
+              {product.free_shipping && (
+                <div
+                  className={`absolute ${
+                    pricing.isPromoActive && pricing.discountPercent > 0 ? 'top-11' : 'top-3'
+                  } right-3 px-2.5 py-1 rounded-lg bg-teal-700 text-white text-[11px] font-extrabold shadow-xs inline-flex items-center gap-1`}
+                >
+                  <Truck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tUi('free_shipping_included_badge')}</span>
                 </div>
               )}
             </div>
@@ -324,7 +337,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 {prodName}
               </h2>
 
-              <div className="flex items-baseline gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span
                   className={`text-2xl font-extrabold tabular-nums ${
                     pricing.isPromoActive ? 'text-rose-700' : 'text-emerald-900'
@@ -335,6 +348,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 {pricing.crossedOutPrice !== null && pricing.crossedOutPrice > currentPrice && (
                   <span className="text-sm text-slate-400 line-through tabular-nums">
                     {pricing.crossedOutPrice} {settings.currency}
+                  </span>
+                )}
+                {product.free_shipping && (
+                  <span className="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 text-xs font-extrabold inline-flex items-center gap-1">
+                    <Truck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                    <span>{tUi('free_shipping_included_badge')}</span>
                   </span>
                 )}
               </div>

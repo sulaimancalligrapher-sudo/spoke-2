@@ -1338,8 +1338,38 @@ export function buildAccessShareUrl(lang?: SupportedLang): string {
   return `${window.location.origin}${window.location.pathname}?share=access${langQ}&openExternalBrowser=1`;
 }
 
+const PORTAL_OG_UNSUPPORTED_KEY = 'faseeh_og_cache_api_unsupported';
+
+function shouldAttemptServerOgCache(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.sessionStorage?.getItem(PORTAL_OG_UNSUPPORTED_KEY) === '1') {
+      return false;
+    }
+    const proto = window.location.protocol.toLowerCase();
+    if (proto !== 'http:' && proto !== 'https:') return false;
+    const h = window.location.hostname.toLowerCase();
+    // Static hosts do not run server.ts Express routes (/api/*)
+    if (
+      h.endsWith('.github.io') ||
+      h.endsWith('.gitlab.io') ||
+      h.endsWith('.pages.dev') ||
+      h.endsWith('.netlify.app') ||
+      h.endsWith('.vercel.app') ||
+      h.endsWith('.web.app') ||
+      h.endsWith('.firebaseapp.com') ||
+      h.endsWith('.surge.sh')
+    ) {
+      return false;
+    }
+    return isDevPreviewOrigin() || h.endsWith('.run.app');
+  } catch {
+    return false;
+  }
+}
+
 async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (!shouldAttemptServerOgCache()) return;
   try {
     const safePayload = {
       settings: {
@@ -1380,11 +1410,16 @@ async function syncPortalOgCacheBestEffort(clean: PortalPublicData): Promise<voi
           galleryImages: Array.isArray(it.galleryImages) ? it.galleryImages.slice(0, 10) : [],
         })),
     };
-    await fetch('/api/portal-og-cache', {
+    const resp = await fetch('/api/portal-og-cache', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(safePayload),
-    }).catch(() => {});
+    });
+    if (resp.status === 404) {
+      try {
+        window.sessionStorage?.setItem(PORTAL_OG_UNSUPPORTED_KEY, '1');
+      } catch {}
+    }
   } catch {}
 }
 

@@ -90,6 +90,31 @@ export function getDirectImageUrl(url: string | undefined): string {
   return normalizeMediaUrl(url, 'image');
 }
 
+export function isLikelyAnimatedUrl(url: string | undefined): boolean {
+  const s = (url || '').trim().toLowerCase();
+  if (!s) return false;
+  if (s.startsWith('data:image/gif') || s.startsWith('data:image/webp')) return true;
+  const cleanPath = s.split('#')[0].split('?')[0];
+  if (cleanPath.endsWith('.gif') || cleanPath.endsWith('.apng')) return true;
+  if (s.includes('fm=gif') || s.includes('format=gif')) return true;
+  return false;
+}
+
+function isStaticHostWithoutApi(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname.toLowerCase();
+  return (
+    h.endsWith('.github.io') ||
+    h.endsWith('.gitlab.io') ||
+    h.endsWith('.pages.dev') ||
+    h.endsWith('.netlify.app') ||
+    h.endsWith('.vercel.app') ||
+    h.endsWith('.web.app') ||
+    h.endsWith('.firebaseapp.com') ||
+    h.endsWith('.surge.sh')
+  );
+}
+
 /**
  * Preserve original bytes (no server/CDN recompression) for animated GIF / WebP banners & showcases
  */
@@ -101,6 +126,9 @@ export function getDirectAnimatedImageUrl(url: string | undefined): string {
   }
   const driveId = extractDriveFileId(trimmed);
   if (driveId) {
+    if (isStaticHostWithoutApi()) {
+      return `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}`;
+    }
     return `/api/proxy-image?id=${encodeURIComponent(driveId)}&original=1`;
   }
   return normalizeMediaUrl(trimmed, 'image');
