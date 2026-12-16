@@ -914,7 +914,7 @@ export interface ProgramRequestRecord {
 // =========================================================================
 
 export type StoreOrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
-export type StorePaymentMethod = 'direct_contact' | 'cod' | 'bank_transfer';
+export type StorePaymentMethod = 'direct_contact' | 'cod' | 'bank_transfer' | 'cash';
 export type StoreCouponDiscountType = 'percent' | 'fixed';
 export type StoreTrainingFormat = 'online_live' | 'in_person' | 'recorded';
 
@@ -1017,6 +1017,7 @@ export interface StoreProduct {
   description_th?: string;
   description_en?: string;
   price: number;
+  cost_price?: number | null;
   compare_at_price: number | null;
   stock: number;
   image_url: string;
@@ -1109,6 +1110,7 @@ export interface StoreOrderItem {
   custom_fee?: number;
   qty: number;
   unit_price: number;
+  cost_price?: number | null;
   line_total: number;
 }
 
@@ -1126,6 +1128,12 @@ export interface StoreOrder {
   discount_amount: number;
   subscriber_id?: string;
   subscriber_discount?: number;
+  admin_discount?: number;
+  admin_discount_reason?: string;
+  order_source?: 'online' | 'pos';
+  cashier_name?: string;
+  amount_paid?: number;
+  change_given?: number;
   contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
   is_hidden?: boolean;
   items: StoreOrderItem[];
@@ -1134,6 +1142,16 @@ export interface StoreOrder {
   total: number;
   status: StoreOrderStatus;
   notes: string;
+}
+
+export interface StoreExpense {
+  id: string;
+  date: string;
+  category: string;
+  description: string;
+  amount: number;
+  recorded_by?: string;
+  created_at: string;
 }
 
 export interface StoreCartEntry {
@@ -1152,6 +1170,7 @@ export interface StorePublicData {
   cities: StoreCityZone[];
   coupons: StoreCoupon[];
   orders: StoreOrder[];
+  expenses?: StoreExpense[];
 }
 
 // =========================

@@ -66,6 +66,7 @@ import { MarkingWorkspace } from './components/marking/MarkingWorkspace';
 import { StudentCorrectionsModal } from './components/marking/StudentCorrectionsModal';
 import { StudentBagDownloadPortal } from './components/StudentBagDownloadPortal';
 import { LiveQuickControlView } from './components/LiveQuickControlView';
+import { PosCashierView } from './components/store/PosCashierView';
 import { fetchStudentMarkingCorrections } from './utils/markingSheets';
 import {
   fetchPortalDataFromSheets,
@@ -277,10 +278,10 @@ export default function App() {
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [streak, setStreak] = useState(0);
 
-  // Separate Admin View routing (supports URL: #control / #admin and isolated ?live=control)
+  // Separate Admin View routing (supports URL: #control / #admin, ?live=control, and ?page=pos)
   const [isAdminView, setIsAdminView] = useState(false);
   const [isLiveQuickControlView, setIsLiveQuickControlView] = useState(false);
-  const pendingAdminDestRef = useRef<'full' | 'live'>('full');
+  const pendingAdminDestRef = useRef<'full' | 'live' | 'pos'>('full');
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
     return getStoredAdminSession().authed;
   });
@@ -487,6 +488,17 @@ export default function App() {
         h === '#archive-download' ||
         h === '#student-bag'
       );
+    } catch {
+      return false;
+    }
+  });
+  const [isPosRouteMode, setIsPosRouteMode] = useState<boolean>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const pg = (sp.get('page') || '').toLowerCase();
+      const h = (window.location.hash || '').toLowerCase();
+      const p = (window.location.pathname || '').toLowerCase();
+      return pg === 'pos' || h === '#pos' || p === '/pos';
     } catch {
       return false;
     }
@@ -1155,9 +1167,32 @@ export default function App() {
       if (isMarkingRoute) {
         setIsAdminView(false);
         setIsLiveQuickControlView(false);
+        setIsPosRouteMode(false);
         setStoreRouteMode('none');
         return;
       }
+
+      const isPosRoute =
+        pageParam === 'pos' ||
+        hash.toLowerCase() === '#pos' ||
+        path === '/pos';
+      if (isPosRoute) {
+        setStoreRouteMode('none');
+        setIsAdminView(false);
+        setIsLiveQuickControlView(false);
+        setIsPortalPreview(false);
+        setIsPosRouteMode(true);
+        const session = getStoredAdminSession();
+        if (session.authed) {
+          setIsAdminAuthenticated(true);
+          setAdminAccessLevel(session.level);
+        } else {
+          pendingAdminDestRef.current = 'pos';
+          setShowAdminLoginModal(true);
+        }
+        return;
+      }
+      setIsPosRouteMode(false);
 
       const isLiveQuickRoute =
         (searchParams.get('live') || '').trim().toLowerCase() === 'control' ||
@@ -1167,6 +1202,7 @@ export default function App() {
         setStoreRouteMode('none');
         setIsAdminView(false);
         setIsPortalPreview(false);
+        setIsPosRouteMode(false);
         setIsLiveQuickControlView(true);
         const authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
         if (authed) {
@@ -2993,11 +3029,18 @@ export default function App() {
     setShowAdminLoginModal(false);
     setStoreRouteMode('none');
     setIsPortalPreview(false);
-    if (pendingAdminDestRef.current === 'live' || isLiveQuickControlView) {
+    if (pendingAdminDestRef.current === 'pos' || isPosRouteMode) {
       pendingAdminDestRef.current = 'full';
+      setIsPosRouteMode(true);
+      setIsLiveQuickControlView(false);
+      setIsAdminView(false);
+    } else if (pendingAdminDestRef.current === 'live' || isLiveQuickControlView) {
+      pendingAdminDestRef.current = 'full';
+      setIsPosRouteMode(false);
       setIsLiveQuickControlView(true);
       setIsAdminView(false);
     } else if (accessLevel >= 2) {
+      setIsPosRouteMode(false);
       setIsLiveQuickControlView(false);
       setIsAdminView(true);
     } else {
@@ -3010,6 +3053,7 @@ export default function App() {
     setIsAdminAuthenticated(false);
     setAdminAccessLevel(2);
     clearAdminSession();
+    setIsPosRouteMode(false);
     setIsLiveQuickControlView(false);
     setIsAdminView(false);
   };
@@ -3028,6 +3072,7 @@ export default function App() {
       clearAdminSession();
       setIsAdminAuthenticated(false);
       setAdminAccessLevel(2);
+      setIsPosRouteMode(false);
       setIsLiveQuickControlView(false);
       setIsAdminView(false);
       setAdminAuthNotice('تم إغلاق الجلسة تلقائياً: تم إيقاف صلاحية الدخول من ورقة الرئيسية.');
@@ -3039,12 +3084,17 @@ export default function App() {
       setIsAdminView(false);
       setAdminAuthNotice('تم تحديث صلاحيتك في ورقة الرئيسية إلى شاشة التحكم السريع اليومي فقط.');
     }
-  }, [homeConfig?.adminUsers, isAdminAuthenticated, isAdminView, isLiveQuickControlView]);
+  }, [homeConfig?.adminUsers, isAdminAuthenticated, isAdminView, isLiveQuickControlView, isPosRouteMode]);
 
-  // Background check every 45s while an admin/marking panel is open to force-evict immediately on Sheet changes
+  // Background check every 45s while an admin/marking/POS panel is open to force-evict immediately on Sheet changes
   useEffect(() => {
     if (!sheetsConfig.webhookUrl) return;
-    if (!(markingRouteMode || (isAdminAuthenticated && (isAdminView || isLiveQuickControlView)))) {
+    if (
+      !(
+        markingRouteMode ||
+        (isAdminAuthenticated && (isAdminView || isLiveQuickControlView || isPosRouteMode))
+      )
+    ) {
       return;
     }
     const intervalId = window.setInterval(() => {
@@ -3056,9 +3106,32 @@ export default function App() {
         .catch(() => {});
     }, 45000);
     return () => window.clearInterval(intervalId);
-  }, [sheetsConfig.webhookUrl, isAdminAuthenticated, isAdminView, isLiveQuickControlView, markingRouteMode]);
+  }, [
+    sheetsConfig.webhookUrl,
+    isAdminAuthenticated,
+    isAdminView,
+    isLiveQuickControlView,
+    isPosRouteMode,
+    markingRouteMode,
+  ]);
+
+  // Pull fresh inventory, cost prices, orders & coupons when POS route is opened by an authenticated staff member
+  useEffect(() => {
+    if (!isPosRouteMode || !isAdminAuthenticated) return;
+    const url = (sheetsConfig.webhookUrl || '').trim();
+    if (!url.startsWith('http')) return;
+    fetchStoreDataFromSheets(url, true)
+      .then((res) => {
+        if (res.success && res.data) {
+          setStoreData(res.data);
+          saveLocalStoreData(res.data);
+        }
+      })
+      .catch(() => {});
+  }, [isPosRouteMode, isAdminAuthenticated, sheetsConfig.webhookUrl]);
 
   const handleBackToStudent = () => {
+    setIsPosRouteMode(false);
     setIsLiveQuickControlView(false);
     setIsAdminView(false);
   };
@@ -3068,7 +3141,7 @@ export default function App() {
   // ==========================================================
   type AppNavSnapshot = {
     __faseehNav: true;
-    screen: 'portal' | 'store' | 'orders' | 'landing' | 'practice' | 'admin' | 'live-control' | 'marking';
+    screen: 'portal' | 'store' | 'orders' | 'landing' | 'practice' | 'admin' | 'live-control' | 'marking' | 'pos';
     appMode: 'pronunciation' | 'matching' | 'dictation' | 'writing' | 'catch' | 'video';
     adminTab: typeof adminInitialTab;
     isPortalPreview: boolean;
@@ -3084,6 +3157,15 @@ export default function App() {
         adminTab: adminInitialTab,
         isPortalPreview: false,
         markingSubKey,
+      };
+    }
+    if (isPosRouteMode) {
+      return {
+        __faseehNav: true,
+        screen: 'pos',
+        appMode,
+        adminTab: adminInitialTab,
+        isPortalPreview: false,
       };
     }
     if (isLiveQuickControlView) {
@@ -3128,6 +3210,7 @@ export default function App() {
   }, [
     markingRouteMode,
     markingSubKey,
+    isPosRouteMode,
     isLiveQuickControlView,
     isAdminView,
     adminInitialTab,
@@ -3147,11 +3230,18 @@ export default function App() {
       const u = new URL(window.location.href);
       if (snap.screen === 'live-control') {
         u.searchParams.set('live', 'control');
+        if (u.searchParams.get('page')?.toLowerCase() === 'pos') u.searchParams.delete('page');
         u.hash = '';
         return `${u.pathname}${u.search}`;
       }
       if (u.searchParams.get('live')?.toLowerCase() === 'control') {
         u.searchParams.delete('live');
+      }
+      if (snap.screen === 'pos') {
+        u.searchParams.set('page', 'pos');
+        u.searchParams.delete('sub');
+        u.hash = '';
+        return `${u.pathname}${u.search}`;
       }
       if (snap.screen === 'marking') {
         u.searchParams.set('page', 'marking');
@@ -3160,7 +3250,8 @@ export default function App() {
         u.hash = '';
         return `${u.pathname}${u.search}`;
       }
-      if (u.searchParams.get('page')?.toLowerCase() === 'marking') {
+      const curPage = u.searchParams.get('page')?.toLowerCase();
+      if (curPage === 'marking' || curPage === 'pos') {
         u.searchParams.delete('page');
         u.searchParams.delete('sub');
       }
@@ -3240,6 +3331,24 @@ export default function App() {
       }
 
       setMarkingRouteMode(false);
+      if (snap.screen === 'pos') {
+        const session = getStoredAdminSession();
+        const authed = isAdminAuthenticated || session.authed;
+        setStoreRouteMode('none');
+        setIsAdminView(false);
+        setIsLiveQuickControlView(false);
+        setIsPortalPreview(false);
+        setIsPosRouteMode(true);
+        if (!authed) {
+          pendingAdminDestRef.current = 'pos';
+          setShowAdminLoginModal(true);
+        } else {
+          setIsAdminAuthenticated(true);
+        }
+        return;
+      }
+
+      setIsPosRouteMode(false);
       if (snap.screen === 'live-control') {
         let authed = isAdminAuthenticated;
         if (!authed) {
@@ -3351,6 +3460,96 @@ export default function App() {
           setMarkingSubKey(undefined);
           handleOpenAdmin('marking');
         }}
+      />
+    );
+  }
+
+  // STANDALONE PROTECTED POS / QUICK CASHIER PORTAL (?page=pos or #pos)
+  if (isPosRouteMode) {
+    if (!isAdminAuthenticated) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-screen bg-slate-50 text-slate-900 font-cairo flex flex-col items-center justify-center p-6"
+        >
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 sm:p-8 text-center space-y-4">
+            {homeConfig?.logoUrl ? (
+              <img
+                src={homeConfig.logoUrl}
+                alt={storeData.settings.store_name || 'شعار المتجر'}
+                className="w-12 h-12 rounded-2xl object-cover shadow-md border border-slate-200 mx-auto"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+            )}
+            <div className="space-y-1">
+              <h1 className="text-lg font-extrabold text-slate-900">
+                نقطة البيع والكاشير السريع (POS)
+              </h1>
+              <p className="text-xs text-slate-500">
+                هذه الصفحة محمية — يرجى تسجيل الدخول ببيانات الموظف أو الإدارة المعتمدة في ورقة «الرئيسية».
+              </p>
+            </div>
+            {adminAuthNotice && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{adminAuthNotice}</span>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  pendingAdminDestRef.current = 'pos';
+                  setShowAdminLoginModal(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>تسجيل دخول الكاشير / الإدارة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPosRouteMode(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                العودة للموقع
+              </button>
+            </div>
+          </div>
+
+          <AdminLoginModal
+            isOpen={showAdminLoginModal}
+            onClose={() => setShowAdminLoginModal(false)}
+            onLoginSuccess={handleAdminLoginSuccess}
+            adminUsers={homeConfig?.adminUsers}
+            requiredAccessLevel={1}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <PosCashierView
+        storeData={storeData}
+        onUpdateStoreData={(next) => {
+          setStoreData(next);
+          saveLocalStoreData(next);
+        }}
+        webhookUrl={sheetsConfig.webhookUrl}
+        registrants={currentStudent ? [currentStudent] : undefined}
+        cashierName={getStoredAdminSession().name || 'الكاشير'}
+        onRefreshStore={async () => {
+          const res = await fetchStoreDataFromSheets(sheetsConfig.webhookUrl, true);
+          if (res.data) {
+            setStoreData(res.data);
+            saveLocalStoreData(res.data);
+          }
+        }}
+        onBackToHome={handleBackToStudent}
+        onLogout={handleAdminLogout}
       />
     );
   }
@@ -5960,7 +6159,9 @@ export default function App() {
         onClose={() => setShowAdminLoginModal(false)}
         onLoginSuccess={handleAdminLoginSuccess}
         adminUsers={homeConfig?.adminUsers}
-        requiredAccessLevel={pendingAdminDestRef.current === 'live' ? 1 : 2}
+        requiredAccessLevel={
+          pendingAdminDestRef.current === 'live' || pendingAdminDestRef.current === 'pos' ? 1 : 2
+        }
       />
     </div>
   );

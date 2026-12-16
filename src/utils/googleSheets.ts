@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbysQIP9XuvD-zJpAaDaKa6x7HGhYjstX2ckzshNDzPW--bzt6G9d_2xX8vDfzjUUzaVng/exec';
+  'https://script.google.com/macros/s/AKfycbx9z5viNr68LloL4LbAVs_ozHt6nYYdQTl9vSfm4lFTHa2oGCVc5vGV-34bAf8JZfVVdw/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -10120,6 +10120,7 @@ var STORE_COUPONS_SHEET = "متجر_الكوبونات";
 var STORE_ORDERS_SHEET = "متجر_الطلبات";
 var STORE_ORDER_ITEMS_SHEET = "متجر_تفاصيل_الطلبات";
 var STORE_SUBSCRIBER_ADDR_SHEET = "عناوين_المشتركين";
+var STORE_EXPENSES_SHEET = "متجر_المصروفات";
 
 function ensureStoreSheetGS(ss, name, headers, bgHex) {
   var sheet = ss.getSheetByName(name);
@@ -10268,6 +10269,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
       description_th: String(r.description_th || ""),
       description_en: String(r.description_en || ""),
       price: Number(r.price) || 0,
+      cost_price: r.cost_price !== "" && r.cost_price !== null && r.cost_price !== undefined ? Number(r.cost_price) : null,
       compare_at_price: r.compare_at_price !== "" && r.compare_at_price !== null && r.compare_at_price !== undefined ? Number(r.compare_at_price) : null,
       stock: Number(r.stock) || 0,
       image_url: String(r.image_url || "").trim(),
@@ -10344,6 +10346,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
   });
 
   var orders = [];
+  var expenses = [];
   if (includeAdminOrders) {
     var ordObjs = storeSheetToObjectsGS(ss.getSheetByName(STORE_ORDERS_SHEET));
     orders = ordObjs.map(function(r) {
@@ -10354,7 +10357,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
         if (r.contact_channels_json) parsedChannels = JSON.parse(String(r.contact_channels_json)) || {};
       } catch (e) {}
       var pmRaw = String(r.payment_method || "direct_contact").trim();
-      var pmFinal = (pmRaw === "bank_transfer" || pmRaw === "cod") ? pmRaw : "direct_contact";
+      var pmFinal = (pmRaw === "bank_transfer" || pmRaw === "cod" || pmRaw === "cash") ? pmRaw : "direct_contact";
       return {
         id: String(r.id || "").trim(),
         created_at: String(r.created_at || ""),
@@ -10369,6 +10372,12 @@ function readStoreDataGS(ss, includeAdminOrders) {
         discount_amount: Number(r.discount_amount) || 0,
         subscriber_id: String(r.subscriber_id || ""),
         subscriber_discount: Number(r.subscriber_discount) || 0,
+        admin_discount: Number(r.admin_discount) || 0,
+        admin_discount_reason: String(r.admin_discount_reason || ""),
+        order_source: String(r.order_source || "online") === "pos" ? "pos" : "online",
+        cashier_name: String(r.cashier_name || ""),
+        amount_paid: r.amount_paid !== "" && r.amount_paid !== null && r.amount_paid !== undefined ? Number(r.amount_paid) : undefined,
+        change_given: r.change_given !== "" && r.change_given !== null && r.change_given !== undefined ? Number(r.change_given) : undefined,
         contact_channels: parsedChannels,
         is_hidden: storeBoolGS(r.is_hidden, false),
         items: Array.isArray(parsedItems) ? parsedItems : [],
@@ -10377,6 +10386,19 @@ function readStoreDataGS(ss, includeAdminOrders) {
         total: Number(r.total) || 0,
         status: String(r.status || "pending").trim() || "pending",
         notes: String(r.notes || "")
+      };
+    }).reverse();
+
+    var expObjs = storeSheetToObjectsGS(ss.getSheetByName(STORE_EXPENSES_SHEET));
+    expenses = expObjs.map(function(er, eidx) {
+      return {
+        id: String(er.id || ("EXP-" + (eidx + 1))).trim(),
+        date: String(er.date || "").trim(),
+        category: String(er.category || "مصروفات تشغيلية").trim(),
+        description: String(er.description || "").trim(),
+        amount: Number(er.amount) || 0,
+        recorded_by: String(er.recorded_by || "").trim(),
+        created_at: String(er.created_at || "")
       };
     }).reverse();
   }
@@ -10388,7 +10410,8 @@ function readStoreDataGS(ss, includeAdminOrders) {
     products: products,
     cities: cities,
     coupons: coupons,
-    orders: orders
+    orders: orders,
+    expenses: expenses
   };
 }
 
@@ -10466,7 +10489,7 @@ function writeStoreDataGS(ss, storeData) {
       "promo_show_countdown", "promo_label", "promo_label_th", "promo_label_en",
       "video_url", "custom_text_enabled", "custom_text_label", "custom_text_label_th",
       "custom_text_label_en", "custom_text_required", "custom_text_max_length", "custom_text_fee",
-      "free_shipping", "animate_image"
+      "free_shipping", "animate_image", "cost_price"
     ];
     var prodSheet = ensureStoreSheetGS(ss, STORE_PRODUCTS_SHEET, prodHeaders, "#115e59");
     if (prodSheet.getLastColumn() < prodHeaders.length) {
@@ -10513,7 +10536,8 @@ function writeStoreDataGS(ss, storeData) {
           Number(p.custom_text_max_length) || 60,
           Number(p.custom_text_fee) || 0,
           p.free_shipping ? "true" : "false",
-          p.animate_image ? "true" : "false"
+          p.animate_image ? "true" : "false",
+          p.cost_price !== null && p.cost_price !== undefined && p.cost_price !== "" ? Number(p.cost_price) : ""
         ];
       });
       prodSheet.getRange(2, 23, prodRows.length, 2).setNumberFormat("@");
@@ -10564,6 +10588,38 @@ function writeStoreDataGS(ss, storeData) {
       coupSheet.getRange(2, 1, coupRows.length, coupHeaders.length).setValues(coupRows);
     }
   }
+  if (Array.isArray(storeData.expenses)) {
+    var expHeaders = ["id", "date", "category", "description", "amount", "recorded_by", "created_at"];
+    var expSheet = ensureStoreSheetGS(ss, STORE_EXPENSES_SHEET, expHeaders, "#991b1b");
+    if (expSheet.getLastColumn() < expHeaders.length) {
+      expSheet.getRange(1, 1, 1, expHeaders.length).setValues([expHeaders]).setBackground("#991b1b").setFontColor("#ffffff").setFontWeight("bold");
+    }
+    if (expSheet.getLastRow() > 1) expSheet.getRange(2, 1, expSheet.getLastRow() - 1, Math.max(expHeaders.length, expSheet.getLastColumn())).clearContent();
+    if (storeData.expenses.length > 0) {
+      var expRows = storeData.expenses.map(function(ex, i) {
+        return [
+          String(ex.id || ("EXP-" + (i + 1))),
+          String(ex.date || ""),
+          String(ex.category || "مصروفات تشغيلية"),
+          String(ex.description || ""),
+          Number(ex.amount) || 0,
+          String(ex.recorded_by || ""),
+          String(ex.created_at || new Date().toISOString())
+        ];
+      });
+      expSheet.getRange(2, 2, expRows.length, 1).setNumberFormat("@");
+      expSheet.getRange(2, 1, expRows.length, expHeaders.length).setValues(expRows);
+    }
+  }
+}
+
+function getStoreExpensesSheetGS(ss) {
+  var expHeaders = ["id", "date", "category", "description", "amount", "recorded_by", "created_at"];
+  var sheet = ensureStoreSheetGS(ss, STORE_EXPENSES_SHEET, expHeaders, "#991b1b");
+  if (sheet.getLastColumn() < expHeaders.length) {
+    sheet.getRange(1, 1, 1, expHeaders.length).setValues([expHeaders]).setBackground("#991b1b").setFontColor("#ffffff").setFontWeight("bold");
+  }
+  return sheet;
 }
 
 function getStoreOrdersSheetGS(ss) {
@@ -10572,7 +10628,9 @@ function getStoreOrdersSheetGS(ss) {
     "customer_address", "telegram_username", "payment_method", "bank_reference",
     "coupon_code", "discount_amount", "items_json", "subtotal",
     "delivery_fee", "total", "status", "notes",
-    "is_hidden", "subscriber_id", "subscriber_discount", "contact_channels_json"
+    "is_hidden", "subscriber_id", "subscriber_discount", "contact_channels_json",
+    "admin_discount", "admin_discount_reason", "order_source", "cashier_name",
+    "amount_paid", "change_given"
   ];
   var sheet = ensureStoreSheetGS(ss, STORE_ORDERS_SHEET, ordHeaders, "#065f46");
   if (sheet.getLastColumn() < ordHeaders.length) {
@@ -14834,9 +14892,6 @@ function doPost(e) {
 
     if (data.action === "create_store_order") {
       var ordIn = data.order || {};
-      var curStore = readStoreDataGS(ss, false);
-      var prodSheetO = ss.getSheetByName(STORE_PRODUCTS_SHEET);
-      var prodListO = (curStore && Array.isArray(curStore.products)) ? curStore.products : [];
       var itemsIn = Array.isArray(ordIn.items) ? ordIn.items : [];
       if (itemsIn.length === 0) {
         return ContentService.createTextOutput(JSON.stringify({
@@ -14846,183 +14901,228 @@ function doPost(e) {
         })).setMimeType(ContentService.MimeType.JSON);
       }
 
-      // خصم المخزون من ورقة متجر_المنتجات إذا كانت موجودة
-      if (prodSheetO && prodSheetO.getLastRow() >= 2 && prodListO.length > 0) {
-        var prodRowsO = prodSheetO.getRange(2, 1, prodSheetO.getLastRow() - 1, Math.max(14, prodSheetO.getLastColumn())).getValues();
-        for (var oi = 0; oi < itemsIn.length; oi++) {
-          var oItem = itemsIn[oi];
-          for (var pi = 0; pi < prodRowsO.length; pi++) {
-            if (String(prodRowsO[pi][0] || "").trim() === String(oItem.product_id || "").trim()) {
-              var curStock = Math.max(0, Number(prodRowsO[pi][7]) || 0);
-              var newStock = Math.max(0, curStock - (Number(oItem.qty) || 1));
-              prodSheetO.getRange(pi + 2, 8).setValue(newStock);
-              break;
-            }
-          }
-        }
-      }
-
-      // تحديث عداد استخدام الكوبون إذا طُبّق
-      var usedCouponCode = String(ordIn.coupon_code || "").trim().toUpperCase();
-      if (usedCouponCode) {
-        var coupSheetO = ss.getSheetByName(STORE_COUPONS_SHEET);
-        if (coupSheetO && coupSheetO.getLastRow() >= 2) {
-          var coupRowsO = coupSheetO.getRange(2, 1, coupSheetO.getLastRow() - 1, 9).getValues();
-          for (var ci = 0; ci < coupRowsO.length; ci++) {
-            if (String(coupRowsO[ci][1] || "").trim().toUpperCase() === usedCouponCode) {
-              coupSheetO.getRange(ci + 2, 7).setValue((Number(coupRowsO[ci][6]) || 0) + 1);
-              break;
-            }
-          }
-        }
-      }
-
-      // تحديث عداد استخدام خصم المشتركين إن وُجد
-      var ordSubId = normRegDigitsGS(ordIn.subscriber_id || "");
-      var ordSubDiscount = Math.max(0, Number(ordIn.subscriber_discount) || 0);
-      if (ordSubId && ordSubDiscount > 0) {
-        try {
-          var stSheetSub = ss.getSheetByName(STORE_SETTINGS_SHEET);
-          if (stSheetSub && stSheetSub.getLastRow() >= 2) {
-            var stRowsSub = stSheetSub.getRange(2, 1, stSheetSub.getLastRow() - 1, 2).getValues();
-            for (var sbi = 0; sbi < stRowsSub.length; sbi++) {
-              if (String(stRowsSub[sbi][0] || "").trim() === "subscriber_discount_json") {
-                var parsedSubCfg = JSON.parse(String(stRowsSub[sbi][1] || "{}"));
-                parsedSubCfg.used_count = (Number(parsedSubCfg.used_count) || 0) + 1;
-                stSheetSub.getRange(sbi + 2, 2).setNumberFormat("@").setValue(JSON.stringify(parsedSubCfg));
-                break;
-              }
-            }
-          }
-        } catch (sbe) {}
-      }
-
-      var ordSheet = getStoreOrdersSheetGS(ss);
-      var ordItemsSheet = getStoreOrderItemsSheetGS(ss);
-      var finalOrderId = "ORD-" + (1000 + ordSheet.getLastRow() + 1);
-      var createdIso = String(ordIn.created_at || new Date().toISOString());
-      var pmInRaw = String(ordIn.payment_method || "direct_contact").trim();
-      var pmFinalOrd = (pmInRaw === "bank_transfer" || pmInRaw === "cod") ? pmInRaw : "direct_contact";
-      var contactChannelsObj = (ordIn.contact_channels && typeof ordIn.contact_channels === "object") ? ordIn.contact_channels : {};
-      var cleanPhoneOrd = String(ordIn.customer_phone || "").trim();
-
-      var finalOrder = {
-        id: finalOrderId,
-        created_at: createdIso,
-        customer_name: String(ordIn.customer_name || "").trim(),
-        customer_phone: cleanPhoneOrd,
-        customer_city: String(ordIn.customer_city || "").trim(),
-        customer_address: String(ordIn.customer_address || "").trim(),
-        telegram_username: String(ordIn.telegram_username || contactChannelsObj.telegram || "").trim(),
-        payment_method: pmFinalOrd,
-        bank_reference: String(ordIn.bank_reference || "").trim(),
-        coupon_code: usedCouponCode,
-        discount_amount: Number(ordIn.discount_amount) || 0,
-        subscriber_id: ordSubId,
-        subscriber_discount: ordSubDiscount,
-        contact_channels: contactChannelsObj,
-        is_hidden: false,
-        items: itemsIn,
-        subtotal: Number(ordIn.subtotal) || 0,
-        delivery_fee: Number(ordIn.delivery_fee) || 0,
-        total: Number(ordIn.total) || 0,
-        status: "pending",
-        notes: String(ordIn.notes || "").trim()
-      };
-
-      ordSheet.appendRow([
-        finalOrder.id, finalOrder.created_at, finalOrder.customer_name, "",
-        finalOrder.customer_city, finalOrder.customer_address, finalOrder.telegram_username,
-        finalOrder.payment_method, finalOrder.bank_reference, finalOrder.coupon_code,
-        finalOrder.discount_amount, JSON.stringify(finalOrder.items), finalOrder.subtotal,
-        finalOrder.delivery_fee, finalOrder.total, finalOrder.status, finalOrder.notes,
-        "false", finalOrder.subscriber_id, finalOrder.subscriber_discount, JSON.stringify(contactChannelsObj)
-      ]);
-      try {
-        var newOrdRow = ordSheet.getLastRow();
-        ordSheet.getRange(newOrdRow, 4).setNumberFormat("@").setValue(cleanPhoneOrd);
-        if (finalOrder.subscriber_id) {
-          ordSheet.getRange(newOrdRow, 19).setNumberFormat("@").setValue(finalOrder.subscriber_id);
-        }
-      } catch (ordFmtErr) {}
-
-      var itemRowsO = finalOrder.items.map(function(it) {
-        var variantWithCustom = (it.variant || "") + (it.custom_text ? (" | نص: " + it.custom_text) : "");
-        return [
-          finalOrder.id, finalOrder.created_at, it.product_id || "", it.sku || "",
-          it.name || "", variantWithCustom, Number(it.qty) || 1, Number(it.unit_price) || 0, Number(it.line_total) || 0
-        ];
-      });
-      if (itemRowsO.length > 0) {
-        ordItemsSheet.getRange(ordItemsSheet.getLastRow() + 1, 1, itemRowsO.length, 9).setValues(itemRowsO);
-      }
-
-      if (finalOrder.subscriber_id && (finalOrder.customer_city || finalOrder.customer_address)) {
-        try {
-          var subAddrSheet = ensureStoreSheetGS(ss, STORE_SUBSCRIBER_ADDR_SHEET, ["subscriber_id", "city", "address", "updated_at"], "#0f766e");
-          var addrNowIso = new Date().toISOString();
-          var foundAddrRow = -1;
-          if (subAddrSheet.getLastRow() >= 2) {
-            var curAddrRows = subAddrSheet.getRange(2, 1, subAddrSheet.getLastRow() - 1, 1).getValues();
-            for (var ari = 0; ari < curAddrRows.length; ari++) {
-              if (normRegDigitsGS(curAddrRows[ari][0]) === finalOrder.subscriber_id) {
-                foundAddrRow = ari + 2;
-                break;
-              }
-            }
-          }
-          if (foundAddrRow > 0) {
-            subAddrSheet.getRange(foundAddrRow, 1, 1, 4).setValues([[finalOrder.subscriber_id, finalOrder.customer_city, finalOrder.customer_address, addrNowIso]]);
-            subAddrSheet.getRange(foundAddrRow, 1).setNumberFormat("@");
-          } else {
-            subAddrSheet.appendRow([finalOrder.subscriber_id, finalOrder.customer_city, finalOrder.customer_address, addrNowIso]);
-            subAddrSheet.getRange(subAddrSheet.getLastRow(), 1).setNumberFormat("@");
-          }
-        } catch (subAddrErr) {}
-      }
-
+      var storeLock = LockService.getScriptLock();
+      storeLock.waitLock(15000);
+      var finalOrder = null;
       var tgNotifiedOrder = false;
-      var tgCfgO = readTelegramConfigGS(ss);
-      if (data.notifyTelegram !== false && tgCfgO.botToken && tgCfgO.adminChatId) {
-        var curCode = String(data.currency || "฿");
-        var itemsLines = [];
-        for (var k = 0; k < finalOrder.items.length; k++) {
-          var oi2 = finalOrder.items[k];
-          itemsLines.push("• " + oi2.name + (oi2.variant ? " (" + oi2.variant + ")" : "") + (oi2.custom_text ? (" [نص: " + oi2.custom_text + "]") : "") + " × " + oi2.qty + " = " + oi2.line_total + " " + curCode);
+      try {
+        var curStore = readStoreDataGS(ss, false);
+        var prodSheetO = ss.getSheetByName(STORE_PRODUCTS_SHEET);
+        var prodListO = (curStore && Array.isArray(curStore.products)) ? curStore.products : [];
+
+        // خصم المخزون من ورقة متجر_المنتجات إذا كانت موجودة
+        if (prodSheetO && prodSheetO.getLastRow() >= 2 && prodListO.length > 0) {
+          var prodRowsO = prodSheetO.getRange(2, 1, prodSheetO.getLastRow() - 1, Math.max(14, prodSheetO.getLastColumn())).getValues();
+          for (var oi = 0; oi < itemsIn.length; oi++) {
+            var oItem = itemsIn[oi];
+            for (var pi = 0; pi < prodRowsO.length; pi++) {
+              if (String(prodRowsO[pi][0] || "").trim() === String(oItem.product_id || "").trim()) {
+                var curStock = Math.max(0, Number(prodRowsO[pi][7]) || 0);
+                var newStock = Math.max(0, curStock - (Number(oItem.qty) || 1));
+                prodSheetO.getRange(pi + 2, 8).setValue(newStock);
+                prodRowsO[pi][7] = newStock;
+                break;
+              }
+            }
+          }
         }
-        var chParts = [];
-        if (contactChannelsObj.line) chParts.push("LINE: " + contactChannelsObj.line);
-        if (contactChannelsObj.whatsapp) chParts.push("WhatsApp: " + contactChannelsObj.whatsapp);
-        if (contactChannelsObj.telegram) chParts.push("Telegram: " + contactChannelsObj.telegram);
-        if (contactChannelsObj.facebook) chParts.push("Facebook: " + contactChannelsObj.facebook);
-        var contactChannelsSummary = chParts.length > 0 ? chParts.join(" | ") : (finalOrder.telegram_username ? ("Telegram: " + finalOrder.telegram_username) : "غير محدد");
-        var subStatusLabel = finalOrder.subscriber_id ? ("مشترك في البرنامج (#" + finalOrder.subscriber_id + ")") : "مشتري عام (زائر)";
-        var discLines = [];
-        if (finalOrder.coupon_code && finalOrder.discount_amount > 0) discLines.push("خصم كوبون " + finalOrder.coupon_code + ": -" + finalOrder.discount_amount + " " + curCode);
-        if (finalOrder.subscriber_discount > 0) discLines.push("خصم المشتركين: -" + finalOrder.subscriber_discount + " " + curCode);
-        var discountSummary = discLines.length > 0 ? (discLines.join("\\n") + "\\n") : "";
-        var payTxtOrd = finalOrder.payment_method === "bank_transfer"
-          ? ("تحويل بنكي" + (finalOrder.bank_reference ? (" — مرجع: " + finalOrder.bank_reference) : ""))
-          : finalOrder.payment_method === "cod"
-          ? "الدفع عند الاستلام"
-          : "تنسيق السداد عبر التواصل المباشر";
-        var ordAdmObj = renderTelegramTemplateGS(ss, tgCfgO, "admin_store_order", {
-          orderId: finalOrder.id,
-          subscriberStatus: subStatusLabel,
-          customerName: finalOrder.customer_name,
-          phone: finalOrder.customer_phone,
-          contactChannels: contactChannelsSummary,
-          city: finalOrder.customer_city || "—",
-          address: finalOrder.customer_address || "—",
-          paymentMethod: payTxtOrd,
-          itemsSummary: itemsLines.join("\\n"),
-          discountSummary: discountSummary,
-          total: finalOrder.total,
-          currency: curCode
+
+        // تحديث عداد استخدام الكوبون إذا طُبّق
+        var usedCouponCode = String(ordIn.coupon_code || "").trim().toUpperCase();
+        if (usedCouponCode) {
+          var coupSheetO = ss.getSheetByName(STORE_COUPONS_SHEET);
+          if (coupSheetO && coupSheetO.getLastRow() >= 2) {
+            var coupRowsO = coupSheetO.getRange(2, 1, coupSheetO.getLastRow() - 1, 9).getValues();
+            for (var ci = 0; ci < coupRowsO.length; ci++) {
+              if (String(coupRowsO[ci][1] || "").trim().toUpperCase() === usedCouponCode) {
+                coupSheetO.getRange(ci + 2, 7).setValue((Number(coupRowsO[ci][6]) || 0) + 1);
+                break;
+              }
+            }
+          }
+        }
+
+        // تحديث عداد استخدام خصم المشتركين إن وُجد
+        var ordSubId = normRegDigitsGS(ordIn.subscriber_id || "");
+        var ordSubDiscount = Math.max(0, Number(ordIn.subscriber_discount) || 0);
+        if (ordSubId && ordSubDiscount > 0) {
+          try {
+            var stSheetSub = ss.getSheetByName(STORE_SETTINGS_SHEET);
+            if (stSheetSub && stSheetSub.getLastRow() >= 2) {
+              var stRowsSub = stSheetSub.getRange(2, 1, stSheetSub.getLastRow() - 1, 2).getValues();
+              for (var sbi = 0; sbi < stRowsSub.length; sbi++) {
+                if (String(stRowsSub[sbi][0] || "").trim() === "subscriber_discount_json") {
+                  var parsedSubCfg = JSON.parse(String(stRowsSub[sbi][1] || "{}"));
+                  parsedSubCfg.used_count = (Number(parsedSubCfg.used_count) || 0) + 1;
+                  stSheetSub.getRange(sbi + 2, 2).setNumberFormat("@").setValue(JSON.stringify(parsedSubCfg));
+                  break;
+                }
+              }
+            }
+          } catch (sbe) {}
+        }
+
+        var ordSheet = getStoreOrdersSheetGS(ss);
+        var ordItemsSheet = getStoreOrderItemsSheetGS(ss);
+        var orderSourceGS = String(ordIn.order_source || "online") === "pos" ? "pos" : "online";
+        var idPrefixGS = orderSourceGS === "pos" ? "POS-" : "ORD-";
+        var existingOrdIds = {};
+        if (ordSheet.getLastRow() >= 2) {
+          var existingIdRows = ordSheet.getRange(2, 1, ordSheet.getLastRow() - 1, 1).getValues();
+          for (var eii = 0; eii < existingIdRows.length; eii++) {
+            var eidStr = String(existingIdRows[eii][0] || "").trim();
+            if (eidStr) existingOrdIds[eidStr] = true;
+          }
+        }
+        var seqNum = 1000 + ordSheet.getLastRow() + 1;
+        while (existingOrdIds[idPrefixGS + seqNum]) {
+          seqNum++;
+        }
+        var finalOrderId = idPrefixGS + seqNum;
+        var createdIso = String(ordIn.created_at || new Date().toISOString());
+        var pmInRaw = String(ordIn.payment_method || "direct_contact").trim();
+        var pmFinalOrd = (pmInRaw === "bank_transfer" || pmInRaw === "cod" || pmInRaw === "cash") ? pmInRaw : "direct_contact";
+        var contactChannelsObj = (ordIn.contact_channels && typeof ordIn.contact_channels === "object") ? ordIn.contact_channels : {};
+        var cleanPhoneOrd = String(ordIn.customer_phone || "").trim();
+        var allowedStatuses = ["pending", "confirmed", "shipped", "delivered", "cancelled"];
+        var rawOrdStatus = String(ordIn.status || "pending").trim();
+        var finalOrdStatus = (orderSourceGS === "pos" && allowedStatuses.indexOf(rawOrdStatus) > -1) ? rawOrdStatus : "pending";
+        var admDiscVal = Math.max(0, Number(ordIn.admin_discount) || 0);
+        var admDiscReason = String(ordIn.admin_discount_reason || "").trim();
+        var cashierNameGS = String(ordIn.cashier_name || "").trim();
+        var amtPaidGS = (ordIn.amount_paid !== undefined && ordIn.amount_paid !== null && ordIn.amount_paid !== "") ? Number(ordIn.amount_paid) : "";
+        var chgGivenGS = (ordIn.change_given !== undefined && ordIn.change_given !== null && ordIn.change_given !== "") ? Number(ordIn.change_given) : "";
+
+        finalOrder = {
+          id: finalOrderId,
+          created_at: createdIso,
+          customer_name: String(ordIn.customer_name || "").trim(),
+          customer_phone: cleanPhoneOrd,
+          customer_city: String(ordIn.customer_city || "").trim(),
+          customer_address: String(ordIn.customer_address || "").trim(),
+          telegram_username: String(ordIn.telegram_username || contactChannelsObj.telegram || "").trim(),
+          payment_method: pmFinalOrd,
+          bank_reference: String(ordIn.bank_reference || "").trim(),
+          coupon_code: usedCouponCode,
+          discount_amount: Number(ordIn.discount_amount) || 0,
+          subscriber_id: ordSubId,
+          subscriber_discount: ordSubDiscount,
+          admin_discount: admDiscVal,
+          admin_discount_reason: admDiscReason,
+          order_source: orderSourceGS,
+          cashier_name: cashierNameGS,
+          amount_paid: amtPaidGS === "" ? undefined : amtPaidGS,
+          change_given: chgGivenGS === "" ? undefined : chgGivenGS,
+          contact_channels: contactChannelsObj,
+          is_hidden: false,
+          items: itemsIn,
+          subtotal: Number(ordIn.subtotal) || 0,
+          delivery_fee: Number(ordIn.delivery_fee) || 0,
+          total: Number(ordIn.total) || 0,
+          status: finalOrdStatus,
+          notes: String(ordIn.notes || "").trim()
+        };
+
+        ordSheet.appendRow([
+          finalOrder.id, finalOrder.created_at, finalOrder.customer_name, "",
+          finalOrder.customer_city, finalOrder.customer_address, finalOrder.telegram_username,
+          finalOrder.payment_method, finalOrder.bank_reference, finalOrder.coupon_code,
+          finalOrder.discount_amount, JSON.stringify(finalOrder.items), finalOrder.subtotal,
+          finalOrder.delivery_fee, finalOrder.total, finalOrder.status, finalOrder.notes,
+          "false", finalOrder.subscriber_id, finalOrder.subscriber_discount, JSON.stringify(contactChannelsObj),
+          finalOrder.admin_discount, finalOrder.admin_discount_reason, finalOrder.order_source,
+          finalOrder.cashier_name, amtPaidGS, chgGivenGS
+        ]);
+        try {
+          var newOrdRow = ordSheet.getLastRow();
+          ordSheet.getRange(newOrdRow, 4).setNumberFormat("@").setValue(cleanPhoneOrd);
+          if (finalOrder.subscriber_id) {
+            ordSheet.getRange(newOrdRow, 19).setNumberFormat("@").setValue(finalOrder.subscriber_id);
+          }
+        } catch (ordFmtErr) {}
+
+        var itemRowsO = finalOrder.items.map(function(it) {
+          var variantWithCustom = (it.variant || "") + (it.custom_text ? (" | نص: " + it.custom_text) : "");
+          return [
+            finalOrder.id, finalOrder.created_at, it.product_id || "", it.sku || "",
+            it.name || "", variantWithCustom, Number(it.qty) || 1, Number(it.unit_price) || 0, Number(it.line_total) || 0
+          ];
         });
-        if (ordAdmObj.enabled && sendTelegramBotMessageGS(ss, tgCfgO.adminChatId, ordAdmObj.text, "").ok) {
-          tgNotifiedOrder = true;
+        if (itemRowsO.length > 0) {
+          ordItemsSheet.getRange(ordItemsSheet.getLastRow() + 1, 1, itemRowsO.length, 9).setValues(itemRowsO);
         }
+
+        if (finalOrder.subscriber_id && (finalOrder.customer_city || finalOrder.customer_address)) {
+          try {
+            var subAddrSheet = ensureStoreSheetGS(ss, STORE_SUBSCRIBER_ADDR_SHEET, ["subscriber_id", "city", "address", "updated_at"], "#0f766e");
+            var addrNowIso = new Date().toISOString();
+            var foundAddrRow = -1;
+            if (subAddrSheet.getLastRow() >= 2) {
+              var curAddrRows = subAddrSheet.getRange(2, 1, subAddrSheet.getLastRow() - 1, 1).getValues();
+              for (var ari = 0; ari < curAddrRows.length; ari++) {
+                if (normRegDigitsGS(curAddrRows[ari][0]) === finalOrder.subscriber_id) {
+                  foundAddrRow = ari + 2;
+                  break;
+                }
+              }
+            }
+            if (foundAddrRow > 0) {
+              subAddrSheet.getRange(foundAddrRow, 1, 1, 4).setValues([[finalOrder.subscriber_id, finalOrder.customer_city, finalOrder.customer_address, addrNowIso]]);
+              subAddrSheet.getRange(foundAddrRow, 1).setNumberFormat("@");
+            } else {
+              subAddrSheet.appendRow([finalOrder.subscriber_id, finalOrder.customer_city, finalOrder.customer_address, addrNowIso]);
+              subAddrSheet.getRange(subAddrSheet.getLastRow(), 1).setNumberFormat("@");
+            }
+          } catch (subAddrErr) {}
+        }
+
+        var tgCfgO = readTelegramConfigGS(ss);
+        if (data.notifyTelegram !== false && tgCfgO.botToken && tgCfgO.adminChatId) {
+          var curCode = String(data.currency || "฿");
+          var itemsLines = [];
+          for (var k = 0; k < finalOrder.items.length; k++) {
+            var oi2 = finalOrder.items[k];
+            itemsLines.push("• " + oi2.name + (oi2.variant ? " (" + oi2.variant + ")" : "") + (oi2.custom_text ? (" [نص: " + oi2.custom_text + "]") : "") + " × " + oi2.qty + " = " + oi2.line_total + " " + curCode);
+          }
+          var chParts = [];
+          if (contactChannelsObj.line) chParts.push("LINE: " + contactChannelsObj.line);
+          if (contactChannelsObj.whatsapp) chParts.push("WhatsApp: " + contactChannelsObj.whatsapp);
+          if (contactChannelsObj.telegram) chParts.push("Telegram: " + contactChannelsObj.telegram);
+          if (contactChannelsObj.facebook) chParts.push("Facebook: " + contactChannelsObj.facebook);
+          var contactChannelsSummary = chParts.length > 0 ? chParts.join(" | ") : (finalOrder.telegram_username ? ("Telegram: " + finalOrder.telegram_username) : "غير محدد");
+          var subStatusLabel = (finalOrder.order_source === "pos" ? ("كاشير POS" + (finalOrder.cashier_name ? " (" + finalOrder.cashier_name + ") · " : " · ")) : "") + (finalOrder.subscriber_id ? ("مشترك (#" + finalOrder.subscriber_id + ")") : "مشتري عام");
+          var discLines = [];
+          if (finalOrder.coupon_code && finalOrder.discount_amount > 0) discLines.push("خصم كوبون " + finalOrder.coupon_code + ": -" + finalOrder.discount_amount + " " + curCode);
+          if (finalOrder.subscriber_discount > 0) discLines.push("خصم المشتركين: -" + finalOrder.subscriber_discount + " " + curCode);
+          if (finalOrder.admin_discount > 0) discLines.push("خصم إداري" + (finalOrder.admin_discount_reason ? " (" + finalOrder.admin_discount_reason + ")" : "") + ": -" + finalOrder.admin_discount + " " + curCode);
+          var discountSummary = discLines.length > 0 ? (discLines.join("\\n") + "\\n") : "";
+          var payTxtOrd = finalOrder.payment_method === "bank_transfer"
+            ? ("تحويل بنكي" + (finalOrder.bank_reference ? (" — مرجع: " + finalOrder.bank_reference) : ""))
+            : finalOrder.payment_method === "cod"
+            ? "الدفع عند الاستلام"
+            : finalOrder.payment_method === "cash"
+            ? "نقداً (كاش)"
+            : "تنسيق السداد عبر التواصل المباشر";
+          var ordAdmObj = renderTelegramTemplateGS(ss, tgCfgO, "admin_store_order", {
+            orderId: finalOrder.id,
+            subscriberStatus: subStatusLabel,
+            customerName: finalOrder.customer_name,
+            phone: finalOrder.customer_phone || "—",
+            contactChannels: contactChannelsSummary,
+            city: finalOrder.customer_city || "استلام مباشر",
+            address: finalOrder.customer_address || "—",
+            paymentMethod: payTxtOrd,
+            itemsSummary: itemsLines.join("\\n"),
+            discountSummary: discountSummary,
+            total: finalOrder.total,
+            currency: curCode
+          });
+          if (ordAdmObj.enabled && sendTelegramBotMessageGS(ss, tgCfgO.adminChatId, ordAdmObj.text, "").ok) {
+            tgNotifiedOrder = true;
+          }
+        }
+      } finally {
+        storeLock.releaseLock();
       }
 
       return ContentService.createTextOutput(JSON.stringify({
@@ -15118,6 +15218,94 @@ function doPost(e) {
         success: true,
         storeHandled: true,
         message: "تم حذف الطلب من ورقة متجر_الطلبات."
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "update_store_order_admin_discount") {
+      var adOrdId = String(data.orderId || "").trim();
+      var adVal = Math.max(0, Number(data.adminDiscount) || 0);
+      var adReason = String(data.adminDiscountReason || "").trim();
+      var ordSheetAD = getStoreOrdersSheetGS(ss);
+      var updatedOrdAD = null;
+      var adLock = LockService.getScriptLock();
+      adLock.waitLock(10000);
+      try {
+        if (ordSheetAD.getLastRow() >= 2) {
+          var adRows = ordSheetAD.getRange(2, 1, ordSheetAD.getLastRow() - 1, Math.max(27, ordSheetAD.getLastColumn())).getValues();
+          for (var adi = 0; adi < adRows.length; adi++) {
+            if (String(adRows[adi][0] || "").trim() === adOrdId) {
+              var subA = Number(adRows[adi][12]) || 0;
+              var coupDA = Number(adRows[adi][10]) || 0;
+              var subDA = Number(adRows[adi][19]) || 0;
+              var delivA = Number(adRows[adi][13]) || 0;
+              var remA = Math.max(0, subA - coupDA - subDA);
+              var appliedA = Math.min(remA, adVal);
+              var nextTotA = Math.max(0, remA - appliedA + delivA);
+              ordSheetAD.getRange(adi + 2, 15).setValue(nextTotA);
+              ordSheetAD.getRange(adi + 2, 22).setValue(appliedA);
+              ordSheetAD.getRange(adi + 2, 23).setValue(adReason);
+              var allAfter = readStoreDataGS(ss, true).orders || [];
+              for (var afi = 0; afi < allAfter.length; afi++) {
+                if (allAfter[afi].id === adOrdId) {
+                  updatedOrdAD = allAfter[afi];
+                  break;
+                }
+              }
+              break;
+            }
+          }
+        }
+      } finally {
+        adLock.releaseLock();
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        storeHandled: true,
+        order: updatedOrdAD,
+        message: "تم تحديث الخصم الإداري وصافي الفاتورة بنجاح."
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "add_store_expense") {
+      var expIn = data.expense || {};
+      var expSheetA = getStoreExpensesSheetGS(ss);
+      var expObjA = {
+        id: String(expIn.id || ("EXP-" + (100 + expSheetA.getLastRow() + 1))),
+        date: String(expIn.date || "").trim() || Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || "Asia/Bangkok", "yyyy-MM-dd"),
+        category: String(expIn.category || "مصروفات تشغيلية").trim(),
+        description: String(expIn.description || "").trim(),
+        amount: Math.max(0, Number(expIn.amount) || 0),
+        recorded_by: String(expIn.recorded_by || "").trim(),
+        created_at: String(expIn.created_at || new Date().toISOString())
+      };
+      expSheetA.appendRow([expObjA.id, expObjA.date, expObjA.category, expObjA.description, expObjA.amount, expObjA.recorded_by, expObjA.created_at]);
+      try {
+        expSheetA.getRange(expSheetA.getLastRow(), 2).setNumberFormat("@");
+      } catch (efErr) {}
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        storeHandled: true,
+        expense: expObjA,
+        message: "تم تسجيل المصروف في ورقة متجر_المصروفات."
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "delete_store_expense") {
+      var delExpId = String(data.expenseId || "").trim();
+      var expSheetD = getStoreExpensesSheetGS(ss);
+      if (expSheetD.getLastRow() >= 2) {
+        var eRowsD = expSheetD.getRange(2, 1, expSheetD.getLastRow() - 1, 1).getValues();
+        for (var exdi = eRowsD.length - 1; exdi >= 0; exdi--) {
+          if (String(eRowsD[exdi][0] || "").trim() === delExpId) {
+            expSheetD.deleteRow(exdi + 2);
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        storeHandled: true,
+        message: "تم حذف المصروف من ورقة متجر_المصروفات."
       })).setMimeType(ContentService.MimeType.JSON);
     }
 

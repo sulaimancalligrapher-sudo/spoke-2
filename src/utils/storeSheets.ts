@@ -6,6 +6,7 @@ import type {
   StoreCategory,
   StoreCityZone,
   StoreCoupon,
+  StoreExpense,
   StoreFeatureCard,
   StoreOrder,
   StoreOrderContactChannelType,
@@ -808,6 +809,10 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     description_th: p.description_th ? String(p.description_th).trim() : '',
     description_en: p.description_en ? String(p.description_en).trim() : '',
     price: Math.max(0, Number(p.price) || 0),
+    cost_price:
+      p.cost_price !== null && p.cost_price !== undefined && String(p.cost_price) !== ''
+        ? Math.max(0, Number(p.cost_price) || 0)
+        : null,
     compare_at_price:
       p.compare_at_price !== null && p.compare_at_price !== undefined && Number(p.compare_at_price) > 0
         ? Number(p.compare_at_price)
@@ -919,10 +924,26 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     is_hidden: Boolean(o.is_hidden),
     subscriber_id: o.subscriber_id ? String(o.subscriber_id).trim() : '',
     subscriber_discount: Number(o.subscriber_discount) || 0,
+    admin_discount: Math.max(0, Number(o.admin_discount) || 0),
+    admin_discount_reason: o.admin_discount_reason ? String(o.admin_discount_reason).trim() : '',
+    order_source: o.order_source === 'pos' ? 'pos' : 'online',
+    cashier_name: o.cashier_name ? String(o.cashier_name).trim() : '',
+    amount_paid: o.amount_paid !== undefined && o.amount_paid !== null ? Number(o.amount_paid) : undefined,
+    change_given: o.change_given !== undefined && o.change_given !== null ? Number(o.change_given) : undefined,
     contact_channels: o.contact_channels && typeof o.contact_channels === 'object' ? o.contact_channels : {},
   }));
 
-  return { settings, categories, products, banners, cities, coupons, orders };
+  const expenses: StoreExpense[] = (Array.isArray(raw?.expenses) ? raw.expenses : []).map((e, idx) => ({
+    id: String(e.id || `exp_${idx + 1}`).trim(),
+    date: String(e.date || '').trim() || new Date().toISOString().slice(0, 10),
+    category: String(e.category || 'مصروفات تشغيلية').trim(),
+    description: String(e.description || '').trim(),
+    amount: Math.max(0, Number(e.amount) || 0),
+    recorded_by: e.recorded_by ? String(e.recorded_by).trim() : '',
+    created_at: String(e.created_at || new Date().toISOString()),
+  }));
+
+  return { settings, categories, products, banners, cities, coupons, orders, expenses };
 }
 
 export function getLocalStoreData(): StorePublicData {
@@ -1351,6 +1372,7 @@ export async function saveStoreDataToSheets(
       products: normalized.products,
       cities: normalized.cities,
       coupons: normalized.coupons,
+      ...(Array.isArray(storeData.expenses) ? { expenses: normalized.expenses } : {}),
     },
   });
 
@@ -1387,6 +1409,14 @@ export async function createStoreOrderInSheets(
     subscriber_id?: string;
     subscriber_verified?: boolean;
     subscriber_used_count?: number;
+    admin_discount?: number;
+    admin_discount_reason?: string;
+    order_source?: 'online' | 'pos';
+    cashier_name?: string;
+    amount_paid?: number;
+    change_given?: number;
+    delivery_fee_override?: number;
+    initial_status?: StoreOrderStatus;
     contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
     notes?: string;
     items: { product_id: string; variant: string; custom_text?: string; qty: number }[];
@@ -1409,6 +1439,10 @@ export async function createStoreOrderInSheets(
       const customFee = resolveCustomFeeForItem(prod, customText);
       const unitPrice = resolveCartEntryUnitPrice(prod, entry.variant, customText, nowMs);
       const qty = Math.max(1, Math.floor(Number(entry.qty) || 1));
+      const unitCost =
+        prod.cost_price !== null && prod.cost_price !== undefined && Number(prod.cost_price) >= 0
+          ? Number(prod.cost_price)
+          : undefined;
       return {
         product_id: prod.id,
         name: prod.name,
@@ -1418,6 +1452,7 @@ export async function createStoreOrderInSheets(
         ...(customFee > 0 ? { custom_fee: customFee } : {}),
         qty,
         unit_price: unitPrice,
+        ...(unitCost !== undefined ? { cost_price: unitCost } : {}),
         line_total: unitPrice * qty,
       };
     })
@@ -1463,11 +1498,18 @@ export async function createStoreOrderInSheets(
         )
       : { valid: false, discount: 0, freeShipping: false, eligibleSubtotal: 0, message: '' };
 
-  const totalDiscount = Math.min(subtotal, couponRes.discount + subDiscRes.discount);
+  const rawAdminDiscount = Math.max(0, Number(payload.admin_discount) || 0);
+  const remainingAfterAuto = Math.max(0, subtotal - (couponRes.discount + subDiscRes.discount));
+  const appliedAdminDiscount = Math.min(remainingAfterAuto, rawAdminDiscount);
+  const totalDiscount = Math.min(subtotal, couponRes.discount + subDiscRes.discount + appliedAdminDiscount);
 
   const matchedCity = findStoreCityZone(storeData.cities, payload.customer_city);
   const selectedCity = matchedCity && matchedCity.is_active ? matchedCity : undefined;
-  const canonicalCity = selectedCity ? selectedCity.name : matchedCity ? matchedCity.name : payload.customer_city.trim();
+  const canonicalCity = selectedCity
+    ? selectedCity.name
+    : matchedCity
+    ? matchedCity.name
+    : payload.customer_city.trim();
   const cityFee = selectedCity ? selectedCity.delivery_fee : storeData.settings.default_delivery_fee;
   const freeMin =
     selectedCity && selectedCity.free_shipping_min > 0
@@ -1484,15 +1526,22 @@ export async function createStoreOrderInSheets(
   const promoFreeShipping =
     Boolean(couponRes.valid && couponRes.freeShipping) ||
     Boolean(subDiscRes.valid && subDiscRes.freeShipping);
-  const deliveryFee = promoFreeShipping ? 0 : shippingCalc.deliveryFee;
+  const deliveryFee =
+    payload.delivery_fee_override !== undefined
+      ? Math.max(0, Number(payload.delivery_fee_override) || 0)
+      : promoFreeShipping
+      ? 0
+      : shippingCalc.deliveryFee;
   const total = Math.max(0, subtotal - totalDiscount + deliveryFee);
 
   const channelsObj = payload.contact_channels || {};
   const tgHandleFromChannels =
     (payload.telegram_username || channelsObj.telegram || '').trim();
+  const orderSource: 'online' | 'pos' = payload.order_source === 'pos' ? 'pos' : 'online';
+  const idPrefix = orderSource === 'pos' ? 'POS' : 'ORD';
 
   const localOrder: StoreOrder = {
-    id: `ORD-${Date.now().toString().slice(-5)}`,
+    id: `${idPrefix}-${Date.now().toString().slice(-5)}`,
     created_at: new Date().toISOString(),
     customer_name: payload.customer_name.trim(),
     customer_phone: normalizeDigits(payload.customer_phone.trim()),
@@ -1505,13 +1554,21 @@ export async function createStoreOrderInSheets(
     discount_amount: couponRes.discount,
     subscriber_id: payload.subscriber_id?.trim() || '',
     subscriber_discount: subDiscRes.discount,
+    admin_discount: appliedAdminDiscount,
+    admin_discount_reason: (payload.admin_discount_reason || '').trim(),
+    order_source: orderSource,
+    cashier_name: (payload.cashier_name || '').trim(),
+    amount_paid:
+      payload.amount_paid !== undefined ? Math.max(0, Number(payload.amount_paid) || 0) : undefined,
+    change_given:
+      payload.change_given !== undefined ? Math.max(0, Number(payload.change_given) || 0) : undefined,
     contact_channels: channelsObj,
     is_hidden: false,
     items: orderItems,
     subtotal,
     delivery_fee: deliveryFee,
     total,
-    status: 'pending',
+    status: payload.initial_status || 'pending',
     notes: (payload.notes || '').trim(),
   };
 
@@ -1684,6 +1741,120 @@ export async function deleteStoreOrderInSheets(
   return {
     success: res.success,
     message: res.message || (res.success ? 'تم حذف الطلب.' : res.error || 'تعذر الحذف.'),
+  };
+}
+
+export async function updateStoreOrderAdminDiscountInSheets(
+  webhookUrl: string,
+  orderId: string,
+  adminDiscount: number,
+  adminDiscountReason = ''
+): Promise<{ success: boolean; updatedOrder?: StoreOrder; message: string }> {
+  const cleanDisc = Math.max(0, Number(adminDiscount) || 0);
+  const cleanReason = adminDiscountReason.trim();
+  const local = getLocalStoreData();
+  let updatedLocal: StoreOrder | undefined;
+  const nextOrders = local.orders.map((o) => {
+    if (o.id !== orderId) return o;
+    const baseAfterAuto = Math.max(
+      0,
+      (Number(o.subtotal) || 0) - (Number(o.discount_amount) || 0) - (Number(o.subscriber_discount) || 0)
+    );
+    const applied = Math.min(baseAfterAuto, cleanDisc);
+    const nextTotal = Math.max(0, baseAfterAuto - applied + (Number(o.delivery_fee) || 0));
+    updatedLocal = {
+      ...o,
+      admin_discount: applied,
+      admin_discount_reason: cleanReason,
+      total: nextTotal,
+    };
+    return updatedLocal;
+  });
+  saveLocalStoreData({ ...local, orders: nextOrders });
+
+  const url = (webhookUrl || '').trim();
+  if (!url.startsWith('http')) {
+    return { success: true, updatedOrder: updatedLocal, message: 'تم حفظ الخصم الإداري محلياً.' };
+  }
+  const res = await callGoogleSheetsPost(url, {
+    action: 'update_store_order_admin_discount',
+    orderId,
+    adminDiscount: cleanDisc,
+    adminDiscountReason: cleanReason,
+  });
+  if (res.success && res.data?.order) {
+    const serverOrd = res.data.order as StoreOrder;
+    const synced = getLocalStoreData();
+    saveLocalStoreData({
+      ...synced,
+      orders: synced.orders.map((o) => (o.id === orderId ? serverOrd : o)),
+    });
+    return {
+      success: true,
+      updatedOrder: serverOrd,
+      message: res.message || 'تم تحديث الخصم الإداري وصافي الفاتورة في الشيت.',
+    };
+  }
+  return {
+    success: res.success,
+    updatedOrder: updatedLocal,
+    message: res.message || (res.success ? 'تم التحديث.' : res.error || 'تعذر حفظ الخصم الإداري في الشيت.'),
+  };
+}
+
+export async function addStoreExpenseInSheets(
+  webhookUrl: string,
+  expense: Omit<StoreExpense, 'id' | 'created_at'>
+): Promise<{ success: boolean; expense?: StoreExpense; message: string }> {
+  const rec: StoreExpense = {
+    id: `EXP-${Date.now().toString().slice(-6)}`,
+    date: (expense.date || '').trim() || new Date().toISOString().slice(0, 10),
+    category: (expense.category || 'مصروفات تشغيلية').trim(),
+    description: (expense.description || '').trim(),
+    amount: Math.max(0, Number(expense.amount) || 0),
+    recorded_by: (expense.recorded_by || '').trim(),
+    created_at: new Date().toISOString(),
+  };
+
+  const local = getLocalStoreData();
+  saveLocalStoreData({ ...local, expenses: [rec, ...(local.expenses || [])] });
+
+  const url = (webhookUrl || '').trim();
+  if (!url.startsWith('http')) {
+    return { success: true, expense: rec, message: 'تم تسجيل المصروف محلياً.' };
+  }
+  const res = await callGoogleSheetsPost(url, {
+    action: 'add_store_expense',
+    expense: rec,
+  });
+  return {
+    success: res.success,
+    expense: (res.data?.expense as StoreExpense) || rec,
+    message: res.message || (res.success ? 'تم تسجيل المصروف في ورقة متجر_المصروفات.' : res.error || 'تعذر التسجيل.'),
+  };
+}
+
+export async function deleteStoreExpenseInSheets(
+  webhookUrl: string,
+  expenseId: string
+): Promise<{ success: boolean; message: string }> {
+  const local = getLocalStoreData();
+  saveLocalStoreData({
+    ...local,
+    expenses: (local.expenses || []).filter((e) => e.id !== expenseId),
+  });
+
+  const url = (webhookUrl || '').trim();
+  if (!url.startsWith('http')) {
+    return { success: true, message: 'تم حذف المصروف محلياً.' };
+  }
+  const res = await callGoogleSheetsPost(url, {
+    action: 'delete_store_expense',
+    expenseId,
+  });
+  return {
+    success: res.success,
+    message: res.message || (res.success ? 'تم حذف المصروف من الشيت.' : res.error || 'تعذر الحذف.'),
   };
 }
 

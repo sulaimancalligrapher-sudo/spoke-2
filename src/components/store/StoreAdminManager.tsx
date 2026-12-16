@@ -5,6 +5,9 @@ import {
   ArrowUp,
   Award,
   BadgeCheck,
+  BadgePercent,
+  Barcode,
+  Calculator,
   Calendar,
   Check,
   CheckCircle2,
@@ -26,9 +29,11 @@ import {
   MapPin,
   Package,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Save,
+  ScanLine,
   Search,
   Settings as SettingsIcon,
   Share2,
@@ -56,6 +61,7 @@ import type {
   StoreCoupon,
   StoreFeatureCard,
   StoreFeatureCardIcon,
+  StoreOrder,
   StoreOrderStatus,
   StoreProduct,
   StorePublicData,
@@ -74,6 +80,7 @@ import {
   parseSubscriberDiscount,
   resolveEffectiveProductPricing,
   saveStoreDataToSheets,
+  updateStoreOrderAdminDiscountInSheets,
   updateStoreOrderStatusInSheets,
   updateStoreOrderVisibilityInSheets,
   deleteStoreOrderInSheets,
@@ -105,6 +112,9 @@ import { translateBatchWithAI, translateSingleWithAI } from '../../utils/transla
 import { StoreImage } from './StoreImage';
 import { ProductFormModal } from './ProductFormModal';
 import { StoreTranslationsTab, countMissingStoreTranslations } from './StoreTranslationsTab';
+import { StoreReceiptExportModal } from './StoreReceiptExportModal';
+import { BarcodeLabelsModal } from './BarcodeLabelsModal';
+import { StoreAccountingTab } from './StoreAccountingTab';
 
 interface StoreAdminManagerProps {
   storeData: StorePublicData;
@@ -132,6 +142,7 @@ type StoreAdminTab =
   | 'products'
   | 'programMarketing'
   | 'orders'
+  | 'accounting'
   | 'catalog'
   | 'marketing'
   | 'settings'
@@ -193,6 +204,12 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
   );
   const [ordersSectionCollapsed, setOrdersSectionCollapsed] = useState(false);
   const [confirmDeleteOrdId, setConfirmDeleteOrdId] = useState<string | null>(null);
+  const [exportReceiptOrder, setExportReceiptOrder] = useState<StoreOrder | null>(null);
+  const [showBarcodeLabelsModal, setShowBarcodeLabelsModal] = useState(false);
+  const [editingDiscountOrderId, setEditingDiscountOrderId] = useState<string | null>(null);
+  const [editAdminDiscAmount, setEditAdminDiscAmount] = useState('');
+  const [editAdminDiscReason, setEditAdminDiscReason] = useState('');
+  const [savingDiscount, setSavingDiscount] = useState(false);
   const storeDataRef = useRef(storeData);
   storeDataRef.current = storeData;
   const busyRef = useRef(busy);
@@ -624,6 +641,29 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     setConfirmDeleteOrdId(null);
     const res = await deleteStoreOrderInSheets(webhookUrl, orderId);
     setBanner({ success: res.success, text: res.message });
+  };
+
+  const handleSaveOrderAdminDiscount = async (orderId: string) => {
+    const cleanAmt = Math.max(0, Number(normalizeDigits(editAdminDiscAmount)) || 0);
+    setSavingDiscount(true);
+    try {
+      const res = await updateStoreOrderAdminDiscountInSheets(
+        webhookUrl,
+        orderId,
+        cleanAmt,
+        editAdminDiscReason.trim()
+      );
+      if (res.updatedOrder) {
+        onUpdateStoreData({
+          ...storeData,
+          orders: storeData.orders.map((ord) => (ord.id === orderId ? res.updatedOrder! : ord)),
+        });
+      }
+      setEditingDiscountOrderId(null);
+      setBanner({ success: res.success, text: res.message });
+    } finally {
+      setSavingDiscount(false);
+    }
   };
 
   const updateHeroBanner = (patch: Partial<StoreBanner>) => {
@@ -1178,6 +1218,10 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}#store-orders`
       : '#store-orders';
+  const posDirectUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}?page=pos`
+      : '?page=pos';
 
   const tabs: { id: StoreAdminTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'overview', label: 'نظرة عامة', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
@@ -1185,6 +1229,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
     { id: 'products', label: 'المنتجات والمخزون', icon: <ShoppingCart className="w-3.5 h-3.5" />, badge: storeData.products.length },
     { id: 'programMarketing', label: 'إدارة البرامج والتسويق', icon: <GraduationCap className="w-3.5 h-3.5" />, badge: portalPrograms.length },
     { id: 'orders', label: 'الطلبات', icon: <Package className="w-3.5 h-3.5" />, badge: pendingOrdersCount || undefined },
+    { id: 'accounting', label: 'المدخلات والمخرجات', icon: <Calculator className="w-3.5 h-3.5" /> },
     { id: 'catalog', label: 'الأقسام', icon: <FolderTree className="w-3.5 h-3.5" />, badge: storeData.categories.length },
     { id: 'marketing', label: 'الكوبونات والتوصيل', icon: <Tag className="w-3.5 h-3.5" /> },
     { id: 'settings', label: 'إعدادات المتجر', icon: <SettingsIcon className="w-3.5 h-3.5" /> },
@@ -1206,6 +1251,13 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="?page=pos"
+            className="px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ScanLine className="w-3.5 h-3.5" />
+            <span>نقطة البيع (POS)</span>
+          </a>
           {onOpenStorePreview && (
             <button
               type="button"
@@ -1314,8 +1366,8 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
           {/* Direct Store URLs */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-3">
-            <h4 className="text-sm font-extrabold text-slate-900">الروابط المباشرة للمتجر وتتبع الطلبات</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <h4 className="text-sm font-extrabold text-slate-900">الروابط المباشرة للمتجر وتتبع الطلبات ونقطة البيع</h4>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold text-slate-500">رابط واجهة المتجر</div>
@@ -1343,6 +1395,29 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                   {copiedKey === 'ordersUrl' ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedKey === 'ordersUrl' ? 'تم النسخ' : 'نسخ'}</span>
                 </button>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-indigo-800">رابط الكاشير السريع المحمي (POS)</div>
+                  <div dir="ltr" className="text-xs font-mono text-indigo-950 truncate">{posDirectUrl}</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => copyText('posUrl', posDirectUrl)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-xs font-bold text-indigo-900 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedKey === 'posUrl' ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedKey === 'posUrl' ? 'تم' : 'نسخ'}</span>
+                  </button>
+                  <a
+                    href="?page=pos"
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold inline-flex items-center gap-1"
+                  >
+                    <ScanLine className="w-3.5 h-3.5" />
+                    <span>فتح</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>
@@ -2002,14 +2077,24 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 pr-9 pl-3 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => setEditingProduct(null)}
-              className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>إضافة منتج جديد</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBarcodeLabelsModal(true)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Barcode className="w-4 h-4 text-emerald-800" />
+                <span>طباعة باركود السلع (A4)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>إضافة منتج جديد</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2048,6 +2133,11 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                         <span className="font-bold text-emerald-800 tabular-nums">
                           {eff.effectiveBasePrice} {currency}
                         </span>
+                        {p.cost_price !== null && p.cost_price !== undefined && (
+                          <span className="text-slate-500 tabular-nums">
+                            التكلفة: {p.cost_price} {currency}
+                          </span>
+                        )}
                         {eff.isPromoActive && (
                           <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">
                             عرض مؤقت (-{eff.discountPercent}%)
@@ -3130,15 +3220,15 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                               <span dir="ltr" className="text-xs font-mono text-slate-600">
                                 {o.customer_phone}
                               </span>
-                              {o.subscriber_id ? (
-                                <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
-                                  مشترك #{o.subscriber_id}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-bold">
-                                  مشتري عام
-                                </span>
-                              )}
+                              <span className="text-[11px] font-bold text-slate-600">
+                                ·{' '}
+                                {o.subscriber_id
+                                  ? `مشترك #${o.subscriber_id}`
+                                  : 'مشتري عام'}
+                                {o.order_source === 'pos'
+                                  ? ` · كاشير POS (${o.cashier_name || 'موظف'})`
+                                  : ''}
+                              </span>
                             </div>
                             <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
                               <span>
@@ -3160,7 +3250,39 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setExportReceiptOrder(o)}
+                              className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 text-emerald-900 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="طباعة أو تصدير الفاتورة PDF / صورة"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>فاتورة PDF</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingDiscountOrderId === o.id) {
+                                  setEditingDiscountOrderId(null);
+                                } else {
+                                  setEditingDiscountOrderId(o.id);
+                                  setEditAdminDiscAmount(String(o.admin_discount || 0));
+                                  setEditAdminDiscReason(o.admin_discount_reason || '');
+                                }
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                editingDiscountOrderId === o.id
+                                  ? 'border-amber-400 bg-amber-100 text-amber-950'
+                                  : 'border-amber-200 bg-white hover:bg-amber-50 text-amber-900'
+                              }`}
+                              title="تخصيص أو تعديل خصم إداري للطلب"
+                            >
+                              <BadgePercent className="w-3.5 h-3.5" />
+                              <span>خصم إداري</span>
+                            </button>
+
                             <button
                               type="button"
                               onClick={() => handleToggleOrderVisibility(o.id, !o.is_hidden)}
@@ -3223,6 +3345,58 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                           </div>
                         </div>
 
+                        {editingDiscountOrderId === o.id && (
+                          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex flex-wrap items-end gap-2 text-xs">
+                            <div className="w-36">
+                              <label className="mb-1 block text-[11px] font-bold text-amber-950">
+                                مبلغ الخصم ({currency})
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                dir="ltr"
+                                value={editAdminDiscAmount}
+                                onChange={(e) => setEditAdminDiscAmount(e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs tabular-nums"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-[200px]">
+                              <label className="mb-1 block text-[11px] font-bold text-amber-950">
+                                سبب الخصم الإداري (اختياري)
+                              </label>
+                              <input
+                                value={editAdminDiscReason}
+                                onChange={(e) => setEditAdminDiscReason(e.target.value)}
+                                placeholder="مثال: خصم ترضية / شراء كمية / اتفاق خاص"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs"
+                              />
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={savingDiscount}
+                                onClick={() => void handleSaveOrderAdminDiscount(o.id)}
+                                className="px-3.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 disabled:opacity-60 text-white font-extrabold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                {savingDiscount ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Check className="w-3.5 h-3.5" />
+                                )}
+                                <span>حفظ الخصم</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingDiscountOrderId(null)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold cursor-pointer"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
                         <div className="space-y-1 text-xs">
                           {o.items.map((it, idx) => (
                             <div key={idx} className="flex justify-between gap-2 text-slate-700">
@@ -3245,7 +3419,9 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5 text-xs">
                           <span className="text-slate-600">
-                            {o.payment_method === 'bank_transfer'
+                            {o.payment_method === 'cash'
+                              ? 'نقداً (كاش)'
+                              : o.payment_method === 'bank_transfer'
                               ? 'تحويل بنكي'
                               : o.payment_method === 'cod'
                               ? 'الدفع عند الاستلام'
@@ -3254,7 +3430,17 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
                             {(o.subscriber_discount || 0) > 0
                               ? ` · خصم مشترك (-${o.subscriber_discount})`
                               : ''}
+                            {(o.admin_discount || 0) > 0
+                              ? ` · خصم إداري (-${o.admin_discount}${
+                                  o.admin_discount_reason ? `: ${o.admin_discount_reason}` : ''
+                                })`
+                              : ''}
                             {` · التوصيل: ${o.delivery_fee} ${currency}`}
+                            {o.payment_method === 'cash' &&
+                            o.amount_paid !== undefined &&
+                            o.amount_paid > 0
+                              ? ` · المدفوع: ${o.amount_paid} / الباقي: ${o.change_given || 0}`
+                              : ''}
                           </span>
                           <span className="text-sm font-extrabold text-emerald-900 tabular-nums">
                             الإجمالي: {o.total} {currency}
@@ -4560,6 +4746,16 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
         </div>
       )}
 
+      {/* TAB 4B: ACCOUNTING & EXPENSES (المدخلات والمخرجات) */}
+      {tab === 'accounting' && (
+        <StoreAccountingTab
+          storeData={storeData}
+          onUpdateStoreData={onUpdateStoreData}
+          webhookUrl={webhookUrl}
+          onNotifyBanner={setBanner}
+        />
+      )}
+
       {/* TAB 8: STORE TRANSLATIONS */}
       {tab === 'translations' && (
         <StoreTranslationsTab
@@ -4601,6 +4797,25 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
           geminiApiKey={geminiApiKey}
           onSave={handleSaveProduct}
           onClose={() => setEditingProduct(undefined)}
+        />
+      )}
+
+      {/* Order Receipt PDF / Thermal Print / Image Export Modal */}
+      {exportReceiptOrder && (
+        <StoreReceiptExportModal
+          order={exportReceiptOrder}
+          settings={storeData.settings}
+          cities={storeData.cities}
+          onClose={() => setExportReceiptOrder(null)}
+        />
+      )}
+
+      {/* Product Barcode / QR A4 Label Sheet Modal */}
+      {showBarcodeLabelsModal && (
+        <BarcodeLabelsModal
+          products={storeData.products}
+          settings={storeData.settings}
+          onClose={() => setShowBarcodeLabelsModal(false)}
         />
       )}
 

@@ -111,3 +111,24 @@
 .animate-listen-pulse {
   animation: listen-pulse 1.5s infinite;
 }
+
+/* Scoped A4 & Thermal Receipt / Barcode Label Printing */
+#store-print-portal {
+  display: none;
+}
+
+@media print {
+  body.store-printing-active > *:not(#store-print-portal) {
+    display: none !important;
+  }
+  body.store-printing-active #store-print-portal {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .store-print-page-break {
+    page-break-after: always;
+    break-after: page;
+  }
+}
+

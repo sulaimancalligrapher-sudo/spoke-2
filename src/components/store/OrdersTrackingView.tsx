@@ -173,11 +173,32 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
               </span>
             </div>
           )}
+          {(order.admin_discount || 0) > 0 && (
+            <div className="flex justify-between text-amber-800 font-bold">
+              <span>
+                {lang === 'th'
+                  ? 'ส่วนลดพิเศษจากผู้ดูแล'
+                  : lang === 'en'
+                  ? 'Admin Custom Discount'
+                  : 'خصم إداري خاص'}
+                {order.admin_discount_reason ? ` (${order.admin_discount_reason})` : ''}
+              </span>
+              <span className="tabular-nums">
+                -{order.admin_discount} {settings.currency}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
           <span className="text-xs text-slate-500">
-            {order.payment_method === 'bank_transfer'
+            {order.payment_method === 'cash'
+              ? lang === 'th'
+                ? 'เงินสด (POS)'
+                : lang === 'en'
+                ? 'Cash (POS)'
+                : 'نقداً (كاش)'
+              : order.payment_method === 'bank_transfer'
               ? tUi('bank_transfer_title')
               : order.payment_method === 'cod'
               ? tUi('cod_label')

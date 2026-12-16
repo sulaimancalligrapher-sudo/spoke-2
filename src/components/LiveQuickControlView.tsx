@@ -12,6 +12,7 @@ import {
   LogOut,
   PenTool,
   RefreshCw,
+  ScanLine,
   Settings,
   ShoppingCart,
   UserCheck,
@@ -481,6 +482,14 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
                 <span>تحديث</span>
               </button>
             )}
+            <a
+              href="?page=pos"
+              className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ScanLine className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">الكاشير السريع (POS)</span>
+              <span className="sm:hidden">POS</span>
+            </a>
             {canAccessFullAdmin !== false && (
               <button
                 type="button"

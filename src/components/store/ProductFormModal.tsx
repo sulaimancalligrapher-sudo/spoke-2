@@ -73,6 +73,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   );
   const [sku, setSku] = useState(product?.sku || '');
   const [price, setPrice] = useState(product ? String(product.price) : '');
+  const [costPrice, setCostPrice] = useState(
+    product?.cost_price !== null && product?.cost_price !== undefined
+      ? String(product.cost_price)
+      : ''
+  );
   const [compareAtPrice, setCompareAtPrice] = useState(
     product?.compare_at_price ? String(product.compare_at_price) : ''
   );
@@ -223,6 +228,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       category_id: categoryId,
       sku: sku.trim() || `FSH-${Date.now().toString().slice(-4)}`,
       price: Math.max(0, Number(price) || 0),
+      cost_price: costPrice.trim() !== '' ? Math.max(0, Number(costPrice) || 0) : null,
       compare_at_price: compareAtPrice.trim() ? Math.max(0, Number(compareAtPrice) || 0) : null,
       stock: Math.max(0, Math.floor(Number(stock) || 0)),
       image_url: imageUrl.trim(),
@@ -328,7 +334,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">السعر ({currency}) *</label>
               <input
@@ -338,6 +344,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 step="0.01"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm tabular-nums focus:border-emerald-700 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                سعر التكلفة ({currency})
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={costPrice}
+                onChange={(e) => setCostPrice(e.target.value)}
+                placeholder="اختياري للربح"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm tabular-nums focus:border-emerald-700 focus:bg-white focus:outline-none"
               />
             </div>
@@ -364,8 +384,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm tabular-nums focus:border-emerald-700 focus:bg-white focus:outline-none"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">رمز SKU</label>
+            <div className="col-span-2 md:col-span-1">
+              <label className="mb-1 block text-xs font-bold text-slate-700">رمز SKU / الباركود</label>
               <input
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
