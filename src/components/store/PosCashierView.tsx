@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { flushSync } from 'react-dom';
+import { Html5Qrcode, Html5QrcodeSupportedFormats, type CameraDevice } from 'html5-qrcode';
 import {
   AlertCircle,
   ArrowRight,
@@ -9,6 +10,8 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
+  FileSearch,
+  Image as ImageIcon,
   Loader2,
   LogOut,
   Minus,
@@ -18,6 +21,7 @@ import {
   QrCode,
   Receipt,
   RefreshCw,
+  RotateCcw,
   ScanLine,
   Search,
   ShoppingBag,
@@ -31,6 +35,7 @@ import {
 import type {
   StoreCartEntry,
   StoreOrder,
+  StoreOrderStatus,
   StorePaymentMethod,
   StoreProduct,
   StorePublicData,
@@ -42,11 +47,16 @@ import {
   createStoreOrderInSheets,
   evaluateStoreCoupon,
   evaluateSubscriberDiscount,
+  fetchStoreDataFromSheets,
   findStoreCityZone,
+  getProductPriceSummary,
+  parseProductVariants,
   parseSubscriberDiscount,
   resolveCartEntryUnitPrice,
-  resolveEffectiveProductPricing,
   resolveProductPreserveAnimation,
+  resolveVariantUnitPrice,
+  trackStoreOrderInSheets,
+  updateStoreOrderStatusInSheets,
   verifyStoreSubscriberInSheets,
   type VerifySubscriberResult,
 } from '../../utils/storeSheets';
@@ -158,14 +168,33 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   // Scanner state
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerStarting, setScannerStarting] = useState(false);
+  const [scannerError, setScannerError] = useState<string | null>(null);
+  const [availableCameras, setAvailableCameras] = useState<CameraDevice[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>('');
   const [continuousScan, setContinuousScan] = useState(true);
   const [scanFeedback, setScanFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [scanImageBusy, setScanImageBusy] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scanTargetModeRef = useRef<'product' | 'invoice'>('product');
+  const fileScanInputRef = useRef<HTMLInputElement | null>(null);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const continuousScanRef = useRef(continuousScan);
   continuousScanRef.current = continuousScan;
   const activeProductsRef = useRef(activeProducts);
   activeProductsRef.current = activeProducts;
+
+  // Quick Variant Picker Modal state
+  const [variantPickerProduct, setVariantPickerProduct] = useState<StoreProduct | null>(null);
+  const [variantPickerCustomText, setVariantPickerCustomText] = useState('');
+
+  // Invoice Lookup / Verification Modal state
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [lookupInput, setLookupInput] = useState('');
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupOrder, setLookupOrder] = useState<StoreOrder | null>(null);
+  const [lookupStatusBusy, setLookupStatusBusy] = useState(false);
+  const [lookupStatusFeedback, setLookupStatusFeedback] = useState<string | null>(null);
 
   // Sync refresh state
   const [refreshing, setRefreshing] = useState(false);
@@ -222,7 +251,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     });
   }, [activeProducts, searchQuery, selectedCatId]);
 
-  const stopScanner = async () => {
+  const stopScannerInstanceOnly = async () => {
     const inst = scannerRef.current;
     scannerRef.current = null;
     if (inst) {
@@ -233,8 +262,13 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
         inst.clear();
       } catch {}
     }
+  };
+
+  const stopScanner = async () => {
+    await stopScannerInstanceOnly();
     setScannerOpen(false);
     setScannerStarting(false);
+    setScannerError(null);
   };
 
   useEffect(() => {
@@ -261,10 +295,14 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     setScanFeedback({ ok, text });
     window.setTimeout(() => {
       setScanFeedback((prev) => (prev?.text === text ? null : prev));
-    }, 3200);
+    }, 3400);
   };
 
-  const addProductToCart = (product: StoreProduct, chosenVariant?: string): boolean => {
+  const addProductToCart = (
+    product: StoreProduct,
+    chosenVariant?: string,
+    customText?: string
+  ): boolean => {
     if (product.stock <= 0) {
       playPosTone('warn');
       flashScanMsg(false, `«${product.name}» غير متوفر في المخزون حالياً.`);
@@ -281,21 +319,116 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
       return false;
     }
 
-    const variant = chosenVariant ?? (product.variants?.[0]?.label || '');
-    const key = `${product.id}__${variant}__`;
+    const parsedVars = parseProductVariants(product.variants);
+    const variant = chosenVariant ?? (parsedVars[0]?.label || '');
+    const cleanCustom = String(customText || '').trim();
+    const key = `${product.id}__${variant}__${cleanCustom}`;
     setCart((prev) => {
       const existing = prev.find((e) => e.key === key);
       if (existing) {
         return prev.map((e) => (e.key === key ? { ...e, qty: e.qty + 1 } : e));
       }
-      return [...prev, { key, product, variant, custom_text: '', qty: 1 }];
+      return [...prev, { key, product, variant, custom_text: cleanCustom, qty: 1 }];
     });
     return true;
+  };
+
+  const handleProductCardTap = (product: StoreProduct) => {
+    if (product.stock <= 0) return;
+    const parsedVars = parseProductVariants(product.variants);
+    if (parsedVars.length > 1 || product.custom_text_enabled) {
+      setVariantPickerCustomText('');
+      setVariantPickerProduct(product);
+      return;
+    }
+    if (addProductToCart(product, parsedVars[0]?.label || '')) {
+      playPosTone('ok');
+    }
+  };
+
+  const handleVerifyInvoiceLookup = async (rawQuery: string) => {
+    const clean = normalizeDigits(rawQuery).trim().toUpperCase();
+    setLookupError(null);
+    setLookupStatusFeedback(null);
+    if (!clean) {
+      setLookupError('أدخل رقم الفاتورة (مثل POS-1001 أو ORD-1001) أو امسح باركود الفاتورة.');
+      return;
+    }
+
+    setLookupBusy(true);
+    try {
+      const localMatch = (storeData.orders || []).find(
+        (o) => o.id.trim().toUpperCase() === clean
+      );
+      if (localMatch) {
+        setLookupOrder(localMatch);
+        return;
+      }
+
+      const freshRes = await fetchStoreDataFromSheets(webhookUrl, true);
+      if (freshRes.success && freshRes.data) {
+        onUpdateStoreData(freshRes.data);
+        const sheetMatch = (freshRes.data.orders || []).find(
+          (o) => o.id.trim().toUpperCase() === clean
+        );
+        if (sheetMatch) {
+          setLookupOrder(sheetMatch);
+          return;
+        }
+      }
+
+      const trackRes = await trackStoreOrderInSheets(webhookUrl, clean, '');
+      if (trackRes.success && trackRes.order) {
+        setLookupOrder(trackRes.order);
+        return;
+      }
+
+      setLookupOrder(null);
+      setLookupError(`لم يتم العثور على فاتورة مسجلة بالرقم: ${clean}`);
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
+  const handleChangeLookupOrderStatus = async (order: StoreOrder, nextStatus: StoreOrderStatus) => {
+    setLookupStatusBusy(true);
+    setLookupStatusFeedback(null);
+    try {
+      const res = await updateStoreOrderStatusInSheets(webhookUrl, order.id, nextStatus, false);
+      if (res.success) {
+        const updatedOrder = { ...order, status: nextStatus };
+        setLookupOrder(updatedOrder);
+        onUpdateStoreData({
+          ...storeData,
+          orders: storeData.orders.map((o) => (o.id === order.id ? updatedOrder : o)),
+        });
+        setLookupStatusFeedback(
+          nextStatus === 'cancelled'
+            ? 'تم تسجيل الفاتورة كـ «ملغاة / مسترجعة» وتحديث الحسابات.'
+            : 'تم تحديث حالة الفاتورة بنجاح.'
+        );
+      } else {
+        setLookupStatusFeedback(res.message || 'تعذر تحديث الحالة.');
+      }
+    } finally {
+      setLookupStatusBusy(false);
+    }
   };
 
   const handleScannedCode = (rawDecoded: string) => {
     const token = extractProductTokenFromScan(rawDecoded);
     if (!token) return;
+
+    if (scanTargetModeRef.current === 'invoice') {
+      const cleanId = normalizeDigits(token).trim().toUpperCase();
+      playPosTone('ok');
+      setLookupInput(cleanId);
+      setLookupOpen(true);
+      void stopScanner();
+      void handleVerifyInvoiceLookup(cleanId);
+      return;
+    }
+
     const norm = normalizeDigits(token).trim().toLowerCase();
     const matched = activeProductsRef.current.find(
       (p) =>
@@ -309,6 +442,18 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
       return;
     }
 
+    const parsedVars = parseProductVariants(matched.variants);
+    if (parsedVars.length > 1 || matched.custom_text_enabled) {
+      playPosTone('ok');
+      setVariantPickerCustomText('');
+      setVariantPickerProduct(matched);
+      flashScanMsg(true, `اختر نوع/مقاس «${matched.name}» لإضافته للسلة.`);
+      if (!continuousScanRef.current) {
+        void stopScanner();
+      }
+      return;
+    }
+
     const added = addProductToCart(matched);
     if (added) {
       playPosTone('ok');
@@ -319,60 +464,182 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     }
   };
 
-  const startScanner = () => {
-    setScanFeedback(null);
-    setScannerOpen(true);
-    setScannerStarting(true);
+  const buildScannerInstance = () =>
+    new Html5Qrcode(POS_SCANNER_EL_ID, {
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.ITF,
+      ],
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true,
+      },
+      verbose: false,
+    });
 
-    window.setTimeout(async () => {
-      const el = document.getElementById(POS_SCANNER_EL_ID);
-      if (!el) {
-        setScannerStarting(false);
+  const launchCameraScanner = async (
+    preferredCamId?: string,
+    targetMode: 'product' | 'invoice' = scanTargetModeRef.current
+  ) => {
+    scanTargetModeRef.current = targetMode;
+    await stopScannerInstanceOnly();
+
+    // Render scanner box synchronously on user click so camera permission prompt keeps mobile activation
+    flushSync(() => {
+      setScanFeedback(null);
+      setScannerError(null);
+      setScannerOpen(true);
+      setScannerStarting(true);
+    });
+
+    const el = document.getElementById(POS_SCANNER_EL_ID);
+    if (!el) {
+      setScannerStarting(false);
+      setScannerError('تعذر تهيئة نافذة الكاميرا.');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setScannerStarting(false);
+      setScannerError(
+        'هذا المتصفح أو وضع المعاينة لا يدعم البث المباشر للكاميرا. يمكنك فتح الرابط المستقل بـ HTTPS أو استخدام زر «مسح من صورة / كاميرا الهاتف» أدناه.'
+      );
+      return;
+    }
+
+    const scanConfig = {
+      fps: 15,
+      qrbox: (vw: number, vh: number) => ({
+        width: Math.max(220, Math.min(390, Math.floor(vw * 0.88))),
+        height: Math.max(130, Math.min(230, Math.floor(vh * 0.65))),
+      }),
+    };
+
+    const onDecode = (decodedText: string) => {
+      const clean = String(decodedText || '').trim();
+      if (!clean) return;
+      const now = Date.now();
+      if (lastScanRef.current.code === clean && now - lastScanRef.current.at < 1300) {
         return;
       }
+      lastScanRef.current = { code: clean, at: now };
+      handleScannedCode(clean);
+    };
 
-      try {
-        const scanner = new Html5Qrcode(POS_SCANNER_EL_ID, {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.QR_CODE,
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.CODE_39,
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
-            Html5QrcodeSupportedFormats.ITF,
-          ],
-          verbose: false,
-        });
-        scannerRef.current = scanner;
+    try {
+      const scanner = buildScannerInstance();
+      scannerRef.current = scanner;
 
-        await scanner.start(
-          { facingMode: 'environment' },
-          {
-            fps: 12,
-            qrbox: { width: 260, height: 150 },
-            aspectRatio: 1.6,
-          },
-          (decodedText) => {
-            const clean = String(decodedText || '').trim();
-            if (!clean) return;
-            const now = Date.now();
-            if (lastScanRef.current.code === clean && now - lastScanRef.current.at < 1300) {
-              return;
-            }
-            lastScanRef.current = { code: clean, at: now };
-            handleScannedCode(clean);
-          },
-          () => {}
-        );
-      } catch {
-        flashScanMsg(false, 'تعذر تشغيل كاميرا الجهاز لقراءة الباركود. تأكد من منح صلاحية الكاميرا للمتصفح.');
-        await stopScanner();
-      } finally {
-        setScannerStarting(false);
+      let started = false;
+      if (preferredCamId) {
+        await scanner.start(preferredCamId, scanConfig, onDecode, () => {});
+        started = true;
+      } else {
+        try {
+          await scanner.start(
+            { facingMode: 'environment' },
+            {
+              ...scanConfig,
+              videoConstraints: {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              },
+            },
+            onDecode,
+            () => {}
+          );
+          started = true;
+        } catch {
+          // Fallback to first enumerated camera (works on desktop webcams & strict Android/iOS browsers)
+          const cams = await Html5Qrcode.getCameras();
+          setAvailableCameras(cams);
+          if (cams.length > 0) {
+            const rearCam =
+              cams.find((c) => /back|rear|environment/i.test(c.label || '')) || cams[0];
+            setSelectedCameraId(rearCam.id);
+            await scanner.start(rearCam.id, scanConfig, onDecode, () => {});
+            started = true;
+          }
+        }
       }
-    }, 80);
+
+      if (started) {
+        try {
+          const cams = await Html5Qrcode.getCameras();
+          if (cams.length > 0) {
+            setAvailableCameras(cams);
+            if (!preferredCamId) {
+              const rearCam = cams.find((c) => /back|rear|environment/i.test(c.label || ''));
+              if (rearCam) setSelectedCameraId(rearCam.id);
+            }
+          }
+        } catch {}
+      }
+    } catch {
+      await stopScannerInstanceOnly();
+      setScannerError(
+        'تعذر تشغيل البث المباشر للكاميرا. تأكد من منح صلاحية الكاميرا للمتصفح أو استخدم زر «مسح من صورة / كاميرا الهاتف».'
+      );
+    } finally {
+      setScannerStarting(false);
+    }
+  };
+
+  const handleScanBarcodeFromImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setScanImageBusy(true);
+    setScannerError(null);
+
+    const tempHolderId = `${POS_SCANNER_EL_ID}-file-tmp`;
+    let tempDiv = document.getElementById(tempHolderId);
+    if (!tempDiv) {
+      tempDiv = document.createElement('div');
+      tempDiv.id = tempHolderId;
+      tempDiv.style.display = 'none';
+      document.body.appendChild(tempDiv);
+    }
+
+    try {
+      const fileScanner = new Html5Qrcode(tempHolderId, {
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.UPC_E,
+          Html5QrcodeSupportedFormats.ITF,
+        ],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false,
+      });
+      const decoded = await fileScanner.scanFile(file, false);
+      try {
+        fileScanner.clear();
+      } catch {}
+      if (decoded && decoded.trim()) {
+        handleScannedCode(decoded.trim());
+      } else {
+        setScannerError('لم يُكتشف أي باركود أو رمز QR واضح في الصورة.');
+      }
+    } catch {
+      playPosTone('warn');
+      setScannerError(
+        'تعذر قراءة باركود من الصورة — حاول تقريب الكاميرا وإظهار الباركود كاملاً بإضاءة واضحة.'
+      );
+    } finally {
+      setScanImageBusy(false);
+      tempDiv?.remove();
+    }
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -722,6 +989,19 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setLookupError(null);
+                setLookupStatusFeedback(null);
+                setLookupOpen(true);
+              }}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileSearch className="w-4 h-4" />
+              <span className="hidden sm:inline">التحقق / مطابقة فاتورة</span>
+              <span className="sm:hidden">مطابقة فاتورة</span>
+            </button>
             {lastCompletedOrder && (
               <button
                 type="button"
@@ -814,6 +1094,15 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                 />
               </div>
 
+              <input
+                ref={fileScanInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleScanBarcodeFromImage}
+                className="hidden"
+              />
+
               {scannerOpen ? (
                 <button
                   type="button"
@@ -826,13 +1115,31 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={startScanner}
+                  onClick={() => void launchCameraScanner(selectedCameraId || undefined, 'product')}
                   className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <Camera className="w-4 h-4" />
                   <span>فتح كاميرا الباركود / QR</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                disabled={scanImageBusy}
+                onClick={() => {
+                  scanTargetModeRef.current = 'product';
+                  fileScanInputRef.current?.click();
+                }}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                title="التقاط صورة للباركود أو اختيار صورة من الجهاز"
+              >
+                {scanImageBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ImageIcon className="w-4 h-4 text-emerald-700" />
+                )}
+                <span>قراءة من صورة</span>
+              </button>
             </div>
 
             {scanFeedback && (
@@ -866,18 +1173,70 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white">
                   <span className="inline-flex items-center gap-1.5 font-bold">
                     <QrCode className="w-4 h-4 text-emerald-400" />
-                    <span>وجّه الكاميرا نحو الباركود (Code128 / EAN) أو رمز QR</span>
+                    <span>
+                      {scanTargetModeRef.current === 'invoice'
+                        ? 'وجّه الكاميرا نحو باركود الفاتورة للتحقق منها'
+                        : 'وجّه الكاميرا نحو الباركود (Code128 / EAN) أو رمز QR'}
+                    </span>
                   </span>
-                  <label className="inline-flex items-center gap-2 text-[11px] font-bold text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={continuousScan}
-                      onChange={(e) => setContinuousScan(e.target.checked)}
-                      className="h-4 w-4 rounded accent-emerald-500"
-                    />
-                    <span>مسح متواصل لعدة منتجات</span>
-                  </label>
+                  {scanTargetModeRef.current === 'product' && (
+                    <label className="inline-flex items-center gap-2 text-[11px] font-bold text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={continuousScan}
+                        onChange={(e) => setContinuousScan(e.target.checked)}
+                        className="h-4 w-4 rounded accent-emerald-500"
+                      />
+                      <span>مسح متواصل لعدة منتجات</span>
+                    </label>
+                  )}
                 </div>
+
+                {availableCameras.length > 1 && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedCameraId}
+                      onChange={(e) => {
+                        const camId = e.target.value;
+                        setSelectedCameraId(camId);
+                        void launchCameraScanner(camId, scanTargetModeRef.current);
+                      }}
+                      className="flex-1 min-h-[38px] rounded-lg border border-slate-700 bg-slate-900 text-white px-2.5 text-xs font-bold"
+                    >
+                      {availableCameras.map((cam, idx) => (
+                        <option key={cam.id} value={cam.id}>
+                          {cam.label || `كاميرا ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {scannerError && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 p-3 text-xs text-rose-100 space-y-2">
+                    <p className="font-bold leading-relaxed">{scannerError}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void launchCameraScanner(selectedCameraId || undefined, scanTargetModeRef.current)
+                        }
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>إعادة المحاولة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileScanInputRef.current?.click()}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>التقاط / مسح صورة باركود</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {scannerStarting && (
                   <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-300">
@@ -931,7 +1290,11 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {filteredProducts.map((p) => {
-                const eff = resolveEffectiveProductPricing(p, nowMs);
+                const parsedVars = parseProductVariants(p.variants);
+                const priceSummary = getProductPriceSummary(
+                  { ...p, variants: parsedVars },
+                  nowMs
+                );
                 const inCartCount = cart
                   .filter((e) => e.product.id === p.id)
                   .reduce((sum, e) => sum + e.qty, 0);
@@ -941,12 +1304,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                     key={p.id}
                     type="button"
                     disabled={outOfStock}
-                    onClick={() => {
-                      if (addProductToCart(p)) {
-                        playPosTone('ok');
-                      }
-                    }}
-                    className={`group relative text-right rounded-2xl border p-3 transition-all flex flex-col justify-between gap-2 min-h-[168px] ${
+                    onClick={() => handleProductCardTap(p)}
+                    className={`group relative text-right rounded-2xl border p-3 transition-all flex flex-col justify-between gap-2 min-h-[176px] ${
                       outOfStock
                         ? 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
                         : inCartCount > 0
@@ -974,15 +1333,21 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                         <p className="text-xs font-extrabold text-slate-900 line-clamp-2 leading-snug">
                           {p.name}
                         </p>
-                        <p dir="ltr" className="text-[10px] font-mono text-slate-500 mt-0.5 truncate text-right">
+                        <p
+                          dir="ltr"
+                          className="text-[10px] font-mono text-slate-500 mt-0.5 truncate text-right"
+                        >
                           {p.sku}
+                          {parsedVars.length > 1 ? ` · ${parsedVars.length} خيارات` : ''}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-100">
-                      <span className="text-sm font-extrabold text-emerald-900 tabular-nums">
-                        {eff.effectiveBasePrice} {currency}
+                      <span className="text-xs sm:text-sm font-extrabold text-emerald-900 tabular-nums">
+                        {priceSummary.hasRange
+                          ? `${priceSummary.minPrice}–${priceSummary.maxPrice} ${currency}`
+                          : `${priceSummary.defaultPrice} ${currency}`}
                       </span>
                       <span
                         className={`text-[10px] font-bold tabular-nums ${
@@ -1547,12 +1912,290 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
         )}
       </div>
 
+      {/* Quick Variant & Custom Text Picker Modal */}
+      {variantPickerProduct && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
+          onClick={() => setVariantPickerProduct(null)}
+        >
+          <div
+            dir="rtl"
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                  اختيار الخيار — {variantPickerProduct.name}
+                </h3>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  {variantPickerProduct.sku} · المتوفر: {variantPickerProduct.stock}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVariantPickerProduct(null)}
+                className="min-h-[40px] min-w-[40px] rounded-xl text-slate-500 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75dvh] overflow-y-auto">
+              {variantPickerProduct.custom_text_enabled && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {variantPickerProduct.custom_text_label || 'كتابة الاسم / عبارة التخصيص (اختياري)'}
+                  </label>
+                  <input
+                    value={variantPickerCustomText}
+                    onChange={(e) => setVariantPickerCustomText(e.target.value)}
+                    maxLength={variantPickerProduct.custom_text_max_length || 60}
+                    placeholder="أدخل النص المطلوب إن وجد..."
+                    className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {(() => {
+                  const vars = parseProductVariants(variantPickerProduct.variants);
+                  const options = vars.length > 0 ? vars : [{ label: 'الافتراضي', price: null }];
+                  return options.map((v, idx) => {
+                    const realLabel = vars.length > 0 ? v.label : '';
+                    const optPrice = resolveVariantUnitPrice(
+                      { ...variantPickerProduct, variants: vars },
+                      realLabel,
+                      nowMs
+                    );
+                    const thumb = v.image_url?.trim() || variantPickerProduct.image_url;
+                    return (
+                      <button
+                        key={`${v.label}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (
+                            addProductToCart(
+                              variantPickerProduct,
+                              realLabel,
+                              variantPickerCustomText
+                            )
+                          ) {
+                            playPosTone('ok');
+                            setVariantPickerProduct(null);
+                          }
+                        }}
+                        className="w-full flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white hover:border-emerald-600 hover:bg-emerald-50/40 p-3 text-right transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {thumb && (
+                            <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shrink-0">
+                              <StoreImage
+                                src={thumb}
+                                alt={v.label}
+                                aspectClass="w-full h-full"
+                                fitMode="contain"
+                              />
+                            </div>
+                          )}
+                          <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
+                            {v.label}
+                          </span>
+                        </div>
+                        <span className="text-sm font-extrabold text-emerald-900 tabular-nums shrink-0">
+                          {optPrice} {currency}
+                        </span>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invoice Verification & Return Matching Modal */}
+      {lookupOpen && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto"
+          onClick={() => setLookupOpen(false)}
+        >
+          <div
+            dir="rtl"
+            className="w-full max-w-2xl rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-auto flex flex-col max-h-[90dvh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-800 text-white flex items-center justify-center shrink-0">
+                  <FileSearch className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                    التحقق ومطابقة فاتورة عميل (للاسترجاع أو المراجعة)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    أدخل رقم الفاتورة (POS-... أو ORD-...) أو امسح باركود الفاتورة لمطابقتها مع الشيت
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLookupOpen(false)}
+                className="min-h-[40px] min-w-[40px] rounded-xl text-slate-500 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleVerifyInvoiceLookup(lookupInput);
+                }}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <input
+                  dir="ltr"
+                  value={lookupInput}
+                  onChange={(e) => setLookupInput(e.target.value.toUpperCase())}
+                  placeholder="POS-1005 / ORD-1002"
+                  className="flex-1 min-w-[180px] min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-mono uppercase text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={lookupBusy}
+                  className="min-h-[44px] px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {lookupBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Search className="w-4 h-4" />
+                  )}
+                  <span>مطابقة الفاتورة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookupOpen(false);
+                    setMobileTab('catalog');
+                    void launchCameraScanner(selectedCameraId || undefined, 'invoice');
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4 text-teal-700" />
+                  <span>مسح باركود الفاتورة</span>
+                </button>
+              </form>
+
+              {lookupError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{lookupError}</span>
+                </div>
+              )}
+
+              {lookupStatusFeedback && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{lookupStatusFeedback}</span>
+                </div>
+              )}
+
+              {lookupOrder && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                    <div>
+                      <div className="font-mono text-base font-extrabold text-emerald-900">
+                        #{lookupOrder.id}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {new Date(lookupOrder.created_at).toLocaleString('en-GB')} ·{' '}
+                        {lookupOrder.order_source === 'pos' ? 'فاتورة كاشير POS' : 'طلب متجر إلكتروني'}
+                      </div>
+                    </div>
+                    <div className="text-left">
+                      <span className="font-extrabold text-slate-900">
+                        الحالة:{' '}
+                        {lookupOrder.status === 'delivered'
+                          ? 'تم التسليم / مكتمل'
+                          : lookupOrder.status === 'confirmed'
+                          ? 'مؤكد'
+                          : lookupOrder.status === 'shipped'
+                          ? 'جاري التوصيل'
+                          : lookupOrder.status === 'cancelled'
+                          ? 'ملغي / مسترجع'
+                          : 'قيد المراجعة'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-700">
+                    <div>العميل: {lookupOrder.customer_name}</div>
+                    <div className="tabular-nums">الجوال: {lookupOrder.customer_phone || '—'}</div>
+                    {lookupOrder.cashier_name && <div>الكاشير: {lookupOrder.cashier_name}</div>}
+                    {lookupOrder.subscriber_id && <div>المشترك: #{lookupOrder.subscriber_id}</div>}
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5">
+                    {lookupOrder.items.map((it, idx) => (
+                      <div key={idx} className="flex justify-between gap-2 border-b last:border-b-0 border-slate-100 pb-1 last:pb-0">
+                        <span className="font-bold text-slate-900">
+                          {it.name} {it.variant ? `(${it.variant})` : ''} × {it.qty}
+                          {it.custom_text ? ` · ${it.custom_text}` : ''}
+                        </span>
+                        <span className="tabular-nums font-extrabold text-slate-900 shrink-0">
+                          {it.line_total} {currency}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm font-extrabold text-slate-900">
+                    <span>الإجمالي المدفوع:</span>
+                    <span className="text-emerald-900 tabular-nums">
+                      {lookupOrder.total} {currency}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setReceiptOrder(lookupOrder)}
+                      className="min-h-[40px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>عرض / طباعة الفاتورة</span>
+                    </button>
+
+                    {lookupOrder.status !== 'cancelled' && (
+                      <button
+                        type="button"
+                        disabled={lookupStatusBusy}
+                        onClick={() => void handleChangeLookupOrderStatus(lookupOrder, 'cancelled')}
+                        className="min-h-[40px] px-4 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        <span>{lookupStatusBusy ? 'جاري التحديث...' : 'تسجيل استرجاع / إلغاء الفاتورة'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Auto-opened Receipt Export Modal (A4 PDF / Thermal 58-80mm / PNG Image) */}
       {receiptOrder && (
         <StoreReceiptExportModal
           order={receiptOrder}
           settings={storeData.settings}
           cities={storeData.cities}
+          allowThermalPrint
           onClose={() => setReceiptOrder(null)}
         />
       )}

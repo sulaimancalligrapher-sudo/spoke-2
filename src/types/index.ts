@@ -162,7 +162,7 @@ export interface AdminUserRecord {
   name: string;
   pin: string;
   blocked: boolean; // if cell contains 'لا' -> blocked from entering
-  accessLevel?: 0 | 1 | 2; // F2:F31: 1 = ?live=control فقط، 2 = #control و ?live=control معاً، 0 = ممنوع ('لا')
+  accessLevel?: 0 | 1 | 2 | 3; // F2:F31: 1 = ?live=control و POS، 2 = الإدارة الكاملة، 3 = ?page=pos فقط، 0 = ممنوع ('لا')
 }
 
 export interface Answers1ExerciseDetail {

@@ -76,8 +76,10 @@ import {
 } from '../../utils/markingCanvasUtils';
 import { dedupeMediaUrls, getAlternativeAudioUrls, getDirectImageUrl } from '../../utils/mediaUrl';
 import {
+  canAccessMarkingWorkspace,
   clearAdminSession,
   findMatchingAdminUser,
+  getStoredAdminSession,
   normalizeAdminAccessLevel,
   saveAdminSession,
 } from '../../utils/adminAuth';
@@ -131,11 +133,8 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
 }) => {
   // Teacher Auth State (Synced with Sheet "الرئيسية" D2:F31 via sessionStorage)
   const [isTeacherAuthed, setIsTeacherAuthed] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('faseeh_admin_auth') === 'true';
-    } catch {
-      return false;
-    }
+    const sess = getStoredAdminSession();
+    return sess.authed && canAccessMarkingWorkspace(sess.level);
   });
   const [teacherName, setTeacherName] = useState<string>(() => {
     try {
@@ -306,14 +305,21 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
     };
   }, [dropdownOpen]);
 
-  // Check if a logged-in teacher was blocked ("لا") in Sheet "الرئيسية" (levels 1 and 2 are both allowed in ?page=marking)
+  // Check if a logged-in teacher was blocked ("لا") or restricted to POS-only (3) in Sheet "الرئيسية"
   useEffect(() => {
     if (!isTeacherAuthed || !adminUsers || adminUsers.length === 0) return;
     const matched = findMatchingAdminUser(adminUsers, teacherName);
-    if (matched && normalizeAdminAccessLevel(matched.accessLevel, matched.blocked) === 0) {
-      clearAdminSession();
-      setIsTeacherAuthed(false);
-      setLoginError('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
+    if (matched) {
+      const lvl = normalizeAdminAccessLevel(matched.accessLevel, matched.blocked);
+      if (!canAccessMarkingWorkspace(lvl)) {
+        clearAdminSession();
+        setIsTeacherAuthed(false);
+        setLoginError(
+          lvl === 3
+            ? 'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط.'
+            : 'يوجد خطا في التسجيل .. يرجى التواصل مع الادارة'
+        );
+      }
     }
   }, [adminUsers, isTeacherAuthed, teacherName]);
 
@@ -763,6 +769,10 @@ export const MarkingWorkspace: React.FC<MarkingWorkspaceProps> = ({
           const level = normalizeAdminAccessLevel(matched.accessLevel, matched.blocked);
           if (level === 0) {
             setLoginError('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
+            return;
+          }
+          if (!canAccessMarkingWorkspace(level)) {
+            setLoginError('صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول صفحة التصحيح.');
             return;
           }
           saveAdminSession(matched.name, level === 1 ? 1 : 2);

@@ -1,6 +1,6 @@
 import { AdminUserRecord } from '../types';
 
-export type AdminAccessLevel = 0 | 1 | 2;
+export type AdminAccessLevel = 0 | 1 | 2 | 3;
 
 const SESSION_AUTH_KEY = 'faseeh_admin_auth';
 const SESSION_NAME_KEY = 'faseeh_admin_name';
@@ -31,7 +31,26 @@ export function normalizeAdminAccessLevel(
   if (text === '1' || rawRole === 1) {
     return 1;
   }
+  if (text === '3' || rawRole === 3) {
+    return 3;
+  }
   return 2;
+}
+
+export function canAccessFullAdmin(level: AdminAccessLevel): boolean {
+  return level === 2;
+}
+
+export function canAccessLiveControl(level: AdminAccessLevel): boolean {
+  return level === 1 || level === 2;
+}
+
+export function canAccessPosCashier(level: AdminAccessLevel): boolean {
+  return level === 1 || level === 2 || level === 3;
+}
+
+export function canAccessMarkingWorkspace(level: AdminAccessLevel): boolean {
+  return level === 1 || level === 2;
 }
 
 export function findMatchingAdminUser(
@@ -66,20 +85,20 @@ export function findMatchingAdminUser(
 export function getStoredAdminSession(): {
   authed: boolean;
   name: string;
-  level: 1 | 2;
+  level: 1 | 2 | 3;
 } {
   try {
     const authed = sessionStorage.getItem(SESSION_AUTH_KEY) === 'true';
     const name = sessionStorage.getItem(SESSION_NAME_KEY) || '';
     const rawLevel = sessionStorage.getItem(SESSION_LEVEL_KEY);
-    const level: 1 | 2 = rawLevel === '1' ? 1 : 2;
+    const level: 1 | 2 | 3 = rawLevel === '1' ? 1 : rawLevel === '3' ? 3 : 2;
     return { authed, name, level };
   } catch {
     return { authed: false, name: '', level: 2 };
   }
 }
 
-export function saveAdminSession(name: string, level: 1 | 2): void {
+export function saveAdminSession(name: string, level: 1 | 2 | 3): void {
   try {
     sessionStorage.setItem(SESSION_AUTH_KEY, 'true');
     if (name) {

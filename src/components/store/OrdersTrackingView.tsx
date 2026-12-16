@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { PackageSearch, RefreshCw } from 'lucide-react';
+import { FileText, PackageSearch, RefreshCw } from 'lucide-react';
 import type { StoreCityZone, StoreOrder, StoreOrderStatus, StoreSettings } from '../../types';
 import { findStoreCityZone, trackStoreOrderInSheets } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
 import { getLocalizedStoreCityName, getStoreUiText } from '../../utils/storeI18n';
+import { StoreReceiptExportModal } from './StoreReceiptExportModal';
 
 const STATUS_STYLE: Record<StoreOrderStatus, { key: string; color: string }> = {
   pending: { key: 'status_pending', color: 'text-amber-800 bg-amber-50 border-amber-200' },
@@ -36,6 +37,7 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [trackedOrder, setTrackedOrder] = useState<StoreOrder | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<StoreOrder | null>(null);
 
   const localeTag = lang === 'th' ? 'th-TH' : lang === 'en' ? 'en-US' : 'ar-SA';
 
@@ -204,9 +206,25 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
               ? tUi('cod_label')
               : tUi('direct_contact_payment_label')}
           </span>
-          <span className="font-extrabold text-emerald-900 tabular-nums">
-            {tUi('total_label')} {order.total} {settings.currency}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setReceiptOrder(order)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-slate-800 cursor-pointer transition-colors"
+            >
+              <FileText className="h-3.5 w-3.5 text-emerald-800" />
+              <span>
+                {lang === 'th'
+                  ? 'ใบเสร็จ (PDF / รูปภาพ)'
+                  : lang === 'en'
+                  ? 'Invoice (PDF / Image)'
+                  : 'الفاتورة (PDF / صورة)'}
+              </span>
+            </button>
+            <span className="font-extrabold text-emerald-900 tabular-nums">
+              {tUi('total_label')} {order.total} {settings.currency}
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -282,6 +300,16 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
           <div className="space-y-4">{savedOrders.map((o) => renderOrderCard(o, true))}</div>
         )}
       </div>
+
+      {receiptOrder && (
+        <StoreReceiptExportModal
+          order={receiptOrder}
+          settings={settings}
+          cities={cities}
+          allowThermalPrint={false}
+          onClose={() => setReceiptOrder(null)}
+        />
+      )}
     </section>
   );
 };

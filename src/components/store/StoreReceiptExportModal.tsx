@@ -24,6 +24,7 @@ interface StoreReceiptExportModalProps {
   order: StoreOrder;
   settings: StoreSettings;
   cities?: StoreCityZone[];
+  allowThermalPrint?: boolean;
   onClose: () => void;
 }
 
@@ -439,6 +440,23 @@ async function renderA4InvoiceCanvases(
   return pages;
 }
 
+function binarizeThermalCanvas(canvas: HTMLCanvasElement): HTMLCanvasElement {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const v = lum < 175 ? 0 : 255;
+    d[i] = v;
+    d[i + 1] = v;
+    d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
+
 async function renderThermalReceiptCanvas(
   order: StoreOrder,
   settings: StoreSettings,
@@ -453,37 +471,46 @@ async function renderThermalReceiptCanvas(
   const currency = settings.currency || '฿';
   const fontFamily = "'Cairo', system-ui, -apple-system, sans-serif";
   const items = order.items || [];
-  const scale = widthPx === 384 ? 0.72 : 1;
-  const pad = Math.round(24 * scale);
+  const is58 = widthPx === 384;
+  // Bold large sizing specifically calibrated for 203-DPI thermal printers (PeriPage 58mm / 80mm)
+  const k = is58 ? 1 : 1.32;
+  const pad = Math.round(14 * k);
+  const contentW = widthPx - pad * 2;
 
-  const estimatedH = Math.round(
-    (520 + items.length * 64 + (order.notes ? 60 : 0) + 170) * scale
-  );
+  const titleSz = Math.round(29 * k);
+  const idSz = Math.round(24 * k);
+  const metaSz = Math.round(20 * k);
+  const itemTitleSz = Math.round(22 * k);
+  const itemMetaSz = Math.round(21 * k);
+  const totalSz = Math.round(26 * k);
+  const rowLineH = Math.round(28 * k);
+
+  // Generous max height, trimmed precisely at bottom
+  const estimatedH = Math.round((780 + items.length * 130 + (order.notes ? 120 : 0)) * k);
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
-  canvas.height = Math.max(680, estimatedH);
+  canvas.height = Math.max(900, estimatedH);
   const ctx = canvas.getContext('2d')!;
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  let y = Math.round(44 * scale);
+  let y = Math.round(36 * k);
   const centerX = widthPx / 2;
 
   ctx.save();
   (ctx as any).direction = 'rtl';
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
-  ctx.font = `800 ${Math.round(28 * scale)}px ${fontFamily}`;
-  ctx.fillText(settings.store_name || 'المتجر', centerX, y);
-  y += Math.round(30 * scale);
+  ctx.font = `800 ${titleSz}px ${fontFamily}`;
+  y = drawWrappedTextRtl(ctx, settings.store_name || 'المتجر', centerX, y, contentW, Math.round(34 * k));
+  y += Math.round(4 * k);
 
-  ctx.font = `700 ${Math.round(20 * scale)}px ${fontFamily}`;
+  ctx.font = `800 ${idSz}px ${fontFamily}`;
   ctx.fillText(`فاتورة #${order.id}`, centerX, y);
-  y += Math.round(26 * scale);
+  y += Math.round(28 * k);
 
-  ctx.fillStyle = '#475569';
-  ctx.font = `600 ${Math.round(16 * scale)}px ${fontFamily}`;
+  ctx.font = `700 ${Math.round(18 * k)}px ${fontFamily}`;
   ctx.fillText(
     new Date(order.created_at).toLocaleString('en-GB', {
       year: 'numeric',
@@ -495,72 +522,84 @@ async function renderThermalReceiptCanvas(
     centerX,
     y
   );
-  y += Math.round(22 * scale);
+  y += Math.round(24 * k);
 
-  const drawDashed = () => {
+  const drawSolidRule = (dashed = false) => {
     ctx.save();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.setLineDash([6, 4]);
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#000000';
+    ctx.setLineDash(dashed ? [8, 5] : []);
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(pad, y);
     ctx.lineTo(widthPx - pad, y);
     ctx.stroke();
     ctx.restore();
-    y += Math.round(24 * scale);
+    y += Math.round(28 * k);
   };
 
-  drawDashed();
+  drawSolidRule(true);
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#0f172a';
-  ctx.font = `700 ${Math.round(18 * scale)}px ${fontFamily}`;
-  ctx.fillText(`العميل: ${order.customer_name || 'عميل مباشر'}`, widthPx - pad, y);
-  y += Math.round(26 * scale);
+  ctx.fillStyle = '#000000';
+  ctx.font = `800 ${metaSz}px ${fontFamily}`;
+  y = drawWrappedTextRtl(
+    ctx,
+    `العميل: ${order.customer_name || 'عميل مباشر'}`,
+    widthPx - pad,
+    y,
+    contentW,
+    rowLineH
+  );
   if (order.customer_phone) {
-    ctx.font = `600 ${Math.round(16 * scale)}px ${fontFamily}`;
+    ctx.font = `700 ${metaSz}px ${fontFamily}`;
     ctx.fillText(`الجوال: ${order.customer_phone}`, widthPx - pad, y);
-    y += Math.round(24 * scale);
+    y += rowLineH;
   }
   if (order.cashier_name) {
-    ctx.font = `600 ${Math.round(16 * scale)}px ${fontFamily}`;
+    ctx.font = `700 ${metaSz}px ${fontFamily}`;
     ctx.fillText(`الكاشير: ${order.cashier_name}`, widthPx - pad, y);
-    y += Math.round(24 * scale);
+    y += rowLineH;
   }
 
-  drawDashed();
+  drawSolidRule(true);
 
   for (const it of items) {
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `700 ${Math.round(18 * scale)}px ${fontFamily}`;
-    ctx.fillText(
-      `${it.name}${it.variant ? ` (${it.variant})` : ''}`.slice(0, 32),
-      widthPx - pad,
-      y
-    );
-    y += Math.round(25 * scale);
+    ctx.fillStyle = '#000000';
+    ctx.font = `800 ${itemTitleSz}px ${fontFamily}`;
+    const itemTitle = `${it.name}${it.variant ? ` (${it.variant})` : ''}`;
+    y = drawWrappedTextRtl(ctx, itemTitle, widthPx - pad, y, contentW, Math.round(28 * k));
+    if (it.custom_text) {
+      ctx.font = `700 ${Math.round(18 * k)}px ${fontFamily}`;
+      y = drawWrappedTextRtl(
+        ctx,
+        `ملاحظة الصنف: ${it.custom_text}`,
+        widthPx - pad,
+        y,
+        contentW,
+        Math.round(24 * k)
+      );
+    }
 
-    ctx.fillStyle = '#334155';
-    ctx.font = `600 ${Math.round(16 * scale)}px ${fontFamily}`;
+    ctx.font = `700 ${itemMetaSz}px ${fontFamily}`;
+    ctx.textAlign = 'right';
     ctx.fillText(`${it.qty} × ${it.unit_price} ${currency}`, widthPx - pad, y);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `800 ${Math.round(18 * scale)}px ${fontFamily}`;
+    ctx.font = `800 ${itemMetaSz}px ${fontFamily}`;
     ctx.fillText(`${it.line_total} ${currency}`, pad, y);
-    y += Math.round(30 * scale);
+    y += Math.round(34 * k);
   }
 
-  drawDashed();
+  drawSolidRule(true);
 
   const rowLine = (lbl: string, val: string, bold = false) => {
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `${bold ? '800' : '600'} ${Math.round((bold ? 24 : 18) * scale)}px ${fontFamily}`;
+    ctx.fillStyle = '#000000';
+    ctx.font = `${bold ? '800' : '700'} ${bold ? totalSz : metaSz}px ${fontFamily}`;
     ctx.fillText(lbl, widthPx - pad, y);
     ctx.textAlign = 'left';
     ctx.fillText(val, pad, y);
-    y += Math.round((bold ? 34 : 26) * scale);
+    y += Math.round((bold ? 36 : 29) * k);
   };
 
   rowLine('المجموع الفرعي:', `${order.subtotal} ${currency}`);
@@ -568,46 +607,51 @@ async function renderThermalReceiptCanvas(
   if (order.discount_amount > 0) rowLine(`كوبون (${order.coupon_code}):`, `-${order.discount_amount} ${currency}`);
   if ((order.subscriber_discount || 0) > 0) rowLine('خصم المشتركين:', `-${order.subscriber_discount} ${currency}`);
   if ((order.admin_discount || 0) > 0) rowLine('خصم إداري:', `-${order.admin_discount} ${currency}`);
-  rowLine('الإجمالي النهائي:', `${order.total} ${currency}`, true);
-  rowLine('طريقة الدفع:', getPaymentMethodArabic(order));
+
+  y += Math.round(4 * k);
+  drawSolidRule(false);
+  rowLine('الإجمالي:', `${order.total} ${currency}`, true);
+  rowLine('الدفع:', getPaymentMethodArabic(order));
   if (order.amount_paid !== undefined && order.amount_paid > 0) {
     rowLine('المدفوع:', `${order.amount_paid} ${currency}`);
     rowLine('الباقي:', `${order.change_given ?? Math.max(0, order.amount_paid - order.total)} ${currency}`);
   }
 
-  y += Math.round(12 * scale);
-  const barW = Math.round(widthPx * 0.68);
-  drawCode128OnCanvas(ctx, order.id, Math.round((widthPx - barW) / 2), y, barW, Math.round(64 * scale));
-  y += Math.round(86 * scale);
+  y += Math.round(14 * k);
+  const barW = Math.round(widthPx * 0.78);
+  drawCode128OnCanvas(ctx, order.id, Math.round((widthPx - barW) / 2), y, barW, Math.round(74 * k));
+  y += Math.round(98 * k);
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#0f172a';
-  ctx.font = `700 ${Math.round(17 * scale)}px ${fontFamily}`;
-  ctx.fillText('شكراً لزيارتكم', centerX, y);
+  ctx.fillStyle = '#000000';
+  ctx.font = `800 ${Math.round(19 * k)}px monospace`;
+  ctx.fillText(order.id, centerX, y);
+  y += Math.round(28 * k);
+  ctx.font = `800 ${Math.round(20 * k)}px ${fontFamily}`;
+  ctx.fillText('شكراً لتعاملكم معنا', centerX, y);
   ctx.restore();
 
-  // Trim vertical whitespace cleanly
-  const trimmedH = Math.min(canvas.height, y + Math.round(40 * scale));
-  if (trimmedH < canvas.height) {
-    const out = document.createElement('canvas');
-    out.width = widthPx;
-    out.height = trimmedH;
-    const octx = out.getContext('2d')!;
-    octx.drawImage(canvas, 0, 0, widthPx, trimmedH, 0, 0, widthPx, trimmedH);
-    return out;
-  }
-  return canvas;
+  const trimmedH = Math.min(canvas.height, y + Math.round(40 * k));
+  const out = document.createElement('canvas');
+  out.width = widthPx;
+  out.height = trimmedH;
+  const octx = out.getContext('2d')!;
+  octx.fillStyle = '#ffffff';
+  octx.fillRect(0, 0, widthPx, trimmedH);
+  octx.drawImage(canvas, 0, 0, widthPx, trimmedH, 0, 0, widthPx, trimmedH);
+  return binarizeThermalCanvas(out);
 }
 
 export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = ({
   order,
   settings,
   cities = [],
+  allowThermalPrint = true,
   onClose,
 }) => {
   const [previewMode, setPreviewMode] = useState<PreviewLayoutMode>(
-    order.order_source === 'pos' ? 'thermal80' : 'a4'
+    allowThermalPrint && order.order_source === 'pos' ? 'thermal58' : 'a4'
   );
-  const [exportingKind, setExportingKind] = useState<'pdf' | 'png' | null>(null);
+  const [exportingKind, setExportingKind] = useState<'pdf' | 'png' | 'peripage' | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [printMode, setPrintMode] = useState<PreviewLayoutMode>('a4');
 
@@ -675,6 +719,29 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
     }
   };
 
+  const handleExportPeriPage58mm = async () => {
+    setExportingKind('peripage');
+    setFeedback(null);
+    try {
+      const canvas = await renderThermalReceiptCanvas(order, settings, 384);
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png')
+      );
+      const outcome = await shareBlobFileIfSupported(
+        blob,
+        `peripage-58mm-${order.id}.png`,
+        `إيصال ${order.id}`
+      );
+      setFeedback(
+        outcome === 'shared'
+          ? 'اختر تطبيق PeriPage من قائمة المشاركة للطباعة الفورية بخط واضح وعريض.'
+          : 'تم حفظ صورة PeriPage بمقاس 58mm وخط مكبّر وأسود قاتم — افتحها من تطبيق PeriPage للطباعة.'
+      );
+    } finally {
+      setExportingKind(null);
+    }
+  };
+
   const handleScopedPrint = (mode: PreviewLayoutMode) => {
     setPrintMode(mode);
     document.body.classList.add('store-printing-active');
@@ -711,7 +778,9 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
                   تصدير وطباعة الفاتورة ({order.id})
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  حفظ ملف PDF بمقاس A4 · طباعة حرارية 58mm / 80mm · حفظ كصورة للمشاركة
+                  {allowThermalPrint
+                    ? 'حفظ ملف PDF (A4) · حفظ كصورة · تصدير مكبّر وعالي التباين لطابعة PeriPage 58mm / 80mm'
+                    : 'حفظ وطباعة الفاتورة بصيغة PDF (A4) أو صورة جاهزة للمشاركة'}
                 </p>
               </div>
             </div>
@@ -727,28 +796,32 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
 
           {/* Preview Format Tabs */}
           <div className="px-5 pt-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200">
-              {(
-                [
-                  { id: 'a4', label: 'معاينة A4' },
-                  { id: 'thermal80', label: 'حرارية 80mm' },
-                  { id: 'thermal58', label: 'حرارية 58mm' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPreviewMode(m.id)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
-                    previewMode === m.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            {allowThermalPrint ? (
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                {(
+                  [
+                    { id: 'a4', label: 'معاينة A4' },
+                    { id: 'thermal58', label: 'حرارية 58mm (PeriPage)' },
+                    { id: 'thermal80', label: 'حرارية 80mm' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPreviewMode(m.id)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
+                      previewMode === m.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs font-extrabold text-slate-700">معاينة الفاتورة (A4)</div>
+            )}
             {feedback && (
               <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
                 {feedback}
@@ -1081,6 +1154,23 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
                 )}
                 <span>حفظ كصورة (PNG)</span>
               </button>
+
+              {allowThermalPrint && (
+                <button
+                  type="button"
+                  disabled={exportingKind !== null}
+                  onClick={handleExportPeriPage58mm}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  title="تصدير إيصال 58mm بخط مكبّر وأسود قاتم وإرساله مباشرة لتطبيق PeriPage"
+                >
+                  {exportingKind === 'peripage' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Share2 className="w-4 h-4 text-emerald-400" />
+                  )}
+                  <span>إرسال لطابعة PeriPage (58mm)</span>
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1093,18 +1183,20 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
                 <span>طباعة A4</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  handleScopedPrint(previewMode === 'thermal58' ? 'thermal58' : 'thermal80')
-                }
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>
-                  طباعة حرارية ({previewMode === 'thermal58' ? '58mm' : '80mm'})
-                </span>
-              </button>
+              {allowThermalPrint && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleScopedPrint(previewMode === 'thermal80' ? 'thermal80' : 'thermal58')
+                  }
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>
+                    طباعة USB ({previewMode === 'thermal80' ? '80mm' : '58mm'})
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

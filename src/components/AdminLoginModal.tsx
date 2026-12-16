@@ -3,6 +3,8 @@ import { ShieldCheck, Lock, User, CheckCircle2, AlertCircle, Loader2, X } from '
 
 import { AdminUserRecord } from '../types';
 import {
+  canAccessFullAdmin,
+  canAccessLiveControl,
   findMatchingAdminUser,
   normalizeAdminAccessLevel,
   saveAdminSession,
@@ -11,9 +13,9 @@ import {
 interface AdminLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onLoginSuccess: (adminName: string, accessLevel: 1 | 2) => void;
+  onLoginSuccess: (adminName: string, accessLevel: 1 | 2 | 3) => void;
   adminUsers?: AdminUserRecord[];
-  requiredAccessLevel?: 1 | 2;
+  requiredAccessLevel?: 1 | 2 | 3; // 2 = full (#control), 1 = live (?live=control), 3 = pos (?page=pos)
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
@@ -64,15 +66,26 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             setErrorMsg('يوجد خطا في التسجيل .. يرجى التواصل مع الادارة');
             return;
           }
-          // فحص صلاحية الغرفة: الرقم 1 مسموح لشاشة التحكم السريع فقط
-          if (requiredAccessLevel === 2 && level < 2) {
+          // فحص صلاحية الغرفة:
+          // الرقم 2 -> كل الغرف (#control + ?live=control + ?page=pos)
+          // الرقم 1 -> ?live=control + ?page=pos (ممنوع من #control)
+          // الرقم 3 -> ?page=pos فقط (ممنوع من #control و ?live=control)
+          if (requiredAccessLevel === 2 && !canAccessFullAdmin(level)) {
             setErrorMsg(
-              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+              level === 3
+                ? 'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+                : 'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+            );
+            return;
+          }
+          if (requiredAccessLevel === 1 && !canAccessLiveControl(level)) {
+            setErrorMsg(
+              'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول شاشة التحكم السريع اليومي.'
             );
             return;
           }
 
-          const grantedLevel: 1 | 2 = level === 1 ? 1 : 2;
+          const grantedLevel: 1 | 2 | 3 = level === 1 ? 1 : level === 3 ? 3 : 2;
           setSuccessMsg(`تم التحقق الإداري بنجاح! مرحباً بك يا ${matched.name}.`);
           saveAdminSession(matched.name, grantedLevel);
           setTimeout(() => {
@@ -126,6 +139,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <p className="text-xs text-slate-500">
               {requiredAccessLevel === 2
                 ? 'الوصول المحمي إلى لوحة الإدارة الكاملة'
+                : requiredAccessLevel === 3
+                ? 'الوصول المحمي إلى نقطة البيع السريعة (POS)'
                 : 'الوصول المحمي إلى شاشة التحكم السريع اليومي'}
             </p>
           </div>

@@ -205,6 +205,9 @@ import {
   syncStudentRetriesFromSheets,
 } from './utils/retryLimit';
 import {
+  canAccessFullAdmin,
+  canAccessLiveControl,
+  canAccessPosCashier,
   clearAdminSession,
   findMatchingAdminUser,
   getStoredAdminSession,
@@ -285,7 +288,7 @@ export default function App() {
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
     return getStoredAdminSession().authed;
   });
-  const [adminAccessLevel, setAdminAccessLevel] = useState<1 | 2>(() => {
+  const [adminAccessLevel, setAdminAccessLevel] = useState<1 | 2 | 3>(() => {
     return getStoredAdminSession().level;
   });
   const [adminAuthNotice, setAdminAuthNotice] = useState<string | null>(null);
@@ -1204,9 +1207,15 @@ export default function App() {
         setIsPortalPreview(false);
         setIsPosRouteMode(false);
         setIsLiveQuickControlView(true);
-        const authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
-        if (authed) {
+        const session = getStoredAdminSession();
+        if (session.authed) {
           setIsAdminAuthenticated(true);
+          setAdminAccessLevel(session.level);
+          if (!canAccessLiveControl(session.level)) {
+            setAdminAuthNotice(
+              'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول شاشة التحكم السريع اليومي.'
+            );
+          }
         } else {
           pendingAdminDestRef.current = 'live';
           setShowAdminLoginModal(true);
@@ -1228,11 +1237,13 @@ export default function App() {
         if (session.authed) {
           setIsAdminAuthenticated(true);
           setAdminAccessLevel(session.level);
-          if (session.level < 2) {
+          if (!canAccessFullAdmin(session.level)) {
             pendingAdminDestRef.current = 'full';
             setIsAdminView(false);
             setAdminAuthNotice(
-              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول الإدارة الكاملة.'
+              session.level === 3
+                ? 'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول الإدارة الكاملة.'
+                : 'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول الإدارة الكاملة.'
             );
           } else {
             setIsAdminView(true);
@@ -3006,9 +3017,12 @@ export default function App() {
     setAdminInitialTab(targetTab);
     const session = getStoredAdminSession();
     if (isAdminAuthenticated || session.authed) {
-      if (session.level < 2 || adminAccessLevel < 2) {
+      const effectiveLevel = isAdminAuthenticated ? adminAccessLevel : session.level;
+      if (!canAccessFullAdmin(session.level) || !canAccessFullAdmin(effectiveLevel)) {
         setAdminAuthNotice(
-          'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+          effectiveLevel === 3 || session.level === 3
+            ? 'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+            : 'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
         );
         return;
       }
@@ -3022,30 +3036,39 @@ export default function App() {
     }
   };
 
-  const handleAdminLoginSuccess = (_adminName?: string, accessLevel: 1 | 2 = 2) => {
+  const handleAdminLoginSuccess = (_adminName?: string, accessLevel: 1 | 2 | 3 = 2) => {
     setIsAdminAuthenticated(true);
     setAdminAccessLevel(accessLevel);
     setAdminAuthNotice(null);
     setShowAdminLoginModal(false);
     setStoreRouteMode('none');
     setIsPortalPreview(false);
-    if (pendingAdminDestRef.current === 'pos' || isPosRouteMode) {
+    if ((pendingAdminDestRef.current === 'pos' || isPosRouteMode) && canAccessPosCashier(accessLevel)) {
       pendingAdminDestRef.current = 'full';
       setIsPosRouteMode(true);
       setIsLiveQuickControlView(false);
       setIsAdminView(false);
-    } else if (pendingAdminDestRef.current === 'live' || isLiveQuickControlView) {
+    } else if (
+      (pendingAdminDestRef.current === 'live' || isLiveQuickControlView) &&
+      canAccessLiveControl(accessLevel)
+    ) {
       pendingAdminDestRef.current = 'full';
       setIsPosRouteMode(false);
       setIsLiveQuickControlView(true);
       setIsAdminView(false);
-    } else if (accessLevel >= 2) {
+    } else if (canAccessFullAdmin(accessLevel)) {
       setIsPosRouteMode(false);
       setIsLiveQuickControlView(false);
       setIsAdminView(true);
     } else {
       setIsAdminView(false);
-      setAdminAuthNotice('صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط.');
+      if (accessLevel === 3) {
+        setIsLiveQuickControlView(false);
+        setIsPosRouteMode(true);
+        setAdminAuthNotice('صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط.');
+      } else {
+        setAdminAuthNotice('صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط.');
+      }
     }
   };
 
@@ -3058,7 +3081,7 @@ export default function App() {
     setIsAdminView(false);
   };
 
-  // Enforce F2:F31 admin roles & auto-evict immediately if changed to "لا" or downgraded from 2 to 1
+  // Enforce F2:F31 admin roles & auto-evict immediately if changed to "لا" or restricted (1 or 3)
   useEffect(() => {
     if (!isAdminAuthenticated || !homeConfig?.adminUsers || homeConfig.adminUsers.length === 0) {
       return;
@@ -3080,9 +3103,17 @@ export default function App() {
     }
     setAdminAccessLevel(nextLevel);
     saveAdminSession(matched.name, nextLevel);
-    if (nextLevel === 1 && isAdminView) {
+    if (!canAccessFullAdmin(nextLevel) && isAdminView) {
       setIsAdminView(false);
-      setAdminAuthNotice('تم تحديث صلاحيتك في ورقة الرئيسية إلى شاشة التحكم السريع اليومي فقط.');
+      setAdminAuthNotice(
+        nextLevel === 3
+          ? 'تم تحديث صلاحيتك في ورقة الرئيسية إلى صفحة الكاشير السريع (POS) فقط.'
+          : 'تم تحديث صلاحيتك في ورقة الرئيسية إلى شاشة التحكم السريع اليومي فقط.'
+      );
+    }
+    if (!canAccessLiveControl(nextLevel) && isLiveQuickControlView) {
+      setIsLiveQuickControlView(false);
+      setAdminAuthNotice('صلاحية حسابك (رقم 3) مخصصة لصفحة الكاشير السريع (POS) فقط.');
     }
   }, [homeConfig?.adminUsers, isAdminAuthenticated, isAdminView, isLiveQuickControlView, isPosRouteMode]);
 
@@ -3350,12 +3381,8 @@ export default function App() {
 
       setIsPosRouteMode(false);
       if (snap.screen === 'live-control') {
-        let authed = isAdminAuthenticated;
-        if (!authed) {
-          try {
-            authed = sessionStorage.getItem('faseeh_admin_auth') === 'true';
-          } catch {}
-        }
+        const session = getStoredAdminSession();
+        const authed = isAdminAuthenticated || session.authed;
         setStoreRouteMode('none');
         setIsAdminView(false);
         setIsPortalPreview(false);
@@ -3365,6 +3392,7 @@ export default function App() {
           setShowAdminLoginModal(true);
         } else {
           setIsAdminAuthenticated(true);
+          setAdminAccessLevel(session.level);
         }
         return;
       }
@@ -3374,10 +3402,12 @@ export default function App() {
         const session = getStoredAdminSession();
         const authed = isAdminAuthenticated || session.authed;
         if (authed) {
-          if (session.level < 2 || adminAccessLevel < 2) {
+          if (!canAccessFullAdmin(session.level) || !canAccessFullAdmin(adminAccessLevel)) {
             setIsAdminView(false);
             setAdminAuthNotice(
-              'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+              session.level === 3 || adminAccessLevel === 3
+                ? 'صلاحية حسابك مخصصة لصفحة الكاشير السريع (POS) فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
+                : 'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
             );
           } else {
             setAdminInitialTab(snap.adminTab || 'lessons');
@@ -3450,7 +3480,7 @@ export default function App() {
         }}
         onOpenAdminMarkingSettings={() => {
           const session = getStoredAdminSession();
-          if (session.authed && (session.level < 2 || adminAccessLevel < 2)) {
+          if (session.authed && (!canAccessFullAdmin(session.level) || !canAccessFullAdmin(adminAccessLevel))) {
             setAdminAuthNotice(
               'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي والتصحيح فقط — لا يمكنك دخول الإدارة الكاملة.'
             );
@@ -3525,7 +3555,7 @@ export default function App() {
             onClose={() => setShowAdminLoginModal(false)}
             onLoginSuccess={handleAdminLoginSuccess}
             adminUsers={homeConfig?.adminUsers}
-            requiredAccessLevel={1}
+            requiredAccessLevel={3}
           />
         </div>
       );
@@ -3621,13 +3651,54 @@ export default function App() {
       );
     }
 
+    if (!canAccessLiveControl(adminAccessLevel)) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-screen bg-slate-50 text-slate-900 font-cairo flex flex-col items-center justify-center p-6"
+        >
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 sm:p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-extrabold text-slate-900">صلاحية غير متاحة لهذه الغرفة</h1>
+              <p className="text-xs text-slate-500">
+                حسابك مخصص لصفحة الكاشير السريع (رقم 3) فقط ولا يشمل شاشة التحكم السريع اليومي أو الإدارة الكاملة.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveQuickControlView(false);
+                  setIsPosRouteMode(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>الانتقال إلى الكاشير (POS)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAdminLogout}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                تسجيل خروج
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <LiveQuickControlView
         sheetsConfig={sheetsConfig}
         onRefreshFromSheets={handleRefreshAllFromSheets}
         onBackToApp={handleBackToStudent}
         onSwitchToFullAdmin={() => {
-          if (adminAccessLevel < 2) {
+          if (!canAccessFullAdmin(adminAccessLevel)) {
             setAdminAuthNotice(
               'صلاحية حسابك مخصصة لشاشة التحكم السريع اليومي فقط — لا يمكنك دخول لوحة الإدارة الكاملة.'
             );
@@ -3682,14 +3753,14 @@ export default function App() {
         platformTitle={homeConfig?.title}
         homeLogoUrl={homeConfig?.logoUrl}
         geminiApiKey={settings.geminiApiKey}
-        canAccessFullAdmin={adminAccessLevel >= 2}
+        canAccessFullAdmin={canAccessFullAdmin(adminAccessLevel)}
       />
     );
   }
 
   // IF ADMIN VIEW IS ACTIVE: Render Revamped Admin Section (only for level 2)
   if (isAdminView) {
-    if (adminAccessLevel < 2) {
+    if (!canAccessFullAdmin(adminAccessLevel)) {
       return (
         <div
           dir="rtl"
@@ -3702,21 +3773,37 @@ export default function App() {
             <div className="space-y-1">
               <h1 className="text-lg font-extrabold text-slate-900">صلاحية غير متاحة لهذه الغرفة</h1>
               <p className="text-xs text-slate-500">
-                حسابك مخصص لصلاحية شاشة التحكم السريع اليومي (رقم 1) فقط ولا يشمل لوحة الإدارة الكاملة.
+                {adminAccessLevel === 3
+                  ? 'حسابك مخصص لصفحة الكاشير السريع (رقم 3) فقط ولا يشمل لوحة الإدارة الكاملة أو التحكم السريع.'
+                  : 'حسابك مخصص لصلاحية شاشة التحكم السريع اليومي (رقم 1) فقط ولا يشمل لوحة الإدارة الكاملة.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAdminView(false);
-                  setIsLiveQuickControlView(true);
-                }}
-                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <LayoutGrid className="w-4 h-4" />
-                <span>الانتقال إلى التحكم السريع</span>
-              </button>
+              {adminAccessLevel === 3 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAdminView(false);
+                    setIsPosRouteMode(true);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                  <span>الانتقال إلى الكاشير (POS)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAdminView(false);
+                    setIsLiveQuickControlView(true);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                  <span>الانتقال إلى التحكم السريع</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setIsAdminView(false)}
@@ -4214,7 +4301,13 @@ export default function App() {
           onClose={() => setShowAdminLoginModal(false)}
           onLoginSuccess={handleAdminLoginSuccess}
           adminUsers={homeConfig?.adminUsers}
-          requiredAccessLevel={pendingAdminDestRef.current === 'live' ? 1 : 2}
+          requiredAccessLevel={
+            pendingAdminDestRef.current === 'live'
+              ? 1
+              : pendingAdminDestRef.current === 'pos'
+              ? 3
+              : 2
+          }
         />
       </>
     );
@@ -6160,7 +6253,11 @@ export default function App() {
         onLoginSuccess={handleAdminLoginSuccess}
         adminUsers={homeConfig?.adminUsers}
         requiredAccessLevel={
-          pendingAdminDestRef.current === 'live' || pendingAdminDestRef.current === 'pos' ? 1 : 2
+          pendingAdminDestRef.current === 'live'
+            ? 1
+            : pendingAdminDestRef.current === 'pos'
+            ? 3
+            : 2
         }
       />
     </div>

@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbx9z5viNr68LloL4LbAVs_ozHt6nYYdQTl9vSfm4lFTHa2oGCVc5vGV-34bAf8JZfVVdw/exec';
+  'https://script.google.com/macros/s/AKfycbxnW8Ul7oKjeiYgJXR9xy1Vqp4DlPyYGvTeOfprY32mmhTyj_5-hFG4kp5s1Bhy_x2lGw/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -4079,7 +4079,7 @@ function readHomeConfig(ss) {
       extraText3: extraText3
     };
 
-    // D2:F31: أسماء الإداريين وأرقام الدخول وصلاحية الغرف (1 = التحكم السريع ?live=control فقط، 2 = الإدارة الكاملة والتحكم السريع، "لا" = منع الدخول فوراً)
+    // D2:F31: أسماء الإداريين وأرقام الدخول وصلاحية الغرف (1 = التحكم السريع + POS، 2 = الإدارة الكاملة، 3 = POS الكاشير السريع فقط، "لا" = منع الدخول فوراً)
     var adminUsers = [];
     try {
       var adminValues = hSheet.getRange(2, 4, 30, 3).getValues(); // Cols D, E, F (Rows 2 to 31)
@@ -4095,7 +4095,7 @@ function readHomeConfig(ss) {
           aRoleRaw === "نعم منع" ||
           aRoleRaw === "0"
         );
-        var accessLevel = isBlocked ? 0 : (aRoleRaw === "1" ? 1 : 2);
+        var accessLevel = isBlocked ? 0 : (aRoleRaw === "1" ? 1 : (aRoleRaw === "3" ? 3 : 2));
         if (aName && aPin) {
           adminUsers.push({
             name: aName,
@@ -17105,36 +17105,43 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
     
-    // (هـ) تسجيل درجات وتقييم الطلاب في ورقة "سجل_النتائج"
-    var resultSheet = ss.getSheetByName("سجل_النتائج") || ss.getSheetByName("النتائج");
-    if (!resultSheet) {
-      resultSheet = ss.insertSheet("سجل_النتائج");
+    // (هـ) تسجيل درجات وتقييم الطلاب في ورقة "سجل_النتائج" (فقط لإجراء record_submission الفعلي)
+    if (data.action === "record_submission" || (!data.action && data.word && data.score !== undefined)) {
+      var resultSheet = ss.getSheetByName("سجل_النتائج") || ss.getSheetByName("النتائج");
+      if (!resultSheet) {
+        resultSheet = ss.insertSheet("سجل_النتائج");
+        resultSheet.appendRow([
+          "التاريخ والوقت",
+          "اسم الطالب",
+          "الكلمة أو الحرف",
+          "الدرجة %",
+          "التقدير",
+          "ما سُمع من الطالب",
+          "نظام التقييم",
+          "ملاحظات التقييم"
+        ]);
+        resultSheet.getRange(1, 1, 1, 8).setBackground("#047857").setFontColor("#ffffff").setFontWeight("bold");
+      }
+
       resultSheet.appendRow([
-        "التاريخ والوقت",
-        "اسم الطالب",
-        "الكلمة أو الحرف",
-        "الدرجة %",
-        "التقدير",
-        "ما سُمع من الطالب",
-        "نظام التقييم",
-        "ملاحظات التقييم"
+        data.timestamp || new Date().toLocaleString(),
+        data.studentName || "طالب",
+        data.word || "",
+        data.score || 0,
+        data.grade || "",
+        data.detectedWord || "",
+        data.engineUsed || "داخلي",
+        data.feedback || ""
       ]);
-      resultSheet.getRange(1, 1, 1, 8).setBackground("#047857").setFontColor("#ffffff").setFontWeight("bold");
+
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
-    
-    resultSheet.appendRow([
-      data.timestamp || new Date().toLocaleString(),
-      data.studentName || "طالب",
-      data.word || "",
-      data.score || 0,
-      data.grade || "",
-      data.detectedWord || "",
-      data.engineUsed || "داخلي",
-      data.feedback || ""
-    ]);
-    
-    return ContentService.createTextOutput(JSON.stringify({ success: true }))
-      .setMimeType(ContentService.MimeType.JSON);
+
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      error: "إجراء غير معروف أو يتطلب تحديث نسخة السكربت: " + String(data.action || "none")
+    })).setMimeType(ContentService.MimeType.JSON);
       
   } catch (err) {
     var errStr = err.toString();

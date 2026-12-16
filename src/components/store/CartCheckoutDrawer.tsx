@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   CheckCircle2,
+  FileText,
   Loader2,
   MapPin,
   MessageCircle,
@@ -53,6 +54,7 @@ import {
   getStoreUiText,
 } from '../../utils/storeI18n';
 import { StoreImage } from './StoreImage';
+import { StoreReceiptExportModal } from './StoreReceiptExportModal';
 
 interface CartCheckoutDrawerProps {
   open: boolean;
@@ -199,6 +201,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [receipt, setReceipt] = useState<StoreOrder | null>(null);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [tgNotified, setTgNotified] = useState(false);
 
   const resolveCanonicalCityName = (raw?: string): string => {
@@ -595,6 +598,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   };
 
   const handleClose = () => {
+    setReceiptModalOpen(false);
     if (step === 'receipt') {
       setStep('cart');
       setReceipt(null);
@@ -935,6 +939,21 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setReceiptModalOpen(true)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-5 py-3 text-sm font-extrabold text-white transition-colors cursor-pointer"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>
+                    {lang === 'th'
+                      ? 'ดูและดาวน์โหลดใบเสร็จ (PDF / รูปภาพ)'
+                      : lang === 'en'
+                      ? 'View & Download Invoice (PDF / Image)'
+                      : 'عرض وتحميل الفاتورة (PDF / صورة)'}
+                  </span>
+                </button>
+
                 {tgHandle && (
                   <a
                     href={`https://t.me/${tgHandle}?text=${encodeURIComponent(
@@ -1647,6 +1666,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           </div>
         )}
       </div>
+      {receiptModalOpen && receipt && (
+        <StoreReceiptExportModal
+          order={receipt}
+          settings={settings}
+          cities={cities}
+          allowThermalPrint={false}
+          onClose={() => setReceiptModalOpen(false)}
+        />
+      )}
     </div>
   );
 };
