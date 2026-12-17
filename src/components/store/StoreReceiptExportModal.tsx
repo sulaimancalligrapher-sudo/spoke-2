@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Download,
+  Bluetooth,
   FileText,
   Image as ImageIcon,
   Loader2,
   Printer,
   Receipt,
   Share2,
+  Usb,
   X,
 } from 'lucide-react';
 import type { StoreCityZone, StoreOrder, StoreSettings } from '../../types';
@@ -18,6 +19,10 @@ import {
   shareBlobFileIfSupported,
   triggerScopedPrint,
 } from '../../utils/barcodePrint';
+import {
+  printCanvasViaBluetoothBle,
+  printCanvasViaUsbOrSerial,
+} from '../../utils/escposPrint';
 import { findStoreCityZone } from '../../utils/storeSheets';
 
 interface StoreReceiptExportModalProps {
@@ -651,8 +656,11 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
   const [previewMode, setPreviewMode] = useState<PreviewLayoutMode>(
     allowThermalPrint && order.order_source === 'pos' ? 'thermal58' : 'a4'
   );
-  const [exportingKind, setExportingKind] = useState<'pdf' | 'png' | 'peripage' | null>(null);
+  const [exportingKind, setExportingKind] = useState<
+    'pdf' | 'png' | 'peripage' | 'ble' | 'usb' | null
+  >(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [thermalError, setThermalError] = useState<string | null>(null);
   const [printMode, setPrintMode] = useState<PreviewLayoutMode>('a4');
 
   const currency = settings.currency || '฿';
@@ -742,7 +750,48 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
     }
   };
 
+  const handleDirectBleEscPos = async () => {
+    setExportingKind('ble');
+    setFeedback(null);
+    setThermalError(null);
+    try {
+      const widthPx = previewMode === 'thermal80' ? 576 : 384;
+      const canvas = await renderThermalReceiptCanvas(order, settings, widthPx);
+      const res = await printCanvasViaBluetoothBle(canvas);
+      setFeedback(`تمت الطباعة مباشرة عبر بلوتوث (${res.printerName}) بنجاح.`);
+    } catch (err) {
+      setThermalError(
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بالطابعة عبر بلوتوث — تأكد من تشغيل الطابعة واقترابها أو استخدام زر USB / النظام.'
+      );
+    } finally {
+      setExportingKind(null);
+    }
+  };
+
+  const handleDirectUsbEscPos = async () => {
+    setExportingKind('usb');
+    setFeedback(null);
+    setThermalError(null);
+    try {
+      const widthPx = previewMode === 'thermal80' ? 576 : 384;
+      const canvas = await renderThermalReceiptCanvas(order, settings, widthPx);
+      const res = await printCanvasViaUsbOrSerial(canvas);
+      setFeedback(`تم إرسال الإيصال مباشرة إلى (${res.printerName}) بنجاح.`);
+    } catch (err) {
+      setThermalError(
+        err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال المباشر عبر USB — يمكنك استخدام زر «طباعة نظام» إذا كان تعريف الطابعة مثبتاً على ويندوز.'
+      );
+    } finally {
+      setExportingKind(null);
+    }
+  };
+
   const handleScopedPrint = (mode: PreviewLayoutMode) => {
+    setThermalError(null);
     setPrintMode(mode);
     document.body.classList.add('store-printing-active');
     const rule =
@@ -825,6 +874,11 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
             {feedback && (
               <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
                 {feedback}
+              </span>
+            )}
+            {thermalError && (
+              <span className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg">
+                {thermalError}
               </span>
             )}
           </div>
@@ -1125,42 +1179,48 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
           </div>
 
           {/* Export Action Footer */}
-          <div className="p-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={exportingKind !== null}
-                onClick={handleDownloadPdf}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-              >
-                {exportingKind === 'pdf' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <FileText className="w-4 h-4" />
-                )}
-                <span>حفظ / إرسال PDF (A4)</span>
-              </button>
+          <div className="p-4 border-t border-slate-200 bg-white space-y-2.5">
+            {allowThermalPrint && (
+              <div className="flex flex-wrap items-center gap-2 pb-2.5 border-b border-slate-100">
+                <button
+                  type="button"
+                  disabled={exportingKind !== null}
+                  onClick={handleDirectBleEscPos}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  title="طباعة فورية بالرسم النقطي (ESC/POS) لطابعات البلوتوث الحرارية 58mm/80mm على أندرويد وويندوز"
+                >
+                  {exportingKind === 'ble' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Bluetooth className="w-4 h-4" />
+                  )}
+                  <span>
+                    طباعة مباشرة بلوتوث ({previewMode === 'thermal80' ? '80mm' : '58mm'})
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                disabled={exportingKind !== null}
-                onClick={handleDownloadPng}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {exportingKind === 'png' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <ImageIcon className="w-4 h-4" />
-                )}
-                <span>حفظ كصورة (PNG)</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={exportingKind !== null}
+                  onClick={handleDirectUsbEscPos}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-sky-800 hover:bg-sky-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  title="طباعة مباشرة عبر كابل USB (WebUSB / Serial) لطابعات ESC/POS الحرارية"
+                >
+                  {exportingKind === 'usb' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Usb className="w-4 h-4" />
+                  )}
+                  <span>
+                    طباعة USB مباشرة ESC/POS ({previewMode === 'thermal80' ? '80mm' : '58mm'})
+                  </span>
+                </button>
 
-              {allowThermalPrint && (
                 <button
                   type="button"
                   disabled={exportingKind !== null}
                   onClick={handleExportPeriPage58mm}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   title="تصدير إيصال 58mm بخط مكبّر وأسود قاتم وإرساله مباشرة لتطبيق PeriPage"
                 >
                   {exportingKind === 'peripage' ? (
@@ -1168,35 +1228,67 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
                   ) : (
                     <Share2 className="w-4 h-4 text-emerald-400" />
                   )}
-                  <span>إرسال لطابعة PeriPage (58mm)</span>
+                  <span>صورة PeriPage (58mm)</span>
                 </button>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleScopedPrint('a4')}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                <span>طباعة A4</span>
-              </button>
-
-              {allowThermalPrint && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    handleScopedPrint(previewMode === 'thermal80' ? 'thermal80' : 'thermal58')
-                  }
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  disabled={exportingKind !== null}
+                  onClick={handleDownloadPdf}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {exportingKind === 'pdf' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FileText className="w-4 h-4" />
+                  )}
+                  <span>حفظ / إرسال PDF (A4)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={exportingKind !== null}
+                  onClick={handleDownloadPng}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {exportingKind === 'png' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ImageIcon className="w-4 h-4" />
+                  )}
+                  <span>حفظ كصورة (PNG)</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleScopedPrint('a4')}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>
-                    طباعة USB ({previewMode === 'thermal80' ? '80mm' : '58mm'})
-                  </span>
+                  <span>طباعة A4</span>
                 </button>
-              )}
+
+                {allowThermalPrint && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleScopedPrint(previewMode === 'thermal80' ? 'thermal80' : 'thermal58')
+                    }
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>
+                      طباعة النظام ({previewMode === 'thermal80' ? '80mm' : '58mm'})
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

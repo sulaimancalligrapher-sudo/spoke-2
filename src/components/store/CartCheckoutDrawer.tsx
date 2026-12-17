@@ -343,7 +343,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       items.map((x) => ({
         product_id: x.product.id,
         line_total:
-          resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs) * x.qty,
+          resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs, x.custom_fee) * x.qty,
       })),
     [items, nowMs]
   );
@@ -439,7 +439,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       calculateStoreCartShipping(
         items.map((x) => ({
           line_total:
-            resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs) * x.qty,
+            resolveCartEntryUnitPrice(x.product, x.variant, x.custom_text, nowMs, x.custom_fee) * x.qty,
           free_shipping: Boolean(x.product.free_shipping),
         })),
         cityFee,
@@ -705,6 +705,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           product_id: x.product.id,
           variant: x.variant,
           ...(x.custom_text ? { custom_text: x.custom_text } : {}),
+          ...(x.custom_fee !== undefined ? { custom_fee: x.custom_fee } : {}),
           qty: x.qty,
         })),
         storeData,
@@ -1002,7 +1003,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     item.product,
                     item.variant,
                     item.custom_text,
-                    nowMs
+                    nowMs,
+                    item.custom_fee
                   );
                   const prodName = getLocalizedStoreProductName(item.product, lang);
                   const matchedVar = parseProductVariants(item.product.variants).find(

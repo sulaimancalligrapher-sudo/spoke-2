@@ -3579,6 +3579,14 @@ export default function App() {
           }
         }}
         onBackToHome={handleBackToStudent}
+        onGoToStore={() => {
+          suppressHashChangeUntilRef.current = Date.now() + 250;
+          setIsPosRouteMode(false);
+          setIsAdminView(false);
+          setIsLiveQuickControlView(false);
+          setIsPortalPreview(true);
+          setStoreRouteMode('store');
+        }}
         onLogout={handleAdminLogout}
       />
     );

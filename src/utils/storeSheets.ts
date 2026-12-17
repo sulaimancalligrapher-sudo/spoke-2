@@ -2,6 +2,7 @@ import type {
   PortalPublicData,
   ProgramRequestRecord,
   StoreBanner,
+  StoreCartCustomSelection,
   StoreCartEntry,
   StoreCategory,
   StoreCityZone,
@@ -13,6 +14,7 @@ import type {
   StoreOrderStatus,
   StorePaymentMethod,
   StoreProduct,
+  StoreProductCustomOption,
   StoreProductVariantOption,
   StorePublicData,
   StoreSettings,
@@ -524,6 +526,7 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
     let label_en: string | undefined;
     let image_url: string | undefined;
     let price: number | null = null;
+    let stock: number | null = null;
 
     if (typeof item === 'string') {
       const pipeIdx = item.indexOf('|');
@@ -540,6 +543,7 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
         label_th?: unknown;
         label_en?: unknown;
         price?: unknown;
+        stock?: unknown;
         image_url?: unknown;
       };
       label = String(obj.label || '').trim();
@@ -550,11 +554,16 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
         const pNum = Number(obj.price);
         if (!Number.isNaN(pNum) && pNum >= 0) price = pNum;
       }
+      if (obj.stock !== null && obj.stock !== undefined && obj.stock !== '') {
+        const sNum = Number(obj.stock);
+        if (!Number.isNaN(sNum) && sNum >= 0) stock = Math.floor(sNum);
+      }
     }
 
     if (label && !seen.has(label)) {
       seen.add(label);
       const entry: StoreProductVariantOption = { label, price };
+      if (stock !== null) entry.stock = stock;
       if (label_th) entry.label_th = label_th;
       if (label_en) entry.label_en = label_en;
       if (image_url) entry.image_url = image_url;
@@ -563,6 +572,139 @@ export function parseProductVariants(raw: unknown): StoreProductVariantOption[] 
   }
 
   return out;
+}
+
+export function parseProductCustomOptions(
+  product?: Partial<
+    Pick<
+      StoreProduct,
+      | 'custom_options'
+      | 'custom_text_enabled'
+      | 'custom_text_label'
+      | 'custom_text_label_th'
+      | 'custom_text_label_en'
+      | 'custom_text_required'
+      | 'custom_text_max_length'
+      | 'custom_text_fee'
+    >
+  > | null
+): StoreProductCustomOption[] {
+  if (!product) return [];
+  let rawList: unknown[] = [];
+  if (Array.isArray(product.custom_options)) {
+    rawList = product.custom_options;
+  } else if (typeof (product as { custom_options?: unknown }).custom_options === 'string') {
+    const str = String((product as { custom_options?: unknown }).custom_options || '').trim();
+    if (str.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(str);
+        if (Array.isArray(parsed)) rawList = parsed;
+      } catch {}
+    }
+  }
+
+  const out: StoreProductCustomOption[] = [];
+  rawList.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const obj = rawItem as Record<string, unknown>;
+    const label = String(obj.label || '').trim();
+    if (!label) return;
+    out.push({
+      id: String(obj.id || `cust_${idx + 1}`).trim(),
+      label,
+      ...(obj.label_th ? { label_th: String(obj.label_th).trim() } : {}),
+      ...(obj.label_en ? { label_en: String(obj.label_en).trim() } : {}),
+      fee: Math.max(0, Number(obj.fee) || 0),
+      ...(obj.note ? { note: String(obj.note).trim() } : {}),
+      ...(obj.note_th ? { note_th: String(obj.note_th).trim() } : {}),
+      ...(obj.note_en ? { note_en: String(obj.note_en).trim() } : {}),
+      requires_input: obj.requires_input !== undefined ? Boolean(obj.requires_input) : Boolean(obj.note || obj.required),
+      required: Boolean(obj.required),
+      max_length: Math.max(10, Math.floor(Number(obj.max_length) || 80)),
+    });
+  });
+
+  if (out.length > 0) return out;
+
+  if (product.custom_text_enabled) {
+    return [
+      {
+        id: 'legacy_custom_text',
+        label: String(product.custom_text_label || '').trim() || 'كتابة الاسم أو العبارة المطلوبة',
+        ...(product.custom_text_label_th ? { label_th: String(product.custom_text_label_th).trim() } : {}),
+        ...(product.custom_text_label_en ? { label_en: String(product.custom_text_label_en).trim() } : {}),
+        fee: Math.max(0, Number(product.custom_text_fee) || 0),
+        note: '',
+        requires_input: true,
+        required: Boolean(product.custom_text_required),
+        max_length: Math.max(10, Math.floor(Number(product.custom_text_max_length) || 60)),
+      },
+    ];
+  }
+
+  return [];
+}
+
+export function hasVariantLevelStock(
+  product?: Pick<StoreProduct, 'variants'> | null
+): boolean {
+  if (!product || !Array.isArray(product.variants) || product.variants.length === 0) return false;
+  return product.variants.some((v) => v.stock !== null && v.stock !== undefined && !Number.isNaN(Number(v.stock)));
+}
+
+export function computeProductTotalStock(
+  product?: Pick<StoreProduct, 'stock' | 'variants'> | null
+): number {
+  if (!product) return 0;
+  if (hasVariantLevelStock(product)) {
+    return product.variants.reduce(
+      (sum, v) =>
+        sum + (v.stock !== null && v.stock !== undefined && !Number.isNaN(Number(v.stock))
+          ? Math.max(0, Math.floor(Number(v.stock)))
+          : 0),
+      0
+    );
+  }
+  return Math.max(0, Math.floor(Number(product.stock) || 0));
+}
+
+export function resolveVariantAvailableStock(
+  product: Pick<StoreProduct, 'stock' | 'variants'>,
+  variantLabel?: string
+): number {
+  const vars = Array.isArray(product.variants) ? product.variants : [];
+  if (variantLabel && vars.length > 0) {
+    const matched = vars.find((v) => v.label.trim() === variantLabel.trim());
+    if (matched && matched.stock !== null && matched.stock !== undefined && !Number.isNaN(Number(matched.stock))) {
+      return Math.max(0, Math.floor(Number(matched.stock)));
+    }
+  }
+  return computeProductTotalStock(product);
+}
+
+export function formatCustomSelectionsSummary(
+  selections: StoreCartCustomSelection[],
+  currency = ''
+): { text: string; totalFee: number; signature: string } {
+  const valid = (selections || []).filter((s) => s && s.label.trim());
+  if (valid.length === 0) {
+    return { text: '', totalFee: 0, signature: '' };
+  }
+  const totalFee = valid.reduce((sum, s) => sum + Math.max(0, Number(s.fee) || 0), 0);
+  const parts = valid.map((s) => {
+    const input = String(s.input_text || '').trim();
+    const fee = Math.max(0, Number(s.fee) || 0);
+    const feeTag = fee > 0 ? ` (+${fee}${currency ? ` ${currency}` : ''})` : '';
+    return input ? `${s.label.trim()}: ${input}${feeTag}` : `${s.label.trim()}${feeTag}`;
+  });
+  const signature = valid
+    .map((s) => `${s.id}:${Math.max(0, Number(s.fee) || 0)}:${String(s.input_text || '').trim()}`)
+    .join('|');
+  return {
+    text: parts.join(' · '),
+    totalFee,
+    signature,
+  };
 }
 
 export function resolveVariantUnitPrice(
@@ -641,8 +783,16 @@ export function getProductPriceSummary(
 
 export function resolveCustomFeeForItem(
   product: Pick<StoreProduct, 'custom_text_enabled' | 'custom_text_fee'>,
-  customText?: string
+  customText?: string,
+  customFeeOverride?: number
 ): number {
+  if (
+    customFeeOverride !== undefined &&
+    customFeeOverride !== null &&
+    !Number.isNaN(Number(customFeeOverride))
+  ) {
+    return Math.max(0, Number(customFeeOverride));
+  }
   if (!product.custom_text_enabled || !String(customText || '').trim()) return 0;
   return Math.max(0, Number(product.custom_text_fee) || 0);
 }
@@ -663,9 +813,13 @@ export function resolveCartEntryUnitPrice(
   >,
   variantLabel: string,
   customText?: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  customFeeOverride?: number
 ): number {
-  return resolveVariantUnitPrice(product, variantLabel, nowMs) + resolveCustomFeeForItem(product, customText);
+  return (
+    resolveVariantUnitPrice(product, variantLabel, nowMs) +
+    resolveCustomFeeForItem(product, customText, customFeeOverride)
+  );
 }
 
 export function resolveStoreImageUrl(raw?: string, preserveAnimation = false): string {
@@ -798,56 +952,65 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
     Array.isArray(raw?.products) && raw.products.length > 0
       ? raw.products
       : DEFAULT_STORE_DATA.products
-  ).map((p, idx) => ({
-    id: String(p.id || `prod_${idx + 1}`),
-    category_id: String(p.category_id || categories[0]?.id || 'cat_qalam'),
-    name: String(p.name || '').trim() || 'منتج',
-    name_th: p.name_th ? String(p.name_th).trim() : '',
-    name_en: p.name_en ? String(p.name_en).trim() : '',
-    sku: String(p.sku || `SKU-${idx + 1}`).trim(),
-    description: String(p.description || ''),
-    description_th: p.description_th ? String(p.description_th).trim() : '',
-    description_en: p.description_en ? String(p.description_en).trim() : '',
-    price: Math.max(0, Number(p.price) || 0),
-    cost_price:
-      p.cost_price !== null && p.cost_price !== undefined && String(p.cost_price) !== ''
-        ? Math.max(0, Number(p.cost_price) || 0)
-        : null,
-    compare_at_price:
-      p.compare_at_price !== null && p.compare_at_price !== undefined && Number(p.compare_at_price) > 0
-        ? Number(p.compare_at_price)
-        : null,
-    stock: Math.max(0, Number(p.stock ?? 0) || 0),
-    image_url: String(p.image_url || '').trim(),
-    gallery_urls: Array.isArray(p.gallery_urls) ? p.gallery_urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
-    video_url: String(p.video_url || '').trim(),
-    variants: parseProductVariants(p.variants),
-    custom_text_enabled: Boolean(p.custom_text_enabled),
-    custom_text_label: String(p.custom_text_label || ''),
-    custom_text_label_th: String(p.custom_text_label_th || ''),
-    custom_text_label_en: String(p.custom_text_label_en || ''),
-    custom_text_required: Boolean(p.custom_text_required),
-    custom_text_max_length: Math.max(10, Number(p.custom_text_max_length) || 60),
-    custom_text_fee: Math.max(0, Number(p.custom_text_fee) || 0),
-    sort_order: Number(p.sort_order) || idx + 1,
-    promo_enabled: Boolean(p.promo_enabled),
-    promo_price:
-      p.promo_price !== null && p.promo_price !== undefined && String(p.promo_price) !== ''
-        ? Math.max(0, Number(p.promo_price))
-        : null,
-    promo_starts_at: String(p.promo_starts_at || ''),
-    promo_ends_at: String(p.promo_ends_at || ''),
-    promo_show_countdown: p.promo_show_countdown !== undefined ? Boolean(p.promo_show_countdown) : true,
-    promo_label: String(p.promo_label || ''),
-    promo_label_th: String(p.promo_label_th || ''),
-    promo_label_en: String(p.promo_label_en || ''),
-    is_featured: Boolean(p.is_featured),
-    show_on_home: p.show_on_home !== undefined ? Boolean(p.show_on_home) : idx < 3,
-    free_shipping: Boolean(p.free_shipping),
-    animate_image: Boolean(p.animate_image),
-    is_active: p.is_active !== false,
-    created_at: String(p.created_at || new Date().toISOString()),
-  }));
+  ).map((p, idx) => {
+    const normalizedVariants = parseProductVariants(p.variants);
+    const normalizedCustomOpts = parseProductCustomOptions(p);
+    const baseProd = {
+      id: String(p.id || `prod_${idx + 1}`),
+      category_id: String(p.category_id || categories[0]?.id || 'cat_qalam'),
+      name: String(p.name || '').trim() || 'منتج',
+      name_th: p.name_th ? String(p.name_th).trim() : '',
+      name_en: p.name_en ? String(p.name_en).trim() : '',
+      sku: String(p.sku || `SKU-${idx + 1}`).trim(),
+      description: String(p.description || ''),
+      description_th: p.description_th ? String(p.description_th).trim() : '',
+      description_en: p.description_en ? String(p.description_en).trim() : '',
+      price: Math.max(0, Number(p.price) || 0),
+      cost_price:
+        p.cost_price !== null && p.cost_price !== undefined && String(p.cost_price) !== ''
+          ? Math.max(0, Number(p.cost_price) || 0)
+          : null,
+      compare_at_price:
+        p.compare_at_price !== null && p.compare_at_price !== undefined && Number(p.compare_at_price) > 0
+          ? Number(p.compare_at_price)
+          : null,
+      stock: Math.max(0, Number(p.stock ?? 0) || 0),
+      image_url: String(p.image_url || '').trim(),
+      gallery_urls: Array.isArray(p.gallery_urls) ? p.gallery_urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
+      video_url: String(p.video_url || '').trim(),
+      variants: normalizedVariants,
+      custom_text_enabled: Boolean(p.custom_text_enabled || normalizedCustomOpts.length > 0),
+      custom_text_label: String(p.custom_text_label || ''),
+      custom_text_label_th: String(p.custom_text_label_th || ''),
+      custom_text_label_en: String(p.custom_text_label_en || ''),
+      custom_text_required: Boolean(p.custom_text_required),
+      custom_text_max_length: Math.max(10, Number(p.custom_text_max_length) || 60),
+      custom_text_fee: Math.max(0, Number(p.custom_text_fee) || 0),
+      custom_options: normalizedCustomOpts,
+      sort_order: Number(p.sort_order) || idx + 1,
+      promo_enabled: Boolean(p.promo_enabled),
+      promo_price:
+        p.promo_price !== null && p.promo_price !== undefined && String(p.promo_price) !== ''
+          ? Math.max(0, Number(p.promo_price))
+          : null,
+      promo_starts_at: String(p.promo_starts_at || ''),
+      promo_ends_at: String(p.promo_ends_at || ''),
+      promo_show_countdown: p.promo_show_countdown !== undefined ? Boolean(p.promo_show_countdown) : true,
+      promo_label: String(p.promo_label || ''),
+      promo_label_th: String(p.promo_label_th || ''),
+      promo_label_en: String(p.promo_label_en || ''),
+      is_featured: Boolean(p.is_featured),
+      show_on_home: p.show_on_home !== undefined ? Boolean(p.show_on_home) : idx < 3,
+      free_shipping: Boolean(p.free_shipping),
+      animate_image: Boolean(p.animate_image),
+      is_active: p.is_active !== false,
+      created_at: String(p.created_at || new Date().toISOString()),
+    };
+    return {
+      ...baseProd,
+      stock: computeProductTotalStock(baseProd),
+    };
+  });
 
   const banners: StoreBanner[] = (
     Array.isArray(raw?.banners) && raw.banners.length > 0
@@ -1419,7 +1582,13 @@ export async function createStoreOrderInSheets(
     initial_status?: StoreOrderStatus;
     contact_channels?: Partial<Record<StoreOrderContactChannelType, string>>;
     notes?: string;
-    items: { product_id: string; variant: string; custom_text?: string; qty: number }[];
+    items: {
+      product_id: string;
+      variant: string;
+      custom_text?: string;
+      custom_fee?: number;
+      qty: number;
+    }[];
     storeData: StorePublicData;
   }
 ): Promise<{
@@ -1436,8 +1605,14 @@ export async function createStoreOrderInSheets(
       const prod = storeData.products.find((p) => p.id === entry.product_id);
       if (!prod) return null;
       const customText = String(entry.custom_text || '').trim();
-      const customFee = resolveCustomFeeForItem(prod, customText);
-      const unitPrice = resolveCartEntryUnitPrice(prod, entry.variant, customText, nowMs);
+      const customFee = resolveCustomFeeForItem(prod, customText, entry.custom_fee);
+      const unitPrice = resolveCartEntryUnitPrice(
+        prod,
+        entry.variant,
+        customText,
+        nowMs,
+        entry.custom_fee
+      );
       const qty = Math.max(1, Math.floor(Number(entry.qty) || 1));
       const unitCost =
         prod.cost_price !== null && prod.cost_price !== undefined && Number(prod.cost_price) >= 0
@@ -1598,12 +1773,28 @@ export async function createStoreOrderInSheets(
         const savedList = [confirmedOrder, ...getLocalSavedStoreOrders().filter((o) => o.id !== confirmedOrder.id)];
         saveLocalSavedStoreOrders(savedList);
 
-        const nextProducts = storeData.products.map((p) => {
-          const orderedQty = confirmedOrder.items
-            .filter((i) => i.product_id === p.id)
-            .reduce((s, i) => s + i.qty, 0);
-          return orderedQty > 0 ? { ...p, stock: Math.max(0, p.stock - orderedQty) } : p;
-        });
+        const applyOrderStockDeduction = (prods: StoreProduct[], itemsList: StoreOrder['items']) =>
+          prods.map((p) => {
+            const matchingItems = itemsList.filter((i) => i.product_id === p.id);
+            if (matchingItems.length === 0) return p;
+            if (hasVariantLevelStock(p)) {
+              const nextVars = p.variants.map((v) => {
+                if (v.stock === null || v.stock === undefined) return v;
+                const dedQty = matchingItems
+                  .filter((i) => (i.variant || '').trim() === v.label.trim())
+                  .reduce((s, i) => s + i.qty, 0);
+                return dedQty > 0
+                  ? { ...v, stock: Math.max(0, Math.floor(Number(v.stock)) - dedQty) }
+                  : v;
+              });
+              const updatedProd = { ...p, variants: nextVars };
+              return { ...updatedProd, stock: computeProductTotalStock(updatedProd) };
+            }
+            const orderedQty = matchingItems.reduce((s, i) => s + i.qty, 0);
+            return { ...p, stock: Math.max(0, p.stock - orderedQty) };
+          });
+
+        const nextProducts = applyOrderStockDeduction(storeData.products, confirmedOrder.items);
         const nextCoupons = confirmedOrder.coupon_code
           ? storeData.coupons.map((c) =>
               c.code.toUpperCase() === confirmedOrder.coupon_code.toUpperCase()
@@ -1654,10 +1845,23 @@ export async function createStoreOrderInSheets(
   const nextStoreData: StorePublicData = {
     ...storeData,
     products: storeData.products.map((p) => {
-      const orderedQty = localOrder.items
-        .filter((i) => i.product_id === p.id)
-        .reduce((s, i) => s + i.qty, 0);
-      return orderedQty > 0 ? { ...p, stock: Math.max(0, p.stock - orderedQty) } : p;
+      const matchingItems = localOrder.items.filter((i) => i.product_id === p.id);
+      if (matchingItems.length === 0) return p;
+      if (hasVariantLevelStock(p)) {
+        const nextVars = p.variants.map((v) => {
+          if (v.stock === null || v.stock === undefined) return v;
+          const dedQty = matchingItems
+            .filter((i) => (i.variant || '').trim() === v.label.trim())
+            .reduce((s, i) => s + i.qty, 0);
+          return dedQty > 0
+            ? { ...v, stock: Math.max(0, Math.floor(Number(v.stock)) - dedQty) }
+            : v;
+        });
+        const updatedProd = { ...p, variants: nextVars };
+        return { ...updatedProd, stock: computeProductTotalStock(updatedProd) };
+      }
+      const orderedQty = matchingItems.reduce((s, i) => s + i.qty, 0);
+      return { ...p, stock: Math.max(0, p.stock - orderedQty) };
     }),
     orders: [localOrder, ...storeData.orders],
   };

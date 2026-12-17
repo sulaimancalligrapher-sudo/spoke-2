@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbxnW8Ul7oKjeiYgJXR9xy1Vqp4DlPyYGvTeOfprY32mmhTyj_5-hFG4kp5s1Bhy_x2lGw/exec';
+  'https://script.google.com/macros/s/AKfycbxNuYfxwL6Ir7y5hl9XrnGFTmcjQGAiJboBqgtTVAx3-ahGc4mcPaera5m9r2Xhab59Uw/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -10258,6 +10258,19 @@ function readStoreDataGS(ss, includeAdminOrders) {
         if (Array.isArray(pv)) vars = pv;
       }
     } catch (e) {}
+    var custOpts = [];
+    try {
+      if (r.custom_options) {
+        var pco = JSON.parse(String(r.custom_options));
+        if (Array.isArray(pco)) custOpts = pco;
+      }
+    } catch (e) {}
+    var computedStock = Number(r.stock) || 0;
+    if (Array.isArray(vars) && vars.some(function(v) { return v && v.stock !== null && v.stock !== undefined && v.stock !== ""; })) {
+      computedStock = vars.reduce(function(acc, v) {
+        return acc + ((v && v.stock !== null && v.stock !== undefined && v.stock !== "") ? Math.max(0, Math.floor(Number(v.stock) || 0)) : 0);
+      }, 0);
+    }
     return {
       id: String(r.id || ("prod_" + (idx + 1))).trim(),
       category_id: String(r.category_id || "").trim(),
@@ -10271,7 +10284,7 @@ function readStoreDataGS(ss, includeAdminOrders) {
       price: Number(r.price) || 0,
       cost_price: r.cost_price !== "" && r.cost_price !== null && r.cost_price !== undefined ? Number(r.cost_price) : null,
       compare_at_price: r.compare_at_price !== "" && r.compare_at_price !== null && r.compare_at_price !== undefined ? Number(r.compare_at_price) : null,
-      stock: Number(r.stock) || 0,
+      stock: computedStock,
       image_url: String(r.image_url || "").trim(),
       video_url: String(r.video_url || "").trim(),
       gallery_urls: gal,
@@ -10285,13 +10298,14 @@ function readStoreDataGS(ss, includeAdminOrders) {
       promo_label: String(r.promo_label || ""),
       promo_label_th: String(r.promo_label_th || ""),
       promo_label_en: String(r.promo_label_en || ""),
-      custom_text_enabled: storeBoolGS(r.custom_text_enabled, false),
+      custom_text_enabled: storeBoolGS(r.custom_text_enabled, false) || custOpts.length > 0,
       custom_text_label: String(r.custom_text_label || ""),
       custom_text_label_th: String(r.custom_text_label_th || ""),
       custom_text_label_en: String(r.custom_text_label_en || ""),
       custom_text_required: storeBoolGS(r.custom_text_required, false),
       custom_text_max_length: Number(r.custom_text_max_length) || 60,
       custom_text_fee: Number(r.custom_text_fee) || 0,
+      custom_options: custOpts,
       is_featured: storeBoolGS(r.is_featured, false),
       show_on_home: (r.show_on_home !== undefined && r.show_on_home !== "") ? storeBoolGS(r.show_on_home, false) : (idx < 3),
       free_shipping: storeBoolGS(r.free_shipping, false),
@@ -10489,7 +10503,7 @@ function writeStoreDataGS(ss, storeData) {
       "promo_show_countdown", "promo_label", "promo_label_th", "promo_label_en",
       "video_url", "custom_text_enabled", "custom_text_label", "custom_text_label_th",
       "custom_text_label_en", "custom_text_required", "custom_text_max_length", "custom_text_fee",
-      "free_shipping", "animate_image", "cost_price"
+      "free_shipping", "animate_image", "cost_price", "custom_options"
     ];
     var prodSheet = ensureStoreSheetGS(ss, STORE_PRODUCTS_SHEET, prodHeaders, "#115e59");
     if (prodSheet.getLastColumn() < prodHeaders.length) {
@@ -10498,6 +10512,14 @@ function writeStoreDataGS(ss, storeData) {
     if (prodSheet.getLastRow() > 1) prodSheet.getRange(2, 1, prodSheet.getLastRow() - 1, Math.max(prodHeaders.length, prodSheet.getLastColumn())).clearContent();
     if (storeData.products.length > 0) {
       var prodRows = storeData.products.map(function(p, i) {
+        var varsArrGS = Array.isArray(p.variants) ? p.variants : [];
+        var hasVarStockGS = varsArrGS.some(function(v) { return v && v.stock !== null && v.stock !== undefined && v.stock !== ""; });
+        var totalStockGS = hasVarStockGS
+          ? varsArrGS.reduce(function(acc, v) {
+              return acc + ((v && v.stock !== null && v.stock !== undefined && v.stock !== "") ? Math.max(0, Math.floor(Number(v.stock) || 0)) : 0);
+            }, 0)
+          : (Number(p.stock) || 0);
+        var custOptsGS = Array.isArray(p.custom_options) ? p.custom_options : [];
         return [
           String(p.id || ("prod_" + (i + 1))),
           String(p.category_id || ""),
@@ -10506,10 +10528,10 @@ function writeStoreDataGS(ss, storeData) {
           String(p.description || ""),
           Number(p.price) || 0,
           p.compare_at_price !== null && p.compare_at_price !== undefined ? Number(p.compare_at_price) : "",
-          Number(p.stock) || 0,
+          totalStockGS,
           String(p.image_url || ""),
           JSON.stringify(Array.isArray(p.gallery_urls) ? p.gallery_urls : []),
-          JSON.stringify(Array.isArray(p.variants) ? p.variants : []),
+          JSON.stringify(varsArrGS),
           p.is_featured ? "true" : "false",
           p.show_on_home ? "true" : "false",
           p.is_active === false ? "false" : "true",
@@ -10528,7 +10550,7 @@ function writeStoreDataGS(ss, storeData) {
           String(p.promo_label_th || ""),
           String(p.promo_label_en || ""),
           String(p.video_url || ""),
-          p.custom_text_enabled ? "true" : "false",
+          (p.custom_text_enabled || custOptsGS.length > 0) ? "true" : "false",
           String(p.custom_text_label || ""),
           String(p.custom_text_label_th || ""),
           String(p.custom_text_label_en || ""),
@@ -10537,7 +10559,8 @@ function writeStoreDataGS(ss, storeData) {
           Number(p.custom_text_fee) || 0,
           p.free_shipping ? "true" : "false",
           p.animate_image ? "true" : "false",
-          p.cost_price !== null && p.cost_price !== undefined && p.cost_price !== "" ? Number(p.cost_price) : ""
+          p.cost_price !== null && p.cost_price !== undefined && p.cost_price !== "" ? Number(p.cost_price) : "",
+          JSON.stringify(custOptsGS)
         ];
       });
       prodSheet.getRange(2, 23, prodRows.length, 2).setNumberFormat("@");
@@ -14910,17 +14933,58 @@ function doPost(e) {
         var prodSheetO = ss.getSheetByName(STORE_PRODUCTS_SHEET);
         var prodListO = (curStore && Array.isArray(curStore.products)) ? curStore.products : [];
 
-        // خصم المخزون من ورقة متجر_المنتجات إذا كانت موجودة
+        // خصم المخزون (حسب الخيار إن وُجد، مع إعادة حساب المجموع الكلي للمنتج تلقائياً)
         if (prodSheetO && prodSheetO.getLastRow() >= 2 && prodListO.length > 0) {
-          var prodRowsO = prodSheetO.getRange(2, 1, prodSheetO.getLastRow() - 1, Math.max(14, prodSheetO.getLastColumn())).getValues();
+          var pColCountO = Math.max(14, prodSheetO.getLastColumn());
+          var prodHeadersO = prodSheetO.getRange(1, 1, 1, pColCountO).getValues()[0].map(function(h) { return String(h || "").trim(); });
+          var stockColIdxO = prodHeadersO.indexOf("stock");
+          if (stockColIdxO < 0) stockColIdxO = 7;
+          var varsColIdxO = prodHeadersO.indexOf("variants");
+          if (varsColIdxO < 0) varsColIdxO = 10;
+          var prodRowsO = prodSheetO.getRange(2, 1, prodSheetO.getLastRow() - 1, pColCountO).getValues();
           for (var oi = 0; oi < itemsIn.length; oi++) {
             var oItem = itemsIn[oi];
+            var oQty = Math.max(1, Number(oItem.qty) || 1);
+            var oVarLabel = String(oItem.variant || "").trim();
             for (var pi = 0; pi < prodRowsO.length; pi++) {
               if (String(prodRowsO[pi][0] || "").trim() === String(oItem.product_id || "").trim()) {
-                var curStock = Math.max(0, Number(prodRowsO[pi][7]) || 0);
-                var newStock = Math.max(0, curStock - (Number(oItem.qty) || 1));
-                prodSheetO.getRange(pi + 2, 8).setValue(newStock);
-                prodRowsO[pi][7] = newStock;
+                var rawVarsStr = String(prodRowsO[pi][varsColIdxO] || "").trim();
+                var parsedVarsO = [];
+                if (rawVarsStr && rawVarsStr.charAt(0) === "[") {
+                  try {
+                    var pvTmp = JSON.parse(rawVarsStr);
+                    if (Array.isArray(pvTmp)) parsedVarsO = pvTmp;
+                  } catch (eVar) {}
+                }
+                var hasVarStocksO = parsedVarsO.some(function(v) {
+                  return v && v.stock !== null && v.stock !== undefined && v.stock !== "";
+                });
+                if (hasVarStocksO && oVarLabel) {
+                  var updatedAnyVar = false;
+                  for (var vi = 0; vi < parsedVarsO.length; vi++) {
+                    var vObj = parsedVarsO[vi];
+                    if (vObj && String(vObj.label || "").trim() === oVarLabel && vObj.stock !== null && vObj.stock !== undefined && vObj.stock !== "") {
+                      vObj.stock = Math.max(0, Math.floor(Number(vObj.stock) || 0) - oQty);
+                      updatedAnyVar = true;
+                      break;
+                    }
+                  }
+                  if (updatedAnyVar) {
+                    var nextTotalVarStock = parsedVarsO.reduce(function(acc, v) {
+                      return acc + ((v && v.stock !== null && v.stock !== undefined && v.stock !== "") ? Math.max(0, Math.floor(Number(v.stock) || 0)) : 0);
+                    }, 0);
+                    var nextVarsJson = JSON.stringify(parsedVarsO);
+                    prodSheetO.getRange(pi + 2, varsColIdxO + 1).setValue(nextVarsJson);
+                    prodSheetO.getRange(pi + 2, stockColIdxO + 1).setValue(nextTotalVarStock);
+                    prodRowsO[pi][varsColIdxO] = nextVarsJson;
+                    prodRowsO[pi][stockColIdxO] = nextTotalVarStock;
+                    break;
+                  }
+                }
+                var curStock = Math.max(0, Number(prodRowsO[pi][stockColIdxO]) || 0);
+                var newStock = Math.max(0, curStock - oQty);
+                prodSheetO.getRange(pi + 2, stockColIdxO + 1).setValue(newStock);
+                prodRowsO[pi][stockColIdxO] = newStock;
                 break;
               }
             }

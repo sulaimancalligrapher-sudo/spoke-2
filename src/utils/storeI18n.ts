@@ -3,6 +3,7 @@ import type {
   StoreCategory,
   StoreCityZone,
   StoreProduct,
+  StoreProductCustomOption,
   StoreProductVariantOption,
   StoreSettings,
 } from '../types';
@@ -630,6 +631,26 @@ export function getLocalizedStoreVariantLabel(
   if (lang === 'th') return (variant.label_th || '').trim() || variant.label;
   if (lang === 'en') return (variant.label_en || '').trim() || variant.label;
   return variant.label;
+}
+
+export function getLocalizedCustomOptionLabel(
+  opt: StoreProductCustomOption | undefined,
+  lang: SupportedLang
+): string {
+  if (!opt) return '';
+  if (lang === 'th') return (opt.label_th || '').trim() || opt.label;
+  if (lang === 'en') return (opt.label_en || '').trim() || opt.label;
+  return opt.label;
+}
+
+export function getLocalizedCustomOptionNote(
+  opt: StoreProductCustomOption | undefined,
+  lang: SupportedLang
+): string {
+  if (!opt) return '';
+  if (lang === 'th') return (opt.note_th || '').trim() || (opt.note || '').trim();
+  if (lang === 'en') return (opt.note_en || '').trim() || (opt.note || '').trim();
+  return (opt.note || '').trim();
 }
 
 export function getLocalizedStoreBannerTitle(banner: StoreBanner, lang: SupportedLang): string {

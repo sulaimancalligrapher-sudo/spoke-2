@@ -13,21 +13,33 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import type { StoreCategory, StoreProduct, StoreSettings } from '../../types';
+import type {
+  StoreCartCustomSelection,
+  StoreCartEntry,
+  StoreCategory,
+  StoreProduct,
+  StoreSettings,
+} from '../../types';
 import { dedupeMediaUrls, extractDriveFileId } from '../../utils/mediaUrl';
 import {
   buildLineContactUrl,
   buildStoreProductShareUrl,
+  computeProductTotalStock,
   formatCountdownParts,
+  formatCustomSelectionsSummary,
+  parseProductCustomOptions,
+  parseProductVariants,
   resolveCartEntryUnitPrice,
   resolveEffectiveProductPricing,
   resolveProductPreserveAnimation,
+  resolveVariantAvailableStock,
   resolveVariantUnitPrice,
 } from '../../utils/storeSheets';
 import type { SupportedLang } from '../../utils/translations';
 import {
+  getLocalizedCustomOptionLabel,
+  getLocalizedCustomOptionNote,
   getLocalizedStoreCategoryName,
-  getLocalizedStoreProductCustomLabel,
   getLocalizedStoreProductDesc,
   getLocalizedStoreProductName,
   getLocalizedStoreVariantLabel,
@@ -41,9 +53,18 @@ interface ProductModalProps {
   settings: StoreSettings;
   botUsername?: string;
   lang?: SupportedLang;
+  cartItems?: StoreCartEntry[];
   isFavorite: boolean;
   onToggleFavorite: (id: string) => void;
-  onAddToCart: (product: StoreProduct, variant: string, qty: number, customText?: string) => void;
+  onAddToCart: (
+    product: StoreProduct,
+    variant: string,
+    qty: number,
+    customText?: string,
+    customFee?: number,
+    customSelections?: StoreCartCustomSelection[],
+    silentToast?: boolean
+  ) => void;
   onClose: () => void;
 }
 
@@ -92,6 +113,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   settings,
   botUsername,
   lang = 'ar',
+  cartItems = [],
   isFavorite,
   onToggleFavorite,
   onAddToCart,
@@ -99,19 +121,46 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 }) => {
   const tUi = (key: string) => getStoreUiText(settings, key, lang);
 
+  const parsedVariants = useMemo(() => parseProductVariants(product.variants), [product.variants]);
+  const parsedCustomOptions = useMemo(() => parseProductCustomOptions(product), [product]);
+
+  const inCartQtyByVariant = useMemo(() => {
+    const map = new Map<string, number>();
+    cartItems.forEach((entry) => {
+      const k = (entry.variant || '').trim();
+      map.set(k, (map.get(k) || 0) + entry.qty);
+    });
+    return map;
+  }, [cartItems]);
+
   const images = useMemo(
     () =>
       dedupeMediaUrls([
         product.image_url,
         ...(product.gallery_urls || []),
-        ...(product.variants || []).map((v) => v.image_url || ''),
+        ...parsedVariants.map((v) => v.image_url || ''),
       ]),
-    [product.image_url, product.gallery_urls, product.variants]
+    [product.image_url, product.gallery_urls, parsedVariants]
   );
 
   const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const [selectedVariant, setSelectedVariant] = useState(product.variants[0]?.label || '');
-  const [customText, setCustomText] = useState('');
+  const [selectedVariants, setSelectedVariants] = useState<string[]>(() => {
+    if (parsedVariants.length === 0) return [];
+    const firstNotInCart = parsedVariants.find(
+      (v) =>
+        resolveVariantAvailableStock(product, v.label) > 0 &&
+        !cartItems.some((e) => e.variant.trim() === v.label.trim())
+    );
+    if (firstNotInCart) return [firstNotInCart.label];
+    if (cartItems.length > 0) return [];
+    const firstAvail = parsedVariants.find((v) => resolveVariantAvailableStock(product, v.label) > 0);
+    return firstAvail ? [firstAvail.label] : [];
+  });
+
+  const [checkedCustomIds, setCheckedCustomIds] = useState<string[]>(() =>
+    parsedCustomOptions.filter((o) => o.required).map((o) => o.id)
+  );
+  const [customInputValues, setCustomInputValues] = useState<Record<string, string>>({});
   const [customError, setCustomError] = useState('');
   const [videoOpen, setVideoOpen] = useState(false);
   const [qty, setQty] = useState(1);
@@ -123,9 +172,27 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     [product.video_url]
   );
 
-  // Sync initial variant image if the default variant has a dedicated photo
   useEffect(() => {
-    const firstVarImg = product.variants[0]?.image_url?.trim();
+    if (parsedVariants.length === 0) {
+      setSelectedVariants([]);
+    } else {
+      const firstNotInCart = parsedVariants.find(
+        (v) =>
+          resolveVariantAvailableStock(product, v.label) > 0 &&
+          !cartItems.some((e) => e.variant.trim() === v.label.trim())
+      );
+      if (firstNotInCart) setSelectedVariants([firstNotInCart.label]);
+      else if (cartItems.length > 0) setSelectedVariants([]);
+      else {
+        const firstAvail = parsedVariants.find((v) => resolveVariantAvailableStock(product, v.label) > 0);
+        setSelectedVariants(firstAvail ? [firstAvail.label] : []);
+      }
+    }
+    setCheckedCustomIds(parsedCustomOptions.filter((o) => o.required).map((o) => o.id));
+    setCustomInputValues({});
+    setCustomError('');
+
+    const firstVarImg = parsedVariants[0]?.image_url?.trim();
     if (!firstVarImg) {
       setActiveImgIdx(0);
       return;
@@ -154,16 +221,52 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [videoOpen]);
 
-  const outOfStock = product.stock <= 0;
-  const currentPrice = resolveCartEntryUnitPrice(product, selectedVariant, customText, nowMs);
+  const totalProdStock = computeProductTotalStock(product);
+  const outOfStock = totalProdStock <= 0;
+
+  const builtCustomSelections = useMemo<StoreCartCustomSelection[]>(() => {
+    const out: StoreCartCustomSelection[] = [];
+    parsedCustomOptions.forEach((opt) => {
+      if (!checkedCustomIds.includes(opt.id)) return;
+      out.push({
+        id: opt.id,
+        label: getLocalizedCustomOptionLabel(opt, lang),
+        fee: Math.max(0, Number(opt.fee) || 0),
+        ...(opt.requires_input && customInputValues[opt.id]?.trim()
+          ? { input_text: customInputValues[opt.id].trim() }
+          : {}),
+      });
+    });
+    return out;
+  }, [parsedCustomOptions, checkedCustomIds, customInputValues, lang]);
+
+  const customSummary = useMemo(
+    () => formatCustomSelectionsSummary(builtCustomSelections, settings.currency),
+    [builtCustomSelections, settings.currency]
+  );
+
+  const primaryVariant = selectedVariants[0] || parsedVariants[0]?.label || '';
+  const currentPrice =
+    parsedVariants.length > 0 && selectedVariants.length > 1
+      ? selectedVariants.reduce(
+          (sum, vLabel) =>
+            sum +
+            resolveCartEntryUnitPrice(product, vLabel, customSummary.text, nowMs, customSummary.totalFee),
+          0
+        )
+      : resolveCartEntryUnitPrice(
+          product,
+          primaryVariant,
+          customSummary.text,
+          nowMs,
+          customSummary.totalFee
+        );
+
   const prodName = getLocalizedStoreProductName(product, lang);
   const prodDesc = getLocalizedStoreProductDesc(product, lang);
   const catName = category
     ? getLocalizedStoreCategoryName(category, lang)
     : tUi('default_category_label');
-  const customLabel = getLocalizedStoreProductCustomLabel(product, settings, lang);
-  const customMaxLen = Math.max(10, Number(product.custom_text_max_length) || 60);
-  const customFee = Math.max(0, Number(product.custom_text_fee) || 0);
 
   const countdown =
     pricing.isPromoActive && pricing.showCountdown && pricing.endsAtMs !== null
@@ -174,8 +277,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const tgUrl = tgHandle ? `https://t.me/${tgHandle}` : '';
   const lineUrl = buildLineContactUrl(settings.line_url);
 
-  const handleSelectVariant = (variantLabel: string, variantImageUrl?: string) => {
-    setSelectedVariant(variantLabel);
+  const handleToggleVariant = (variantLabel: string, variantImageUrl?: string) => {
+    setSelectedVariants((prev) =>
+      prev.includes(variantLabel)
+        ? prev.filter((item) => item !== variantLabel)
+        : [...prev, variantLabel]
+    );
+    if (customError) setCustomError('');
     if (variantImageUrl && variantImageUrl.trim()) {
       const dTarget = extractDriveFileId(variantImageUrl);
       const foundIdx = images.findIndex((u) => {
@@ -188,12 +296,47 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const handleAdd = () => {
     if (outOfStock) return;
-    const cleanCustom = customText.trim();
-    if (product.custom_text_enabled && product.custom_text_required && !cleanCustom) {
-      setCustomError(tUi('custom_text_required_err'));
+    if (parsedVariants.length > 0 && selectedVariants.length === 0) {
+      setCustomError(
+        lang === 'th'
+          ? 'กรุณาเลือกตัวเลือกสินค้าอย่างน้อย 1 รายการ'
+          : lang === 'en'
+          ? 'Please select at least one option.'
+          : 'يرجى تحديد خيار واحد على الأقل قبل الإضافة.'
+      );
       return;
     }
-    onAddToCart(product, selectedVariant, qty, cleanCustom || undefined);
+
+    for (const opt of parsedCustomOptions) {
+      const isChecked = checkedCustomIds.includes(opt.id);
+      if (opt.required && !isChecked) {
+        setCustomError(
+          lang === 'th'
+            ? `กรุณาเลือกตัวเลือกบังคับ: ${getLocalizedCustomOptionLabel(opt, lang)}`
+            : lang === 'en'
+            ? `Required option: ${getLocalizedCustomOptionLabel(opt, lang)}`
+            : `يرجى تحديد خيار التخصيص الإجباري: ${getLocalizedCustomOptionLabel(opt, lang)}`
+        );
+        return;
+      }
+      if (isChecked && opt.required && opt.requires_input && !String(customInputValues[opt.id] || '').trim()) {
+        setCustomError(tUi('custom_text_required_err'));
+        return;
+      }
+    }
+
+    const targets = parsedVariants.length > 0 ? selectedVariants : [''];
+    targets.forEach((varLabel, idx) => {
+      onAddToCart(
+        product,
+        varLabel,
+        targets.length > 1 ? 1 : qty,
+        customSummary.text || undefined,
+        customSummary.totalFee,
+        builtCustomSelections,
+        idx > 0
+      );
+    });
     onClose();
   };
 
@@ -384,34 +527,75 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 </button>
               )}
 
-              {product.variants.length > 0 && (
+              {parsedVariants.length > 0 && (
                 <div className="space-y-2 pt-1">
-                  <span className="block text-xs font-extrabold text-slate-900">
-                    {tUi('choose_variant')}
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="block text-xs font-extrabold text-slate-900">
+                      {tUi('choose_variant')}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500">
+                      {lang === 'th'
+                        ? 'เลือกได้หลายตัวเลือก'
+                        : lang === 'en'
+                        ? 'Select one or more'
+                        : 'يمكنك اختيار أكثر من نوع'}
+                    </span>
+                  </div>
                   <div className="flex flex-wrap gap-2">
-                    {product.variants.map((variant) => {
+                    {parsedVariants.map((variant) => {
                       const variantPrice = resolveVariantUnitPrice(product, variant.label, nowMs);
-                      const active = selectedVariant === variant.label;
+                      const varStock = resolveVariantAvailableStock(product, variant.label);
+                      const hasVarStockNum = variant.stock !== null && variant.stock !== undefined;
+                      const varOut = varStock <= 0;
+                      const active = selectedVariants.includes(variant.label);
+                      const alreadyQty = inCartQtyByVariant.get(variant.label.trim()) || 0;
                       return (
                         <button
                           key={variant.label}
                           type="button"
-                          onClick={() => handleSelectVariant(variant.label, variant.image_url)}
-                          className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            active
-                              ? 'border-emerald-800 bg-emerald-800 text-white'
-                              : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-700'
+                          disabled={varOut}
+                          onClick={() => handleToggleVariant(variant.label, variant.image_url)}
+                          className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                            varOut
+                              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed line-through'
+                              : active
+                              ? 'border-emerald-800 bg-emerald-800 text-white cursor-pointer'
+                              : alreadyQty > 0
+                              ? 'border-teal-600 bg-teal-50 text-teal-900 hover:border-emerald-700 cursor-pointer'
+                              : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-700 cursor-pointer'
                           }`}
                         >
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
                           <span>{getLocalizedStoreVariantLabel(variant, lang)}</span>
                           <span
-                            className={`${lang === 'ar' ? 'mr-1.5' : 'ml-1.5'} tabular-nums ${
+                            className={`tabular-nums ${
                               active ? 'text-emerald-100' : 'text-slate-500'
                             }`}
                           >
                             · {variantPrice} {settings.currency}
                           </span>
+                          {hasVarStockNum && (
+                            <span
+                              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums ${
+                                varOut
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : active
+                                  ? 'bg-emerald-700 text-emerald-50'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {varOut ? tUi('out_of_stock') : `${varStock}`}
+                            </span>
+                          )}
+                          {alreadyQty > 0 && (
+                            <span
+                              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                                active ? 'bg-amber-400 text-slate-950' : 'bg-teal-700 text-white'
+                              }`}
+                            >
+                              ✓ {alreadyQty}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -419,65 +603,127 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 </div>
               )}
 
-              {product.custom_text_enabled && (
-                <div className="rounded-2xl border border-teal-200 bg-teal-50/50 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-950">
-                      <PenLine className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                      <span>
-                        {customLabel}
-                        {product.custom_text_required ? ' *' : ''}
-                      </span>
-                    </label>
-                    {customFee > 0 && (
-                      <span className="text-[11px] font-extrabold text-teal-800 tabular-nums shrink-0">
-                        +{customFee} {settings.currency}
-                      </span>
-                    )}
-                  </div>
-                  <input
-                    value={customText}
-                    maxLength={customMaxLen}
-                    onChange={(e) => {
-                      setCustomText(e.target.value);
-                      if (customError) setCustomError('');
-                    }}
-                    placeholder={customLabel}
-                    className="w-full rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
-                  />
-                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
+              {parsedCustomOptions.length > 0 && (
+                <div className="rounded-2xl border border-teal-200 bg-teal-50/50 p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-teal-950">
+                    <PenLine className="w-3.5 h-3.5 text-teal-700 shrink-0" />
                     <span>
-                      {customError && <span className="text-rose-700">{customError}</span>}
-                    </span>
-                    <span dir="ltr" className="tabular-nums">
-                      {customText.length}/{customMaxLen}
+                      {lang === 'th'
+                        ? 'ตัวเลือกปรับแต่งเพิ่มเติม'
+                        : lang === 'en'
+                        ? 'Custom Options'
+                        : 'التخصيص حسب الطلب'}
                     </span>
                   </div>
+
+                  <div className="space-y-2">
+                    {parsedCustomOptions.map((opt) => {
+                      const isChecked = checkedCustomIds.includes(opt.id);
+                      const optLabel = getLocalizedCustomOptionLabel(opt, lang);
+                      const optNote = getLocalizedCustomOptionNote(opt, lang);
+                      const maxLen = Math.max(10, Number(opt.max_length) || 80);
+                      const val = customInputValues[opt.id] || '';
+                      return (
+                        <div
+                          key={opt.id}
+                          className={`rounded-xl border p-2.5 space-y-2 transition-colors ${
+                            isChecked
+                              ? 'border-teal-600 bg-white'
+                              : 'border-teal-200/80 bg-white/70'
+                          }`}
+                        >
+                          <label className="flex items-center justify-between gap-2 cursor-pointer text-xs">
+                            <span className="inline-flex items-center gap-2 font-extrabold text-slate-900">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  const nextChecked = e.target.checked;
+                                  setCheckedCustomIds((prev) =>
+                                    nextChecked
+                                      ? [...prev, opt.id]
+                                      : prev.filter((id) => id !== opt.id)
+                                  );
+                                  if (customError) setCustomError('');
+                                }}
+                                className="h-4 w-4 rounded accent-teal-700"
+                              />
+                              <span>
+                                {optLabel}
+                                {opt.required ? ' *' : ''}
+                              </span>
+                            </span>
+                            <span className="text-[11px] font-extrabold text-teal-800 tabular-nums shrink-0">
+                              {opt.fee > 0 ? `+${opt.fee} ${settings.currency}` : tUi('free_label')}
+                            </span>
+                          </label>
+
+                          {optNote && !opt.requires_input && (
+                            <p className="text-[11px] text-slate-600 px-6">{optNote}</p>
+                          )}
+
+                          {isChecked && opt.requires_input && (
+                            <div className="space-y-1">
+                              <input
+                                value={val}
+                                maxLength={maxLen}
+                                onChange={(e) => {
+                                  setCustomInputValues((prev) => ({
+                                    ...prev,
+                                    [opt.id]: e.target.value,
+                                  }));
+                                  if (customError) setCustomError('');
+                                }}
+                                placeholder={optNote || optLabel}
+                                className="w-full rounded-lg border border-teal-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                              />
+                              <div className="flex justify-end text-[10px] font-bold text-slate-400 tabular-nums">
+                                {val.length}/{maxLen}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {customError && (
+                    <p className="text-[11px] font-extrabold text-rose-700">{customError}</p>
+                  )}
                 </div>
+              )}
+
+              {parsedCustomOptions.length === 0 && customError && (
+                <p className="text-xs font-extrabold text-rose-700">{customError}</p>
               )}
             </div>
 
             <div className="space-y-3 border-t border-slate-200 pt-4">
-              <div className="flex items-center gap-3">
-                <div className="flex items-center rounded-xl border border-slate-300 bg-slate-50">
-                  <button
-                    type="button"
-                    onClick={() => setQty((q) => Math.max(1, q - 1))}
-                    className="p-2.5 text-slate-800 hover:bg-slate-200 rounded-r-xl cursor-pointer"
-                    aria-label={tUi('decrease_qty')}
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                  <span className="w-10 text-center text-sm font-extrabold tabular-nums">{qty}</span>
-                  <button
-                    type="button"
-                    onClick={() => setQty((q) => Math.min(Math.max(1, product.stock), q + 1))}
-                    className="p-2.5 text-slate-800 hover:bg-slate-200 rounded-l-xl cursor-pointer"
-                    aria-label={tUi('increase_qty')}
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                </div>
+              <div className="flex items-center gap-2.5">
+                {selectedVariants.length <= 1 && (
+                  <div className="flex items-center rounded-xl border border-slate-300 bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Math.max(1, q - 1))}
+                      className="p-2.5 text-slate-800 hover:bg-slate-200 rounded-r-xl cursor-pointer"
+                      aria-label={tUi('decrease_qty')}
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="w-10 text-center text-sm font-extrabold tabular-nums">{qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const maxAvail = resolveVariantAvailableStock(product, primaryVariant);
+                        setQty((q) => Math.min(Math.max(1, maxAvail), q + 1));
+                      }}
+                      className="p-2.5 text-slate-800 hover:bg-slate-200 rounded-l-xl cursor-pointer"
+                      aria-label={tUi('increase_qty')}
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -485,9 +731,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   onClick={handleAdd}
                   title={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
                   aria-label={outOfStock ? tUi('out_of_stock') : tUi('add_to_cart')}
-                  className="flex-1 inline-flex items-center justify-center rounded-xl bg-emerald-800 px-5 py-3 text-white hover:bg-emerald-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-white text-xs font-extrabold hover:bg-emerald-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
-                  <ShoppingCart className="h-5 w-5" />
+                  <ShoppingCart className="h-4 w-4 shrink-0" />
+                  <span>
+                    {selectedVariants.length > 1
+                      ? `${tUi('add_to_cart')} (${selectedVariants.length})`
+                      : tUi('add_to_cart')}
+                  </span>
                 </button>
 
                 <button

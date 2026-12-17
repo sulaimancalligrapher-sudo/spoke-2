@@ -961,7 +961,29 @@ export interface StoreProductVariantOption {
   label_th?: string;
   label_en?: string;
   price?: number | null;
+  stock?: number | null;
   image_url?: string;
+}
+
+export interface StoreProductCustomOption {
+  id: string;
+  label: string;
+  label_th?: string;
+  label_en?: string;
+  fee: number;
+  note?: string;
+  note_th?: string;
+  note_en?: string;
+  requires_input?: boolean;
+  required?: boolean;
+  max_length?: number;
+}
+
+export interface StoreCartCustomSelection {
+  id: string;
+  label: string;
+  fee: number;
+  input_text?: string;
 }
 
 export interface StoreSettings {
@@ -1031,6 +1053,7 @@ export interface StoreProduct {
   custom_text_required?: boolean;
   custom_text_max_length?: number;
   custom_text_fee?: number;
+  custom_options?: StoreProductCustomOption[];
   sort_order?: number;
   promo_enabled?: boolean;
   promo_price?: number | null;
@@ -1159,6 +1182,8 @@ export interface StoreCartEntry {
   product: StoreProduct;
   variant: string;
   custom_text?: string;
+  custom_fee?: number;
+  custom_selections?: StoreCartCustomSelection[];
   qty: number;
 }
 

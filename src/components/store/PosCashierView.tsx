@@ -3,12 +3,12 @@ import { flushSync } from 'react-dom';
 import { Html5Qrcode, Html5QrcodeSupportedFormats, type CameraDevice } from 'html5-qrcode';
 import {
   AlertCircle,
-  ArrowRight,
   BadgePercent,
   Banknote,
   Building2,
   Camera,
   CameraOff,
+  Check,
   CheckCircle2,
   FileSearch,
   Image as ImageIcon,
@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  StoreCartCustomSelection,
   StoreCartEntry,
   StoreOrder,
   StoreOrderStatus,
@@ -43,17 +44,22 @@ import type {
 } from '../../types';
 import {
   calculateStoreCartShipping,
+  computeProductTotalStock,
   countSubscriberDiscountOrders,
   createStoreOrderInSheets,
   evaluateStoreCoupon,
   evaluateSubscriberDiscount,
   fetchStoreDataFromSheets,
   findStoreCityZone,
+  formatCustomSelectionsSummary,
   getProductPriceSummary,
+  hasVariantLevelStock,
+  parseProductCustomOptions,
   parseProductVariants,
   parseSubscriberDiscount,
   resolveCartEntryUnitPrice,
   resolveProductPreserveAnimation,
+  resolveVariantAvailableStock,
   resolveVariantUnitPrice,
   trackStoreOrderInSheets,
   updateStoreOrderStatusInSheets,
@@ -61,6 +67,7 @@ import {
   type VerifySubscriberResult,
 } from '../../utils/storeSheets';
 import { normalizeDigits } from '../../utils/googleSheets';
+import { getLocalizedCustomOptionLabel, getLocalizedCustomOptionNote } from '../../utils/storeI18n';
 import { StoreImage } from './StoreImage';
 import { StoreReceiptExportModal } from './StoreReceiptExportModal';
 
@@ -72,6 +79,7 @@ interface PosCashierViewProps {
   cashierName: string;
   onRefreshStore: () => Promise<void>;
   onBackToHome: () => void;
+  onGoToStore?: () => void;
   onLogout: () => void;
 }
 
@@ -136,6 +144,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   cashierName,
   onRefreshStore,
   onBackToHome,
+  onGoToStore,
   onLogout,
 }) => {
   const currency = storeData.settings.currency || '฿';
@@ -163,6 +172,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
 
   // Search & category filter
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedCatId, setSelectedCatId] = useState<string>('all');
 
   // Scanner state
@@ -183,9 +194,12 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   const activeProductsRef = useRef(activeProducts);
   activeProductsRef.current = activeProducts;
 
-  // Quick Variant Picker Modal state
+  // Quick Multi-Variant & Custom Option Picker Modal state
   const [variantPickerProduct, setVariantPickerProduct] = useState<StoreProduct | null>(null);
-  const [variantPickerCustomText, setVariantPickerCustomText] = useState('');
+  const [variantPickerSelectedVars, setVariantPickerSelectedVars] = useState<string[]>([]);
+  const [variantPickerCheckedCustomIds, setVariantPickerCheckedCustomIds] = useState<string[]>([]);
+  const [variantPickerCustomInputs, setVariantPickerCustomInputs] = useState<Record<string, string>>({});
+  const [variantPickerError, setVariantPickerError] = useState('');
 
   // Invoice Lookup / Verification Modal state
   const [lookupOpen, setLookupOpen] = useState(false);
@@ -298,50 +312,130 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     }, 3400);
   };
 
+  const openProductPicker = (product: StoreProduct) => {
+    const parsedVars = parseProductVariants(product.variants);
+    const parsedCust = parseProductCustomOptions(product);
+    const alreadyInCartVars = new Set(
+      cartRef.current.filter((e) => e.product.id === product.id).map((e) => e.variant.trim())
+    );
+    const firstUnselectedAvail = parsedVars.find(
+      (v) =>
+        resolveVariantAvailableStock(product, v.label) > 0 &&
+        !alreadyInCartVars.has(v.label.trim())
+    );
+    const hasAnythingInCart = alreadyInCartVars.size > 0;
+    const firstAvail = parsedVars.find((v) => resolveVariantAvailableStock(product, v.label) > 0);
+    setVariantPickerSelectedVars(
+      parsedVars.length === 0
+        ? []
+        : firstUnselectedAvail
+        ? [firstUnselectedAvail.label]
+        : hasAnythingInCart
+        ? []
+        : firstAvail
+        ? [firstAvail.label]
+        : []
+    );
+    setVariantPickerCheckedCustomIds(parsedCust.filter((c) => c.required).map((c) => c.id));
+    setVariantPickerCustomInputs({});
+    setVariantPickerError('');
+    setVariantPickerProduct(product);
+  };
+
   const addProductToCart = (
     product: StoreProduct,
     chosenVariant?: string,
-    customText?: string
+    customText?: string,
+    customFee = 0,
+    customSelections?: StoreCartCustomSelection[],
+    allowIncrementExisting = false
   ): boolean => {
-    if (product.stock <= 0) {
-      playPosTone('warn');
-      flashScanMsg(false, `«${product.name}» غير متوفر في المخزون حالياً.`);
-      return false;
-    }
-
-    const totalInCartForProd = cartRef.current
-      .filter((e) => e.product.id === product.id)
-      .reduce((sum, e) => sum + e.qty, 0);
-
-    if (totalInCartForProd + 1 > product.stock) {
-      playPosTone('warn');
-      flashScanMsg(false, `وصلت للحد الأقصى المتاح بالمخزون (${product.stock}) لمنتج «${product.name}».`);
-      return false;
-    }
-
     const parsedVars = parseProductVariants(product.variants);
     const variant = chosenVariant ?? (parsedVars[0]?.label || '');
+    const tracksPerVariant = hasVariantLevelStock({ variants: parsedVars });
+    const maxStock = tracksPerVariant
+      ? resolveVariantAvailableStock({ ...product, variants: parsedVars }, variant)
+      : computeProductTotalStock({ ...product, variants: parsedVars });
+
+    if (maxStock <= 0) {
+      playPosTone('warn');
+      flashScanMsg(
+        false,
+        `«${product.name}${variant ? ` (${variant})` : ''}» نفدت كميته من المخزون حالياً.`
+      );
+      return false;
+    }
+
+    const totalInScope = cartRef.current
+      .filter((e) =>
+        tracksPerVariant
+          ? e.product.id === product.id && e.variant.trim() === variant.trim()
+          : e.product.id === product.id
+      )
+      .reduce((sum, e) => sum + e.qty, 0);
+
     const cleanCustom = String(customText || '').trim();
-    const key = `${product.id}__${variant}__${cleanCustom}`;
+    const customSummary =
+      customSelections && customSelections.length > 0
+        ? formatCustomSelectionsSummary(customSelections, currency)
+        : null;
+    const finalCustomFee =
+      customSummary && customSummary.totalFee > 0 ? customSummary.totalFee : Math.max(0, customFee);
+    const keyCustomSig = customSummary?.signature || cleanCustom;
+    const key = `${product.id}__${variant}__${keyCustomSig}`;
+
+    const existing = cartRef.current.find((e) => e.key === key);
+    if (existing && !allowIncrementExisting) {
+      playPosTone('warn');
+      flashScanMsg(
+        true,
+        `«${product.name}${variant ? ` (${variant})` : ''}» موجود بالفعل في السلة — يمكنك زيادة العدد من السلة (+ / -).`
+      );
+      return false;
+    }
+
+    if (totalInScope + 1 > maxStock) {
+      playPosTone('warn');
+      flashScanMsg(
+        false,
+        `وصلت للحد الأقصى المتاح بالمخزون (${maxStock}) لـ «${product.name}${variant ? ` - ${variant}` : ''}».`
+      );
+      return false;
+    }
+
     setCart((prev) => {
-      const existing = prev.find((e) => e.key === key);
-      if (existing) {
+      const found = prev.find((e) => e.key === key);
+      if (found) {
         return prev.map((e) => (e.key === key ? { ...e, qty: e.qty + 1 } : e));
       }
-      return [...prev, { key, product, variant, custom_text: cleanCustom, qty: 1 }];
+      return [
+        ...prev,
+        {
+          key,
+          product,
+          variant,
+          custom_text: cleanCustom,
+          ...(finalCustomFee > 0 ? { custom_fee: finalCustomFee } : {}),
+          ...(customSelections && customSelections.length > 0
+            ? { custom_selections: customSelections }
+            : {}),
+          qty: 1,
+        },
+      ];
     });
     return true;
   };
 
   const handleProductCardTap = (product: StoreProduct) => {
-    if (product.stock <= 0) return;
+    const totalAvail = computeProductTotalStock(product);
+    if (totalAvail <= 0) return;
     const parsedVars = parseProductVariants(product.variants);
-    if (parsedVars.length > 1 || product.custom_text_enabled) {
-      setVariantPickerCustomText('');
-      setVariantPickerProduct(product);
+    const parsedCust = parseProductCustomOptions(product);
+    if (parsedVars.length > 0 || parsedCust.length > 0) {
+      openProductPicker(product);
       return;
     }
-    if (addProductToCart(product, parsedVars[0]?.label || '')) {
+    if (addProductToCart(product, '', '', 0, undefined, false)) {
       playPosTone('ok');
     }
   };
@@ -443,18 +537,18 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     }
 
     const parsedVars = parseProductVariants(matched.variants);
-    if (parsedVars.length > 1 || matched.custom_text_enabled) {
+    const parsedCust = parseProductCustomOptions(matched);
+    if (parsedVars.length > 1 || parsedCust.length > 0) {
       playPosTone('ok');
-      setVariantPickerCustomText('');
-      setVariantPickerProduct(matched);
-      flashScanMsg(true, `اختر نوع/مقاس «${matched.name}» لإضافته للسلة.`);
+      openProductPicker(matched);
+      flashScanMsg(true, `اختر خيارات «${matched.name}» لإضافتها للسلة.`);
       if (!continuousScanRef.current) {
         void stopScanner();
       }
       return;
     }
 
-    const added = addProductToCart(matched);
+    const added = addProductToCart(matched, parsedVars[0]?.label || '', '', 0, undefined, true);
     if (added) {
       playPosTone('ok');
       flashScanMsg(true, `تمت إضافة: ${matched.name} (${matched.sku})`);
@@ -653,7 +747,13 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     );
     if (exact) {
       e.preventDefault();
-      if (addProductToCart(exact)) {
+      const parsedVars = parseProductVariants(exact.variants);
+      const parsedCust = parseProductCustomOptions(exact);
+      if (parsedVars.length > 1 || parsedCust.length > 0) {
+        playPosTone('ok');
+        openProductPicker(exact);
+        setSearchQuery('');
+      } else if (addProductToCart(exact, parsedVars[0]?.label || '', '', 0, undefined, true)) {
         playPosTone('ok');
         flashScanMsg(true, `تمت إضافة: ${exact.name}`);
         setSearchQuery('');
@@ -670,11 +770,22 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
         return prev.filter((e) => e.key !== entryKey);
       }
       if (delta > 0) {
-        const totalForProd = prev
-          .filter((e) => e.product.id === target.product.id)
+        const tracksPerVariant = hasVariantLevelStock(target.product);
+        const maxStock = tracksPerVariant
+          ? resolveVariantAvailableStock(target.product, target.variant)
+          : computeProductTotalStock(target.product);
+        const totalInScope = prev
+          .filter((e) =>
+            tracksPerVariant
+              ? e.product.id === target.product.id && e.variant.trim() === target.variant.trim()
+              : e.product.id === target.product.id
+          )
           .reduce((sum, e) => sum + e.qty, 0);
-        if (totalForProd + delta > target.product.stock) {
-          flashScanMsg(false, `المتوفر بالمخزون من «${target.product.name}» هو ${target.product.stock} فقط.`);
+        if (totalInScope + delta > maxStock) {
+          flashScanMsg(
+            false,
+            `المتوفر بالمخزون من «${target.product.name}${target.variant ? ` (${target.variant})` : ''}» هو ${maxStock} فقط.`
+          );
           return prev;
         }
       }
@@ -686,14 +797,35 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     setCart((prev) => {
       const target = prev.find((e) => e.key === entryKey);
       if (!target) return prev;
-      const updatedKey = `${target.product.id}__${nextVariant}__${(target.custom_text || '').trim()}`;
+      if (hasVariantLevelStock(target.product)) {
+        const maxVarStock = resolveVariantAvailableStock(target.product, nextVariant);
+        if (maxVarStock <= 0) {
+          flashScanMsg(false, `خيار «${nextVariant}» نفدت كميته حالياً.`);
+          return prev;
+        }
+        const alreadyOnNext = prev
+          .filter(
+            (e) =>
+              e.product.id === target.product.id &&
+              e.variant.trim() === nextVariant.trim() &&
+              e.key !== entryKey
+          )
+          .reduce((s, e) => s + e.qty, 0);
+        if (alreadyOnNext + target.qty > maxVarStock) {
+          flashScanMsg(false, `المتوفر من «${nextVariant}» هو ${maxVarStock} فقط.`);
+          return prev;
+        }
+      }
+      const sig =
+        target.custom_selections && target.custom_selections.length > 0
+          ? formatCustomSelectionsSummary(target.custom_selections, currency).signature
+          : (target.custom_text || '').trim();
+      const updatedKey = `${target.product.id}__${nextVariant}__${sig}`;
       const existingSame = prev.find((e) => e.key === updatedKey && e.key !== entryKey);
       if (existingSame) {
         return prev
           .filter((e) => e.key !== entryKey)
-          .map((e) =>
-            e.key === updatedKey ? { ...e, qty: e.qty + target.qty } : e
-          );
+          .map((e) => (e.key === updatedKey ? { ...e, qty: e.qty + target.qty } : e));
       }
       return prev.map((e) =>
         e.key === entryKey ? { ...e, key: updatedKey, variant: nextVariant } : e
@@ -740,7 +872,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     () =>
       cart.reduce(
         (sum, e) =>
-          sum + resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, nowMs) * e.qty,
+          sum + resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, nowMs, e.custom_fee) * e.qty,
         0
       ),
     [cart, nowMs]
@@ -750,7 +882,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     () =>
       cart.map((e) => ({
         product_id: e.product.id,
-        line_total: resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, nowMs) * e.qty,
+        line_total:
+          resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, nowMs, e.custom_fee) * e.qty,
       })),
     [cart, nowMs]
   );
@@ -837,7 +970,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     return calculateStoreCartShipping(
       cart.map((e) => ({
         line_total:
-          resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, nowMs) * e.qty,
+          resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, nowMs, e.custom_fee) * e.qty,
         free_shipping: Boolean(e.product.free_shipping),
       })),
       cityFee,
@@ -926,6 +1059,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
           product_id: entry.product.id,
           variant: entry.variant,
           custom_text: entry.custom_text?.trim() || undefined,
+          ...(entry.custom_fee !== undefined ? { custom_fee: entry.custom_fee } : {}),
           qty: entry.qty,
         })),
         storeData,
@@ -989,19 +1123,6 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                setLookupError(null);
-                setLookupStatusFeedback(null);
-                setLookupOpen(true);
-              }}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <FileSearch className="w-4 h-4" />
-              <span className="hidden sm:inline">التحقق / مطابقة فاتورة</span>
-              <span className="sm:hidden">مطابقة فاتورة</span>
-            </button>
             {lastCompletedOrder && (
               <button
                 type="button"
@@ -1017,26 +1138,29 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
               type="button"
               onClick={handleRefreshInventory}
               disabled={refreshing}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              title="تحديث المخزون"
+              aria-label="تحديث المخزون"
+              className="min-h-[40px] w-10 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white inline-flex items-center justify-center cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">تحديث المخزون</span>
             </button>
             <button
               type="button"
-              onClick={onBackToHome}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => (onGoToStore ? onGoToStore() : onBackToHome())}
+              title="الانتقال للمتجر"
+              aria-label="الانتقال للمتجر"
+              className="min-h-[40px] w-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 inline-flex items-center justify-center cursor-pointer"
             >
-              <ArrowRight className="w-4 h-4" />
-              <span className="hidden sm:inline">العودة للموقع</span>
+              <ShoppingBag className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={onLogout}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              title="خروج"
+              aria-label="خروج"
+              className="min-h-[40px] w-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              <span>خروج</span>
             </button>
           </div>
         </div>
@@ -1081,66 +1205,121 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
           }`}
         >
           {/* Barcode Scanner & SKU Search Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchExpanded((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        window.setTimeout(() => searchInputRef.current?.focus(), 40);
+                      }
+                      return next;
+                    });
+                  }}
+                  title="بحث بالاسم أو رمز SKU"
+                  aria-label="بحث بالاسم أو رمز SKU"
+                  className={`min-h-[44px] w-11 rounded-xl border inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                    searchExpanded || searchQuery.trim()
+                      ? 'bg-emerald-800 border-emerald-800 text-white'
+                      : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+
                 <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="ابحث بالاسم أو رمز SKU (اضغط Enter للإضافة السريعة)..."
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 pr-9 pl-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:bg-white focus:outline-none"
+                  ref={fileScanInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleScanBarcodeFromImage}
+                  className="hidden"
                 />
+
+                {scannerOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => void stopScanner()}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <CameraOff className="w-4 h-4" />
+                    <span>إيقاف</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void launchCameraScanner(selectedCameraId || undefined, 'product')}
+                    title="فتح كاميرا الباركود / QR"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>QR</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={scanImageBusy}
+                  onClick={() => {
+                    scanTargetModeRef.current = 'product';
+                    fileScanInputRef.current?.click();
+                  }}
+                  title="قراءة الباركود من صورة"
+                  aria-label="قراءة الباركود من صورة"
+                  className="min-h-[44px] w-11 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 inline-flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  {scanImageBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ImageIcon className="w-4 h-4 text-emerald-700" />
+                  )}
+                </button>
               </div>
-
-              <input
-                ref={fileScanInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleScanBarcodeFromImage}
-                className="hidden"
-              />
-
-              {scannerOpen ? (
-                <button
-                  type="button"
-                  onClick={() => void stopScanner()}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <CameraOff className="w-4 h-4" />
-                  <span>إيقاف الكاميرا</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void launchCameraScanner(selectedCameraId || undefined, 'product')}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>فتح كاميرا الباركود / QR</span>
-                </button>
-              )}
 
               <button
                 type="button"
-                disabled={scanImageBusy}
                 onClick={() => {
-                  scanTargetModeRef.current = 'product';
-                  fileScanInputRef.current?.click();
+                  setLookupError(null);
+                  setLookupStatusFeedback(null);
+                  setLookupOpen(true);
                 }}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
-                title="التقاط صورة للباركود أو اختيار صورة من الجهاز"
+                title="التحقق / مطابقة فاتورة"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                {scanImageBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <ImageIcon className="w-4 h-4 text-emerald-700" />
-                )}
-                <span>قراءة من صورة</span>
+                <FileSearch className="w-4 h-4" />
+                <span>فاتورة</span>
               </button>
             </div>
+
+            {(searchExpanded || searchQuery.trim().length > 0) && (
+              <div className="relative flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <input
+                    ref={searchInputRef}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="ابحث بالاسم أو رمز SKU (اضغط Enter للإضافة السريعة)..."
+                    className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 pr-9 pl-9 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchExpanded(false);
+                    }}
+                    title="إغلاق البحث"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {scanFeedback && (
               <div
@@ -1263,7 +1442,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                كل المنتجات ({activeProducts.length})
+                كل
               </button>
               {activeCategories.map((cat) => (
                 <button
@@ -1298,7 +1477,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                 const inCartCount = cart
                   .filter((e) => e.product.id === p.id)
                   .reduce((sum, e) => sum + e.qty, 0);
-                const outOfStock = p.stock <= 0;
+                const effStock = computeProductTotalStock({ ...p, variants: parsedVars });
+                const outOfStock = effStock <= 0;
                 return (
                   <button
                     key={p.id}
@@ -1353,12 +1533,12 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                         className={`text-[10px] font-bold tabular-nums ${
                           outOfStock
                             ? 'text-rose-700'
-                            : p.stock <= 5
+                            : effStock <= 5
                             ? 'text-amber-700'
                             : 'text-slate-500'
                         }`}
                       >
-                        {outOfStock ? 'نفد' : `متوفر: ${p.stock}`}
+                        {outOfStock ? 'نفد' : `متوفر: ${effStock}`}
                       </span>
                     </div>
                   </button>
@@ -1409,7 +1589,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                     entry.product,
                     entry.variant,
                     entry.custom_text,
-                    nowMs
+                    nowMs,
+                    entry.custom_fee
                   );
                   const lineTotal = unitPrice * entry.qty;
                   return (
@@ -1459,15 +1640,23 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                           onChange={(e) => handleChangeEntryVariant(entry.key, e.target.value)}
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
                         >
-                          {entry.product.variants.map((v) => (
-                            <option key={v.label} value={v.label}>
-                              {v.label}
-                            </option>
-                          ))}
+                          {entry.product.variants.map((v) => {
+                            const vAvail = resolveVariantAvailableStock(entry.product, v.label);
+                            return (
+                              <option key={v.label} value={v.label} disabled={vAvail <= 0}>
+                                {v.label}
+                                {hasVariantLevelStock(entry.product) ? ` (متوفر: ${vAvail})` : ''}
+                              </option>
+                            );
+                          })}
                         </select>
                       )}
 
-                      {entry.product.custom_text_enabled && (
+                      {entry.custom_selections && entry.custom_selections.length > 0 ? (
+                        <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-[11px] font-bold text-teal-900">
+                          تخصيص: {entry.custom_text}
+                        </div>
+                      ) : entry.product.custom_text_enabled ? (
                         <input
                           value={entry.custom_text || ''}
                           onChange={(e) => handleChangeEntryCustomText(entry.key, e.target.value)}
@@ -1477,7 +1666,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                           maxLength={entry.product.custom_text_max_length || 60}
                           className="w-full rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
                         />
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1912,108 +2101,306 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
         )}
       </div>
 
-      {/* Quick Variant & Custom Text Picker Modal */}
-      {variantPickerProduct && (
-        <div
-          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
-          onClick={() => setVariantPickerProduct(null)}
-        >
+      {/* Quick Multi-Variant & Custom Options Picker Modal */}
+      {variantPickerProduct && (() => {
+        const vars = parseProductVariants(variantPickerProduct.variants);
+        const custOpts = parseProductCustomOptions(variantPickerProduct);
+        const tracksVarStock = hasVariantLevelStock({ variants: vars });
+        const prodTotalStock = computeProductTotalStock({ ...variantPickerProduct, variants: vars });
+        const inCartByVar = new Map<string, number>();
+        cart
+          .filter((e) => e.product.id === variantPickerProduct.id)
+          .forEach((e) => {
+            const k = e.variant.trim();
+            inCartByVar.set(k, (inCartByVar.get(k) || 0) + e.qty);
+          });
+
+        const selectedCustomFee = custOpts
+          .filter((o) => variantPickerCheckedCustomIds.includes(o.id))
+          .reduce((sum, o) => sum + Math.max(0, Number(o.fee) || 0), 0);
+
+        const handleConfirmPickerAdd = () => {
+          setVariantPickerError('');
+          if (vars.length > 0 && variantPickerSelectedVars.length === 0) {
+            setVariantPickerError('اختر خياراً واحداً على الأقل لإضافته للسلة أو اضغط «إغلاق».');
+            return;
+          }
+
+          const selections: StoreCartCustomSelection[] = [];
+          for (const opt of custOpts) {
+            const isChecked = opt.required || variantPickerCheckedCustomIds.includes(opt.id);
+            if (!isChecked) continue;
+            const rawVal = (variantPickerCustomInputs[opt.id] || '').trim();
+            if (opt.requires_input && opt.required && !rawVal) {
+              setVariantPickerError(
+                `يرجى إدخال النص المطلوب لخيار «${getLocalizedCustomOptionLabel(opt, 'ar')}».`
+              );
+              return;
+            }
+            selections.push({
+              id: opt.id,
+              label: getLocalizedCustomOptionLabel(opt, 'ar'),
+              fee: Math.max(0, Number(opt.fee) || 0),
+              ...(rawVal ? { input_text: rawVal } : {}),
+            });
+          }
+
+          const summary = formatCustomSelectionsSummary(selections, currency);
+          const targets = vars.length > 0 ? variantPickerSelectedVars : [''];
+          let addedCount = 0;
+          let blockedExisting = 0;
+          for (const varLabel of targets) {
+            const ok = addProductToCart(
+              variantPickerProduct,
+              varLabel,
+              summary.text,
+              summary.totalFee,
+              selections,
+              false
+            );
+            if (ok) addedCount++;
+            else blockedExisting++;
+          }
+          if (addedCount > 0) {
+            playPosTone('ok');
+            setVariantPickerProduct(null);
+          } else if (blockedExisting > 0) {
+            setVariantPickerError(
+              'الخيار المحدد موجود بالفعل في السلة — يمكنك تعديل الكمية من داخل السلة (+ / -).'
+            );
+          }
+        };
+
+        return (
           <div
-            dir="rtl"
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
+            onClick={() => setVariantPickerProduct(null)}
           >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-900 truncate">
-                  اختيار الخيار — {variantPickerProduct.name}
-                </h3>
-                <p className="text-[11px] text-slate-500 font-mono">
-                  {variantPickerProduct.sku} · المتوفر: {variantPickerProduct.stock}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setVariantPickerProduct(null)}
-                className="min-h-[40px] min-w-[40px] rounded-xl text-slate-500 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 max-h-[75dvh] overflow-y-auto">
-              {variantPickerProduct.custom_text_enabled && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {variantPickerProduct.custom_text_label || 'كتابة الاسم / عبارة التخصيص (اختياري)'}
-                  </label>
-                  <input
-                    value={variantPickerCustomText}
-                    onChange={(e) => setVariantPickerCustomText(e.target.value)}
-                    maxLength={variantPickerProduct.custom_text_max_length || 60}
-                    placeholder="أدخل النص المطلوب إن وجد..."
-                    className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs"
-                  />
+            <div
+              dir="rtl"
+              className="w-full max-w-md rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                    اختيار الخيارات — {variantPickerProduct.name}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    {variantPickerProduct.sku} · إجمالي المتوفر: {prodTotalStock}
+                  </p>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setVariantPickerProduct(null)}
+                  className="min-h-[40px] min-w-[40px] rounded-xl text-slate-500 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+                  aria-label="إغلاق"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              <div className="space-y-2">
-                {(() => {
-                  const vars = parseProductVariants(variantPickerProduct.variants);
-                  const options = vars.length > 0 ? vars : [{ label: 'الافتراضي', price: null }];
-                  return options.map((v, idx) => {
-                    const realLabel = vars.length > 0 ? v.label : '';
-                    const optPrice = resolveVariantUnitPrice(
-                      { ...variantPickerProduct, variants: vars },
-                      realLabel,
-                      nowMs
-                    );
-                    const thumb = v.image_url?.trim() || variantPickerProduct.image_url;
-                    return (
-                      <button
-                        key={`${v.label}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          if (
-                            addProductToCart(
-                              variantPickerProduct,
-                              realLabel,
-                              variantPickerCustomText
-                            )
-                          ) {
-                            playPosTone('ok');
-                            setVariantPickerProduct(null);
-                          }
-                        }}
-                        className="w-full flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white hover:border-emerald-600 hover:bg-emerald-50/40 p-3 text-right transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {thumb && (
-                            <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shrink-0">
-                              <StoreImage
-                                src={thumb}
-                                alt={v.label}
-                                aspectClass="w-full h-full"
-                                fitMode="contain"
-                              />
+              <div className="p-5 space-y-4 overflow-y-auto flex-1">
+                {vars.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs font-extrabold text-slate-700">
+                      <span>اختر نوع/مقاس واحد أو أكثر:</span>
+                      <span className="text-[11px] text-emerald-800">
+                        محدد ({variantPickerSelectedVars.length})
+                      </span>
+                    </div>
+                    {vars.map((v, idx) => {
+                      const varAvail = resolveVariantAvailableStock(
+                        { ...variantPickerProduct, variants: vars },
+                        v.label
+                      );
+                      const isSoldOut = varAvail <= 0;
+                      const inCartQty = inCartByVar.get(v.label.trim()) || 0;
+                      const isSelected = variantPickerSelectedVars.includes(v.label);
+                      const optPrice = resolveVariantUnitPrice(
+                        { ...variantPickerProduct, variants: vars },
+                        v.label,
+                        nowMs
+                      );
+                      const thumb = v.image_url?.trim() || variantPickerProduct.image_url;
+                      return (
+                        <button
+                          key={`${v.label}-${idx}`}
+                          type="button"
+                          disabled={isSoldOut}
+                          onClick={() => {
+                            setVariantPickerError('');
+                            setVariantPickerSelectedVars((prev) =>
+                              prev.includes(v.label)
+                                ? prev.filter((item) => item !== v.label)
+                                : [...prev, v.label]
+                            );
+                          }}
+                          className={`w-full flex items-center justify-between gap-3 rounded-2xl border p-3 text-right transition-colors ${
+                            isSoldOut
+                              ? 'border-slate-200 bg-slate-100 opacity-55 cursor-not-allowed'
+                              : isSelected
+                              ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700/20 cursor-pointer'
+                              : 'border-slate-200 bg-white hover:border-emerald-500 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                                isSelected
+                                  ? 'bg-emerald-700 border-emerald-700 text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3.5 h-3.5" />}
+                            </span>
+                            {thumb && (
+                              <div className="w-11 h-11 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shrink-0">
+                                <StoreImage
+                                  src={thumb}
+                                  alt={v.label}
+                                  aspectClass="w-full h-full"
+                                  fitMode="contain"
+                                />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
+                                  {v.label}
+                                </span>
+                                {inCartQty > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-800 text-white text-[10px] font-extrabold inline-flex items-center gap-0.5">
+                                    <Check className="w-2.5 h-2.5" />
+                                    <span>في السلة ({inCartQty})</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                                {isSoldOut
+                                  ? 'نفدت الكمية'
+                                  : tracksVarStock
+                                  ? `متبقي: ${varAvail}`
+                                  : `المتوفر: ${varAvail}`}
+                              </div>
                             </div>
-                          )}
-                          <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
-                            {v.label}
+                          </div>
+                          <span className="text-sm font-extrabold text-emerald-900 tabular-nums shrink-0">
+                            {optPrice} {currency}
                           </span>
-                        </div>
-                        <span className="text-sm font-extrabold text-emerald-900 tabular-nums shrink-0">
-                          {optPrice} {currency}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {custOpts.length > 0 && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                    <div className="flex items-center justify-between text-xs font-extrabold text-slate-700">
+                      <span>التخصيص حسب الطلب:</span>
+                      {selectedCustomFee > 0 && (
+                        <span className="text-teal-800 tabular-nums">
+                          +{selectedCustomFee} {currency}
                         </span>
-                      </button>
-                    );
-                  });
-                })()}
+                      )}
+                    </div>
+                    {custOpts.map((opt) => {
+                      const optLabel = getLocalizedCustomOptionLabel(opt, 'ar');
+                      const optNote = getLocalizedCustomOptionNote(opt, 'ar');
+                      const checked =
+                        opt.required || variantPickerCheckedCustomIds.includes(opt.id);
+                      return (
+                        <div
+                          key={opt.id}
+                          className={`rounded-xl border p-3 space-y-2 ${
+                            checked
+                              ? 'border-teal-500 bg-teal-50/50'
+                              : 'border-slate-200 bg-slate-50/50'
+                          }`}
+                        >
+                          <label className="flex items-center justify-between gap-2 cursor-pointer">
+                            <span className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={opt.required}
+                                onChange={(e) => {
+                                  setVariantPickerError('');
+                                  setVariantPickerCheckedCustomIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, opt.id]
+                                      : prev.filter((id) => id !== opt.id)
+                                  );
+                                }}
+                                className="h-4 w-4 rounded accent-teal-700"
+                              />
+                              <span>
+                                {optLabel}
+                                {opt.required ? ' *' : ''}
+                              </span>
+                            </span>
+                            {opt.fee > 0 && (
+                              <span className="text-xs font-extrabold text-teal-800 tabular-nums">
+                                +{opt.fee} {currency}
+                              </span>
+                            )}
+                          </label>
+                          {checked && optNote && (
+                            <p className="text-[11px] text-slate-600">{optNote}</p>
+                          )}
+                          {checked && opt.requires_input && (
+                            <input
+                              value={variantPickerCustomInputs[opt.id] || ''}
+                              onChange={(e) => {
+                                setVariantPickerError('');
+                                setVariantPickerCustomInputs((prev) => ({
+                                  ...prev,
+                                  [opt.id]: e.target.value,
+                                }));
+                              }}
+                              maxLength={opt.max_length || 80}
+                              placeholder={optNote || `أدخل ${optLabel}...`}
+                              className="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {variantPickerError && (
+                  <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+                    {variantPickerError}
+                  </p>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmPickerAdd}
+                  className="flex-1 min-h-[44px] rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    {vars.length > 0 && variantPickerSelectedVars.length > 1
+                      ? `إضافة (${variantPickerSelectedVars.length}) للسلة`
+                      : 'إضافة المحدد للسلة'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVariantPickerProduct(null)}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  إغلاق
+                </button>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Invoice Verification & Return Matching Modal */}
       {lookupOpen && (

@@ -15,6 +15,7 @@ import {
 import type {
   PortalContentItem,
   PortalPublicData,
+  StoreCartCustomSelection,
   StoreCartEntry,
   StoreOrder,
   StoreProduct,
@@ -22,10 +23,14 @@ import type {
   StudentRegistrant,
 } from '../../types';
 import {
+  computeProductTotalStock,
   fetchStoreDataFromSheets,
   getLocalSavedStoreOrders,
   getLocalStoreCart,
   getLocalStoreFavorites,
+  parseProductCustomOptions,
+  parseProductVariants,
+  resolveVariantAvailableStock,
   saveLocalSavedStoreOrders,
   saveLocalStoreCart,
   saveLocalStoreFavorites,
@@ -202,20 +207,34 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
     product: StoreProduct,
     variantLabel?: string,
     qty = 1,
-    customText?: string
+    customText?: string,
+    customFee?: number,
+    customSelections?: StoreCartCustomSelection[],
+    silentToast = false
   ) => {
-    if (product.stock <= 0) return;
+    const parsedVars = parseProductVariants(product.variants);
     const chosenVariant =
-      variantLabel ||
-      (product.variants && product.variants.length > 0 ? product.variants[0].label : '');
+      variantLabel !== undefined
+        ? variantLabel
+        : parsedVars.length > 0
+        ? parsedVars.find((v) => resolveVariantAvailableStock(product, v.label) > 0)?.label ||
+          parsedVars[0].label
+        : '';
+    const availStock = resolveVariantAvailableStock(product, chosenVariant);
+    if (availStock <= 0) return;
+
     const cleanCustom = String(customText || '').trim();
-    const key = `${product.id}::${chosenVariant}::${cleanCustom}`;
+    const cleanFee =
+      customFee !== undefined && !Number.isNaN(Number(customFee))
+        ? Math.max(0, Number(customFee))
+        : undefined;
+    const key = `${product.id}::${chosenVariant}::${cleanCustom}::${cleanFee ?? ''}`;
 
     setCart((prev) => {
       const existing = prev.find((x) => x.key === key);
       const next = existing
         ? prev.map((x) =>
-            x.key === key ? { ...x, qty: Math.min(product.stock, x.qty + qty) } : x
+            x.key === key ? { ...x, qty: Math.min(availStock, x.qty + qty) } : x
           )
         : [
             ...prev,
@@ -224,15 +243,21 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
               product,
               variant: chosenVariant,
               ...(cleanCustom ? { custom_text: cleanCustom } : {}),
-              qty,
+              ...(cleanFee !== undefined ? { custom_fee: cleanFee } : {}),
+              ...(customSelections && customSelections.length > 0
+                ? { custom_selections: customSelections }
+                : {}),
+              qty: Math.min(availStock, Math.max(1, qty)),
             },
           ];
       saveLocalStoreCart(next);
       return next;
     });
 
-    const pName = getLocalizedStoreProductName(product, activeLang);
-    showToast(`${tUi('toast_added_prefix')} «${pName}» ${tUi('toast_added_suffix')}`);
+    if (!silentToast) {
+      const pName = getLocalizedStoreProductName(product, activeLang);
+      showToast(`${tUi('toast_added_prefix')} «${pName}» ${tUi('toast_added_suffix')}`);
+    }
   };
 
   const handleUpdateQty = (key: string, qty: number) => {
@@ -240,7 +265,11 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
       const next =
         qty <= 0
           ? prev.filter((x) => x.key !== key)
-          : prev.map((x) => (x.key === key ? { ...x, qty: Math.min(x.product.stock, qty) } : x));
+          : prev.map((x) => {
+              if (x.key !== key) return x;
+              const maxAvail = resolveVariantAvailableStock(x.product, x.variant);
+              return { ...x, qty: Math.min(Math.max(1, maxAvail), qty) };
+            });
       saveLocalStoreCart(next);
       return next;
     });
@@ -577,7 +606,10 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
             lang={activeLang}
             onSelectProduct={(p) => setSelectedProduct(p)}
             onQuickAdd={(p) => {
-              if (p.custom_text_enabled && p.custom_text_required) {
+              const hasVars = parseProductVariants(p.variants).length > 0;
+              const hasCust = parseProductCustomOptions(p).length > 0;
+              const totalStock = computeProductTotalStock(p);
+              if (totalStock <= 0 || hasVars || hasCust) {
                 setSelectedProduct(p);
               } else {
                 handleAddToCart(p);
@@ -620,14 +652,15 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
           settings={storeData.settings}
           botUsername={botUsername}
           lang={activeLang}
+          cartItems={cart.filter((e) => e.product.id === selectedProduct.id)}
           isFavorite={favorites.includes(selectedProduct.id)}
           onToggleFavorite={handleToggleFavorite}
           onClose={() => {
             setSelectedProduct(null);
             onClearInitialProductId?.();
           }}
-          onAddToCart={(prod, variant, qty, customText) =>
-            handleAddToCart(prod, variant, qty, customText)
+          onAddToCart={(prod, variant, qty, customText, customFee, customSelections, silent) =>
+            handleAddToCart(prod, variant, qty, customText, customFee, customSelections, silent)
           }
         />
       )}
