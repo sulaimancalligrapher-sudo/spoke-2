@@ -144,18 +144,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   );
 
   const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const [selectedVariants, setSelectedVariants] = useState<string[]>(() => {
-    if (parsedVariants.length === 0) return [];
-    const firstNotInCart = parsedVariants.find(
-      (v) =>
-        resolveVariantAvailableStock(product, v.label) > 0 &&
-        !cartItems.some((e) => e.variant.trim() === v.label.trim())
-    );
-    if (firstNotInCart) return [firstNotInCart.label];
-    if (cartItems.length > 0) return [];
-    const firstAvail = parsedVariants.find((v) => resolveVariantAvailableStock(product, v.label) > 0);
-    return firstAvail ? [firstAvail.label] : [];
-  });
+  const [selectedVariants, setSelectedVariants] = useState<string[]>([]);
 
   const [checkedCustomIds, setCheckedCustomIds] = useState<string[]>(() =>
     parsedCustomOptions.filter((o) => o.required).map((o) => o.id)
@@ -173,36 +162,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   );
 
   useEffect(() => {
-    if (parsedVariants.length === 0) {
-      setSelectedVariants([]);
-    } else {
-      const firstNotInCart = parsedVariants.find(
-        (v) =>
-          resolveVariantAvailableStock(product, v.label) > 0 &&
-          !cartItems.some((e) => e.variant.trim() === v.label.trim())
-      );
-      if (firstNotInCart) setSelectedVariants([firstNotInCart.label]);
-      else if (cartItems.length > 0) setSelectedVariants([]);
-      else {
-        const firstAvail = parsedVariants.find((v) => resolveVariantAvailableStock(product, v.label) > 0);
-        setSelectedVariants(firstAvail ? [firstAvail.label] : []);
-      }
-    }
+    setSelectedVariants([]);
     setCheckedCustomIds(parsedCustomOptions.filter((o) => o.required).map((o) => o.id));
     setCustomInputValues({});
     setCustomError('');
-
-    const firstVarImg = parsedVariants[0]?.image_url?.trim();
-    if (!firstVarImg) {
-      setActiveImgIdx(0);
-      return;
-    }
-    const idx = images.findIndex((u) => {
-      const d1 = extractDriveFileId(u);
-      const d2 = extractDriveFileId(firstVarImg);
-      return (d1 && d2 && d1 === d2) || u === firstVarImg;
-    });
-    if (idx >= 0) setActiveImgIdx(idx);
+    setActiveImgIdx(0);
   }, [product.id]);
 
   const pricing = resolveEffectiveProductPricing(product, nowMs);
@@ -245,7 +209,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     [builtCustomSelections, settings.currency]
   );
 
-  const primaryVariant = selectedVariants[0] || parsedVariants[0]?.label || '';
+  const primaryVariant = selectedVariants[0] || '';
   const currentPrice =
     parsedVariants.length > 0 && selectedVariants.length > 1
       ? selectedVariants.reduce(

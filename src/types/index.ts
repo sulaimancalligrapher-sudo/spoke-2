@@ -990,6 +990,7 @@ export interface StoreSettings {
   store_name: string;
   store_name_th?: string;
   store_name_en?: string;
+  store_logo_url?: string;
   store_tagline?: string;
   store_tagline_th?: string;
   store_tagline_en?: string;

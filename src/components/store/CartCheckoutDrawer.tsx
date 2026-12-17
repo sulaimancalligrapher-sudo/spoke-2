@@ -1673,6 +1673,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           order={receipt}
           settings={settings}
           cities={cities}
+          webhookUrl={webhookUrl}
+          botUsername={botUsername}
           allowThermalPrint={false}
           onClose={() => setReceiptModalOpen(false)}
         />

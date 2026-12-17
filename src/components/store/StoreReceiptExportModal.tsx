@@ -2,11 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bluetooth,
+  Check,
+  Copy,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
   Loader2,
   Printer,
   Receipt,
+  Send,
   Share2,
   Usb,
   X,
@@ -23,12 +27,20 @@ import {
   printCanvasViaBluetoothBle,
   printCanvasViaUsbOrSerial,
 } from '../../utils/escposPrint';
-import { findStoreCityZone } from '../../utils/storeSheets';
+import { DEFAULT_WEBHOOK_URL } from '../../utils/googleSheets';
+import { getSavedPortalBotUsername } from '../../utils/portalSheets';
+import {
+  blobToBase64Raw,
+  findStoreCityZone,
+  sendStoreInvoiceToTelegram,
+} from '../../utils/storeSheets';
 
 interface StoreReceiptExportModalProps {
   order: StoreOrder;
   settings: StoreSettings;
   cities?: StoreCityZone[];
+  webhookUrl?: string;
+  botUsername?: string;
   allowThermalPrint?: boolean;
   onClose: () => void;
 }
@@ -650,6 +662,8 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
   order,
   settings,
   cities = [],
+  webhookUrl,
+  botUsername,
   allowThermalPrint = true,
   onClose,
 }) => {
@@ -657,10 +671,16 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
     allowThermalPrint && order.order_source === 'pos' ? 'thermal58' : 'a4'
   );
   const [exportingKind, setExportingKind] = useState<
-    'pdf' | 'png' | 'peripage' | 'ble' | 'usb' | null
+    'pdf' | 'png' | 'peripage' | 'ble' | 'usb' | 'telegram' | null
   >(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [thermalError, setThermalError] = useState<string | null>(null);
+  const [tgLinkHelper, setTgLinkHelper] = useState<{
+    message: string;
+    botUsername: string;
+  } | null>(null);
+  const [manualTgChatId, setManualTgChatId] = useState('');
+  const [copiedBotLink, setCopiedBotLink] = useState(false);
   const [printMode, setPrintMode] = useState<PreviewLayoutMode>('a4');
 
   const currency = settings.currency || '฿';
@@ -784,6 +804,54 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
         err instanceof Error
           ? err.message
           : 'تعذر الاتصال المباشر عبر USB — يمكنك استخدام زر «طباعة نظام» إذا كان تعريف الطابعة مثبتاً على ويندوز.'
+      );
+    } finally {
+      setExportingKind(null);
+    }
+  };
+
+  const handleSendTelegramInvoice = async (overrideChatId?: string) => {
+    setExportingKind('telegram');
+    setFeedback(null);
+    setThermalError(null);
+    try {
+      const canvases = await renderA4InvoiceCanvases(order, settings, cities);
+      const pdfBlob = buildA4PdfBlobFromCanvases(canvases);
+      const pdfBase64 = await blobToBase64Raw(pdfBlob);
+      const res = await sendStoreInvoiceToTelegram(webhookUrl || DEFAULT_WEBHOOK_URL, {
+        order,
+        currency,
+        storeName: settings.store_name,
+        subscriberId: order.subscriber_id,
+        customerName: order.customer_name,
+        telegramUsername:
+          order.telegram_username || order.contact_channels?.telegram || '',
+        chatId: overrideChatId !== undefined ? overrideChatId : manualTgChatId,
+        pdfBase64,
+      });
+
+      if (res.success) {
+        setTgLinkHelper(null);
+        setFeedback(res.message || 'تم إرسال الفاتورة (PDF) عبر تيليجرام للعميل بنجاح.');
+      } else if (res.needsBotLink) {
+        const resolvedBot = (
+          res.botUsername ||
+          botUsername ||
+          getSavedPortalBotUsername() ||
+          ''
+        )
+          .replace(/^@/, '')
+          .trim();
+        setTgLinkHelper({
+          message: res.message,
+          botUsername: resolvedBot,
+        });
+      } else {
+        setThermalError(res.message || 'تعذر إرسال الفاتورة عبر تيليجرام.');
+      }
+    } catch (err) {
+      setThermalError(
+        err instanceof Error ? err.message : 'تعذر تحضير وإرسال الفاتورة إلى تيليجرام.'
       );
     } finally {
       setExportingKind(null);
@@ -1233,8 +1301,103 @@ export const StoreReceiptExportModal: React.FC<StoreReceiptExportModalProps> = (
               </div>
             )}
 
+            {tgLinkHelper && (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-bold text-sky-950 leading-relaxed">{tgLinkHelper.message}</p>
+                  <button
+                    type="button"
+                    onClick={() => setTgLinkHelper(null)}
+                    className="p-1 rounded-lg text-sky-700 hover:bg-sky-100 cursor-pointer shrink-0"
+                    aria-label="إغلاق التنبيه"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {tgLinkHelper.botUsername && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`https://t.me/${tgLinkHelper.botUsername}?start=${encodeURIComponent(
+                        order.subscriber_id || order.id
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] px-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>فتح البوت للربط (@{tgLinkHelper.botUsername})</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const botLink = `https://t.me/${tgLinkHelper.botUsername}?start=${encodeURIComponent(
+                          order.subscriber_id || order.id
+                        )}`;
+                        navigator.clipboard?.writeText(botLink).then(() => {
+                          setCopiedBotLink(true);
+                          window.setTimeout(() => setCopiedBotLink(false), 2000);
+                        }).catch(() => {});
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl border border-sky-300 bg-white hover:bg-sky-100 text-sky-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedBotLink ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedBotLink ? 'تم نسخ رابط البوت' : 'نسخ رابط البوت للعميل'}</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    dir="ltr"
+                    value={manualTgChatId}
+                    onChange={(e) => setManualTgChatId(e.target.value)}
+                    placeholder="أو أدخل Chat ID لتيليجرام يدوياً..."
+                    className="flex-1 min-w-[180px] min-h-[38px] px-3 rounded-xl border border-sky-300 bg-white text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={exportingKind !== null || !manualTgChatId.trim()}
+                    onClick={() => void handleSendTelegramInvoice(manualTgChatId)}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-sky-800 hover:bg-sky-900 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>إرسال الآن</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingKind !== null}
+                    onClick={() => void handleDownloadPdf()}
+                    className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-sky-700" />
+                    <span>مشاركة PDF يدوياً</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exportingKind !== null}
+                  onClick={() => void handleSendTelegramInvoice()}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                  title="إرسال الفاتورة بصيغة PDF عبر بوت تيليجرام للعميل"
+                >
+                  {exportingKind === 'telegram' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  <span>إرسال الفاتورة إلى تيليجرام</span>
+                </button>
+
                 <button
                   type="button"
                   disabled={exportingKind !== null}

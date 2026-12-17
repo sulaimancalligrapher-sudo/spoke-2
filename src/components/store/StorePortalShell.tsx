@@ -357,9 +357,9 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
               onClick={() => setActiveView('store')}
               className="flex items-center gap-2 text-base font-extrabold text-slate-900 truncate cursor-pointer"
             >
-              {portalData.settings?.logoUrl ? (
+              {(storeData.settings.store_logo_url || portalData.settings?.logoUrl) ? (
                 <img
-                  src={getDirectImageUrl(portalData.settings.logoUrl)}
+                  src={getDirectImageUrl(storeData.settings.store_logo_url || portalData.settings?.logoUrl || '')}
                   alt={storeDisplayName}
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 rounded-xl object-cover border border-slate-200 shrink-0"

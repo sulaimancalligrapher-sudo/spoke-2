@@ -917,6 +917,7 @@ export function normalizeStoreData(raw?: Partial<StorePublicData> | null): Store
   const settings: StoreSettings = {
     ...DEFAULT_STORE_SETTINGS,
     ...s,
+    store_logo_url: s.store_logo_url ? String(s.store_logo_url).trim() : '',
     default_delivery_fee: Math.max(0, Number(s.default_delivery_fee ?? DEFAULT_STORE_SETTINGS.default_delivery_fee) || 0),
     free_shipping_min: Math.max(0, Number(s.free_shipping_min ?? DEFAULT_STORE_SETTINGS.free_shipping_min) || 0),
     cod_enabled: s.cod_enabled !== undefined ? Boolean(s.cod_enabled) : false,
@@ -2214,3 +2215,106 @@ export async function submitStoreProgramEnrollmentToSheets(
   saveLocalProgramRequests([rec, ...getLocalProgramRequests()]);
   return { success: true, requestId: localReqId, telegramNotified: false };
 }
+
+export async function blobToBase64Raw(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to encode file'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function sendStoreInvoiceToTelegram(
+  webhookUrl: string,
+  payload: {
+    order: StoreOrder;
+    currency?: string;
+    storeName?: string;
+    subscriberId?: string;
+    customerName?: string;
+    telegramUsername?: string;
+    chatId?: string;
+    pdfBase64?: string;
+    pngBase64?: string;
+  }
+): Promise<{
+  success: boolean;
+  needsBotLink?: boolean;
+  needsScriptUpdate?: boolean;
+  botUsername?: string;
+  message: string;
+}> {
+  const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+  if (!url.startsWith('http')) {
+    return {
+      success: false,
+      message: 'يرجى ضبط رابط Google Sheets أولاً لإرسال الفاتورة عبر بوت تيليجرام.',
+    };
+  }
+
+  try {
+    const res = await callGoogleSheetsPost(url, {
+      action: 'send_store_invoice_telegram',
+      order: payload.order,
+      currency: payload.currency || '฿',
+      storeName: payload.storeName || '',
+      subscriberId: (payload.subscriberId || payload.order.subscriber_id || '').trim(),
+      customerName: (payload.customerName || payload.order.customer_name || '').trim(),
+      telegramUsername: (
+        payload.telegramUsername ||
+        payload.order.telegram_username ||
+        payload.order.contact_channels?.telegram ||
+        ''
+      ).trim(),
+      chatId: (payload.chatId || '').trim(),
+      ...(payload.pdfBase64 ? { pdfBase64: payload.pdfBase64 } : {}),
+      ...(payload.pngBase64 ? { pngBase64: payload.pngBase64 } : {}),
+    });
+
+    const botUsername = String(res.data?.botUsername || '').replace(/^@/, '').trim();
+    if (res.data?.storeHandled !== true) {
+      return {
+        success: false,
+        needsScriptUpdate: true,
+        botUsername,
+        message:
+          'يتطلب إرسال الفاتورة عبر تيليجرام نسخ كود Google Apps Script المحدث ونشر إصدار جديد (New Version).',
+      };
+    }
+    if (res.data?.needsBotLink) {
+      return {
+        success: false,
+        needsBotLink: true,
+        botUsername,
+        message: String(
+          res.data?.message ||
+            'العميل غير مربوط ببوت تيليجرام بعد — افتح رابط البوت أو أدخل رقم Chat ID لإرسال الفاتورة.'
+        ),
+      };
+    }
+    if (res.success) {
+      return {
+        success: true,
+        botUsername,
+        message: String(res.message || 'تم إرسال الفاتورة عبر بوت تيليجرام للعميل بنجاح.'),
+      };
+    }
+    return {
+      success: false,
+      botUsername,
+      message: String(res.error || res.data?.error || 'تعذر إرسال الفاتورة عبر تيليجرام.'),
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message:
+        err instanceof Error ? err.message : 'تعذر الاتصال بالخادم لإرسال الفاتورة عبر تيليجرام.',
+    };
+  }
+}
+

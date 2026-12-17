@@ -69,6 +69,7 @@ export const DEFAULT_SUBSCRIBER_DISCOUNT: StoreSubscriberDiscountConfig = {
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   store_name: 'متجر فصيح لأدوات الخط والقرطاسية',
+  store_logo_url: '',
   currency: '฿',
   default_delivery_fee: 60,
   free_shipping_min: 1500,

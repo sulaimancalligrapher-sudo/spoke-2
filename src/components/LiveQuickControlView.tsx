@@ -6,7 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
-  ExternalLink,
+  Home,
   Layers,
   LayoutGrid,
   LogOut,
@@ -78,14 +78,6 @@ const QUICK_CARD_DEFS: QuickControlCardDef[] = [
     activeBtnClass: 'bg-emerald-700 text-white border-emerald-700 shadow-xs',
   },
   {
-    id: 'programRequests',
-    label: 'طلبات البرامج',
-    subtitle: 'متابعة واعتماد طلبات الالتحاق بالبرامج التدريبية (طلبات_البرامج)',
-    icon: <ClipboardCheck className="w-5 h-5" />,
-    accentClass: 'bg-teal-50 text-teal-800 border-teal-200',
-    activeBtnClass: 'bg-teal-700 text-white border-teal-700 shadow-xs',
-  },
-  {
     id: 'submissions',
     label: 'طلبات التسجيل والمرحلة',
     subtitle: 'مراجعة المتقدمين الجدد وترقيتهم من المرحلة 1 إلى المرحلة 2',
@@ -116,6 +108,14 @@ const QUICK_CARD_DEFS: QuickControlCardDef[] = [
     icon: <PenTool className="w-5 h-5" />,
     accentClass: 'bg-slate-100 text-slate-900 border-slate-300',
     activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs',
+  },
+  {
+    id: 'programRequests',
+    label: 'طلبات البرامج',
+    subtitle: 'متابعة واعتماد طلبات الالتحاق بالبرامج التدريبية (طلبات_البرامج)',
+    icon: <ClipboardCheck className="w-5 h-5" />,
+    accentClass: 'bg-teal-50 text-teal-800 border-teal-200',
+    activeBtnClass: 'bg-teal-700 text-white border-teal-700 shadow-xs',
   },
   {
     id: 'storeOrders',
@@ -476,45 +476,49 @@ export const LiveQuickControlView: React.FC<LiveQuickControlViewProps> = ({
                 type="button"
                 onClick={handleRefreshAll}
                 disabled={isRefreshingAll}
-                className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                title="تحديث البيانات"
+                aria-label="تحديث البيانات"
+                className="w-9 h-9 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAll ? 'animate-spin' : ''}`} />
-                <span>تحديث</span>
+                <RefreshCw className={`w-4 h-4 ${isRefreshingAll ? 'animate-spin' : ''}`} />
               </button>
             )}
             <a
               href="?page=pos"
-              className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="الكاشير السريع (POS)"
+              className="h-9 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ScanLine className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">الكاشير السريع (POS)</span>
-              <span className="sm:hidden">POS</span>
+              <ScanLine className="w-4 h-4" />
+              <span>POS</span>
             </a>
             {canAccessFullAdmin !== false && (
               <button
                 type="button"
                 onClick={onSwitchToFullAdmin}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                title="الإدارة الكاملة"
+                aria-label="الإدارة الكاملة"
+                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 inline-flex items-center justify-center shrink-0 cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="hidden sm:inline">الإدارة الكاملة</span>
+                <Settings className="w-4 h-4 text-emerald-400" />
               </button>
             )}
             <button
               type="button"
               onClick={onBackToApp}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="الواجهة الرئيسية"
+              aria-label="الواجهة الرئيسية"
+              className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">الواجهة</span>
+              <Home className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={onLogout}
-              className="px-3 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="خروج"
+              aria-label="خروج"
+              className="w-9 h-9 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>خروج</span>
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>

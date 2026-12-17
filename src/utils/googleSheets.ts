@@ -52,7 +52,7 @@ import {
 export const DEFAULT_DRIVE_AUDIO_FOLDER_ID = '1YuCKWxGjQn9E2EAKqoKN-7-Kl_UeDC4t'; // مجلد أصوات وشرح المعلم
 export const STUDENT_AUDIO_DRIVE_FOLDER_ID = '1o80NgUVp64TwTt_yRn3I83c6gy8Ce1iA'; // مجلد تسجيلات أصوات الطلاب
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbxNuYfxwL6Ir7y5hl9XrnGFTmcjQGAiJboBqgtTVAx3-ahGc4mcPaera5m9r2Xhab59Uw/exec';
+  'https://script.google.com/macros/s/AKfycbzS7IXh84e698DFqmR9-CvBifwivrXxqNgyh7J3UE1W52M6yh-IEp3WsClNsxqE8x5tmg/exec';
 
 export function getActiveSheetsWebhookUrl(): string {
   try {
@@ -5551,6 +5551,25 @@ function findStudentTelegramChatIdGS(ss, studentId, studentName) {
     if ((normSid && uId === normSid) || (!normSid && sNameClean && uName === sNameClean)) {
       return uChatId;
     }
+  }
+  return "";
+}
+
+function findTelegramChatIdByAnyGS(ss, studentId, studentName, telegramUsername) {
+  var direct = findStudentTelegramChatIdGS(ss, studentId, studentName);
+  if (direct) return direct;
+  var cleanUser = String(telegramUsername || "").replace(/^@/, "").trim().toLowerCase();
+  var cleanName = String(studentName || "").trim();
+  if (!cleanUser && !cleanName) return "";
+  var uRows = getTelegramUsersSheet(ss).getDataRange().getValues();
+  for (var u = 1; u < uRows.length; u++) {
+    var uChatId = String(uRows[u][2] || "").trim();
+    var uEnabled = String(uRows[u][5] || "true").trim().toLowerCase() !== "false";
+    if (!uEnabled || !uChatId) continue;
+    var uUser = String(uRows[u][3] || "").replace(/^@/, "").trim().toLowerCase();
+    var uName = String(uRows[u][1] || "").trim();
+    if (cleanUser && uUser && uUser === cleanUser) return uChatId;
+    if (cleanName && uName && uName === cleanName) return uChatId;
   }
   return "";
 }
@@ -15223,6 +15242,84 @@ function doPost(e) {
         success: true,
         storeHandled: true,
         order: foundOrdT
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === "send_store_invoice_telegram") {
+      var tgCfgInv = readTelegramConfigGS(ss);
+      var botUsernameInv = String(tgCfgInv.botUsername || "").replace(/^@/, "").trim();
+      if (!tgCfgInv.botToken) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          storeHandled: true,
+          botUsername: botUsernameInv,
+          error: "لم يتم ضبط رمز بوت تيليجرام (Bot Token) في إعدادات المنصة."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var invOrd = (data.order && typeof data.order === "object") ? data.order : {};
+      var invSubId = normRegDigitsGS(data.subscriberId || invOrd.subscriber_id || "");
+      var invCustName = String(data.customerName || invOrd.customer_name || "").trim();
+      var invTgUser = String(data.telegramUsername || invOrd.telegram_username || "").trim();
+      var explicitChatId = String(data.chatId || "").trim();
+      var targetChatIdInv = explicitChatId || findTelegramChatIdByAnyGS(ss, invSubId, invCustName, invTgUser);
+
+      if (!targetChatIdInv) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          storeHandled: true,
+          needsBotLink: true,
+          botUsername: botUsernameInv,
+          message: "لم يتم العثور على ربط تيليجرام لهذا العميل بعد. اطلب من العميل تشغيل البوت مرة واحدة أو أدخل Chat ID يدوياً."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var escHtmlInv = function(v) {
+        return String(v === undefined || v === null ? "" : v)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      };
+      var invCurrency = String(data.currency || "฿");
+      var invStoreName = String(data.storeName || "").trim();
+      var invItems = Array.isArray(invOrd.items) ? invOrd.items : [];
+      var invItemLines = invItems.map(function(it) {
+        return "• " + escHtmlInv(it.name || "") +
+          (it.variant ? " (" + escHtmlInv(it.variant) + ")" : "") +
+          " × " + (Number(it.qty) || 1) +
+          " = <b>" + (Number(it.line_total) || 0) + " " + escHtmlInv(invCurrency) + "</b>";
+      });
+      var invLines = [
+        "🧾 <b>فاتورة رقم #" + escHtmlInv(invOrd.id || "—") + "</b>" + (invStoreName ? (" — " + escHtmlInv(invStoreName)) : ""),
+        "العميل: <b>" + escHtmlInv(invCustName || "عميل مباشر") + "</b>",
+        invItems.length > 0 ? ("\\n<b>الأصناف:</b>\\n" + invItemLines.join("\\n")) : "",
+        "",
+        "الإجمالي النهائي: <b>" + (Number(invOrd.total) || 0) + " " + escHtmlInv(invCurrency) + "</b>",
+        "شكراً لتعاملكم معنا 🌿"
+      ].filter(function(x) { return x !== ""; });
+      var invMsgText = invLines.join("\\n");
+
+      var sendInvRes = { ok: false, error: "" };
+      var rawPdfB64 = String(data.pdfBase64 || "").replace(/^data:[^;]+;base64,/, "").trim();
+      var rawPngB64 = String(data.pngBase64 || "").replace(/^data:[^;]+;base64,/, "").trim();
+      if (rawPdfB64) {
+        var pdfBytesInv = Utilities.base64Decode(rawPdfB64);
+        var pdfBlobInv = Utilities.newBlob(pdfBytesInv, "application/pdf", "invoice-" + String(invOrd.id || "order") + ".pdf");
+        sendInvRes = sendTelegramBotDocumentGS(ss, targetChatIdInv, pdfBlobInv, invMsgText);
+      } else if (rawPngB64) {
+        var pngBytesInv = Utilities.base64Decode(rawPngB64);
+        var pngBlobInv = Utilities.newBlob(pngBytesInv, "image/png", "receipt-" + String(invOrd.id || "order") + ".png");
+        sendInvRes = sendTelegramBotDocumentGS(ss, targetChatIdInv, pngBlobInv, invMsgText);
+      } else {
+        sendInvRes = sendTelegramBotMessageGS(ss, targetChatIdInv, invMsgText, "");
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: Boolean(sendInvRes.ok),
+        storeHandled: true,
+        botUsername: botUsernameInv,
+        message: sendInvRes.ok ? "تم إرسال الفاتورة إلى تيليجرام العميل بنجاح." : "",
+        error: sendInvRes.ok ? "" : (sendInvRes.error || "تعذر الإرسال عبر بوت تيليجرام.")
       })).setMimeType(ContentService.MimeType.JSON);
     }
 

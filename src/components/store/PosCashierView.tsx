@@ -67,6 +67,7 @@ import {
   type VerifySubscriberResult,
 } from '../../utils/storeSheets';
 import { normalizeDigits } from '../../utils/googleSheets';
+import { getDirectImageUrl } from '../../utils/mediaUrl';
 import { getLocalizedCustomOptionLabel, getLocalizedCustomOptionNote } from '../../utils/storeI18n';
 import { StoreImage } from './StoreImage';
 import { StoreReceiptExportModal } from './StoreReceiptExportModal';
@@ -136,6 +137,47 @@ function extractProductTokenFromScan(raw: string): string {
   return trimmed;
 }
 
+function extractCouponCodeFromScan(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('coupon=') || trimmed.includes('code=')) {
+    try {
+      const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://local.host/?${trimmed}`);
+      const c = parsed.searchParams.get('coupon') || parsed.searchParams.get('code');
+      if (c) return c.trim().toUpperCase();
+    } catch {
+      const m = trimmed.match(/[?&](?:coupon|code)=([^&#]+)/i);
+      if (m?.[1]) return decodeURIComponent(m[1]).trim().toUpperCase();
+    }
+  }
+  return trimmed.toUpperCase();
+}
+
+function extractSubscriberIdFromScan(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('=') || /^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://local.host/?${trimmed}`);
+      const cand =
+        parsed.searchParams.get('student_id') ||
+        parsed.searchParams.get('sub') ||
+        parsed.searchParams.get('sid') ||
+        parsed.searchParams.get('id') ||
+        parsed.searchParams.get('start');
+      if (cand) {
+        return normalizeDigits(cand.replace(/^link_/i, '')).trim();
+      }
+    } catch {
+      const m = trimmed.match(/[?&](?:student_id|sub|sid|id|start)=([^&#]+)/i);
+      if (m?.[1]) {
+        return normalizeDigits(decodeURIComponent(m[1]).replace(/^link_/i, '')).trim();
+      }
+    }
+  }
+  return normalizeDigits(trimmed).trim();
+}
+
 export const PosCashierView: React.FC<PosCashierViewProps> = ({
   storeData,
   onUpdateStoreData,
@@ -185,14 +227,21 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   const [continuousScan, setContinuousScan] = useState(true);
   const [scanFeedback, setScanFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [scanImageBusy, setScanImageBusy] = useState(false);
+  const [activeScanTarget, setActiveScanTarget] = useState<'product' | 'invoice' | 'coupon' | 'subscriber'>('product');
+  const [storeLogoFailed, setStoreLogoFailed] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const scanTargetModeRef = useRef<'product' | 'invoice'>('product');
+  const scanTargetModeRef = useRef<'product' | 'invoice' | 'coupon' | 'subscriber'>('product');
+  const returnToCartAfterScanRef = useRef<boolean>(false);
   const fileScanInputRef = useRef<HTMLInputElement | null>(null);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const continuousScanRef = useRef(continuousScan);
   continuousScanRef.current = continuousScan;
   const activeProductsRef = useRef(activeProducts);
   activeProductsRef.current = activeProducts;
+
+  useEffect(() => {
+    setStoreLogoFailed(false);
+  }, [storeData.settings.store_logo_url]);
 
   // Quick Multi-Variant & Custom Option Picker Modal state
   const [variantPickerProduct, setVariantPickerProduct] = useState<StoreProduct | null>(null);
@@ -278,11 +327,17 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     }
   };
 
-  const stopScanner = async () => {
+  const stopScanner = async (restoreCartTab = true) => {
     await stopScannerInstanceOnly();
     setScannerOpen(false);
     setScannerStarting(false);
     setScannerError(null);
+    if (restoreCartTab && returnToCartAfterScanRef.current) {
+      returnToCartAfterScanRef.current = false;
+      setMobileTab('cart');
+    } else {
+      returnToCartAfterScanRef.current = false;
+    }
   };
 
   useEffect(() => {
@@ -313,29 +368,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   };
 
   const openProductPicker = (product: StoreProduct) => {
-    const parsedVars = parseProductVariants(product.variants);
     const parsedCust = parseProductCustomOptions(product);
-    const alreadyInCartVars = new Set(
-      cartRef.current.filter((e) => e.product.id === product.id).map((e) => e.variant.trim())
-    );
-    const firstUnselectedAvail = parsedVars.find(
-      (v) =>
-        resolveVariantAvailableStock(product, v.label) > 0 &&
-        !alreadyInCartVars.has(v.label.trim())
-    );
-    const hasAnythingInCart = alreadyInCartVars.size > 0;
-    const firstAvail = parsedVars.find((v) => resolveVariantAvailableStock(product, v.label) > 0);
-    setVariantPickerSelectedVars(
-      parsedVars.length === 0
-        ? []
-        : firstUnselectedAvail
-        ? [firstUnselectedAvail.label]
-        : hasAnythingInCart
-        ? []
-        : firstAvail
-        ? [firstAvail.label]
-        : []
-    );
+    setVariantPickerSelectedVars([]);
     setVariantPickerCheckedCustomIds(parsedCust.filter((c) => c.required).map((c) => c.id));
     setVariantPickerCustomInputs({});
     setVariantPickerError('');
@@ -510,15 +544,61 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
   };
 
   const handleScannedCode = (rawDecoded: string) => {
+    const mode = scanTargetModeRef.current;
+
+    if (mode === 'coupon') {
+      const scannedCoupon = extractCouponCodeFromScan(rawDecoded);
+      if (!scannedCoupon) return;
+      setCouponInput(scannedCoupon);
+      setAppliedCouponCode(scannedCoupon);
+      const curNow = Date.now();
+      const curCart = cartRef.current;
+      const curItems = curCart.map((e) => ({
+        product_id: e.product.id,
+        line_total:
+          resolveCartEntryUnitPrice(e.product, e.variant, e.custom_text, curNow, e.custom_fee) * e.qty,
+      }));
+      const curSub = curItems.reduce((s, x) => s + x.line_total, 0);
+      const checkRes = evaluateStoreCoupon(
+        storeData.coupons,
+        scannedCoupon,
+        curSub,
+        currency,
+        curItems,
+        'ar',
+        storeData.settings
+      );
+      playPosTone(checkRes.valid ? 'ok' : 'warn');
+      flashScanMsg(checkRes.valid, checkRes.message);
+      void stopScanner(true);
+      return;
+    }
+
+    if (mode === 'subscriber') {
+      const subId = extractSubscriberIdFromScan(rawDecoded);
+      if (!subId) {
+        playPosTone('warn');
+        flashScanMsg(false, 'لم يتم العثور على رقم مشترك صالح في الرمز.');
+        return;
+      }
+      playPosTone('ok');
+      setCustomerMode('subscriber');
+      setSubscriberIdInput(subId);
+      setVerifiedSub(null);
+      void stopScanner(true);
+      void handleVerifySubscriber(subId);
+      return;
+    }
+
     const token = extractProductTokenFromScan(rawDecoded);
     if (!token) return;
 
-    if (scanTargetModeRef.current === 'invoice') {
+    if (mode === 'invoice') {
       const cleanId = normalizeDigits(token).trim().toUpperCase();
       playPosTone('ok');
       setLookupInput(cleanId);
       setLookupOpen(true);
-      void stopScanner();
+      void stopScanner(false);
       void handleVerifyInvoiceLookup(cleanId);
       return;
     }
@@ -578,13 +658,20 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
 
   const launchCameraScanner = async (
     preferredCamId?: string,
-    targetMode: 'product' | 'invoice' = scanTargetModeRef.current
+    targetMode: 'product' | 'invoice' | 'coupon' | 'subscriber' = scanTargetModeRef.current
   ) => {
     scanTargetModeRef.current = targetMode;
+    if (targetMode === 'coupon' || targetMode === 'subscriber') {
+      returnToCartAfterScanRef.current = true;
+    } else if (targetMode === 'product') {
+      returnToCartAfterScanRef.current = false;
+    }
     await stopScannerInstanceOnly();
 
     // Render scanner box synchronously on user click so camera permission prompt keeps mobile activation
     flushSync(() => {
+      setActiveScanTarget(targetMode);
+      setMobileTab('catalog');
       setScanFeedback(null);
       setScannerError(null);
       setScannerOpen(true);
@@ -839,11 +926,12 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
     );
   };
 
-  const handleVerifySubscriber = async () => {
-    if (!subscriberIdInput.trim()) return;
+  const handleVerifySubscriber = async (overrideId?: string) => {
+    const targetId = (overrideId !== undefined ? overrideId : subscriberIdInput).trim();
+    if (!targetId) return;
     setVerifyingSub(true);
     try {
-      const res = await verifyStoreSubscriberInSheets(webhookUrl, subscriberIdInput, registrants);
+      const res = await verifyStoreSubscriberInSheets(webhookUrl, targetId, registrants);
       setVerifiedSub(res);
       if (res.valid) {
         if (res.studentName && !customerName.trim()) {
@@ -1109,9 +1197,19 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
       <header className="sticky top-0 z-30 bg-slate-900 text-white border-b border-slate-800 shadow-xs">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <ScanLine className="w-5 h-5" />
-            </div>
+            {storeData.settings.store_logo_url && !storeLogoFailed ? (
+              <img
+                src={getDirectImageUrl(storeData.settings.store_logo_url)}
+                alt={storeData.settings.store_name || 'شعار المتجر'}
+                referrerPolicy="no-referrer"
+                onError={() => setStoreLogoFailed(true)}
+                className="w-10 h-10 rounded-xl object-cover border border-slate-700 bg-white shrink-0"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <ScanLine className="w-5 h-5" />
+              </div>
+            )}
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-extrabold text-white truncate">
                 الكاشير السريع (POS) — {storeData.settings.store_name}
@@ -1353,12 +1451,16 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                   <span className="inline-flex items-center gap-1.5 font-bold">
                     <QrCode className="w-4 h-4 text-emerald-400" />
                     <span>
-                      {scanTargetModeRef.current === 'invoice'
+                      {activeScanTarget === 'invoice'
                         ? 'وجّه الكاميرا نحو باركود الفاتورة للتحقق منها'
+                        : activeScanTarget === 'coupon'
+                        ? 'وجّه الكاميرا نحو رمز QR للكوبون لتطبيقه مباشرة'
+                        : activeScanTarget === 'subscriber'
+                        ? 'وجّه الكاميرا نحو باركود / QR رقم المشترك للتحقق فوراً'
                         : 'وجّه الكاميرا نحو الباركود (Code128 / EAN) أو رمز QR'}
                     </span>
                   </span>
-                  {scanTargetModeRef.current === 'product' && (
+                  {activeScanTarget === 'product' && (
                     <label className="inline-flex items-center gap-2 text-[11px] font-bold text-slate-200 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1720,10 +1822,19 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                     <button
                       type="button"
                       disabled={verifyingSub || !subscriberIdInput.trim()}
-                      onClick={handleVerifySubscriber}
+                      onClick={() => void handleVerifySubscriber()}
                       className="min-h-[42px] px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
                     >
                       {verifyingSub ? 'جاري التحقق...' : 'تحقق'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void launchCameraScanner(selectedCameraId || undefined, 'subscriber')}
+                      title="مسح QR رقم المشترك بالكاميرا"
+                      aria-label="مسح QR رقم المشترك بالكاميرا"
+                      className="min-h-[42px] w-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <Camera className="w-4 h-4" />
                     </button>
                   </div>
                   {verifiedSub && (
@@ -1849,6 +1960,15 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
                     تطبيق
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => void launchCameraScanner(selectedCameraId || undefined, 'coupon')}
+                  title="مسح رمز QR للكوبون بالكاميرا"
+                  aria-label="مسح رمز QR للكوبون بالكاميرا"
+                  className="min-h-[40px] w-10 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
               </div>
               {couponEval && (
                 <p
@@ -2582,6 +2702,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({
           order={receiptOrder}
           settings={storeData.settings}
           cities={storeData.cities}
+          webhookUrl={webhookUrl}
           allowThermalPrint
           onClose={() => setReceiptOrder(null)}
         />

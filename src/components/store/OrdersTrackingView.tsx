@@ -306,6 +306,7 @@ export const OrdersTrackingView: React.FC<OrdersTrackingViewProps> = ({
           order={receiptOrder}
           settings={settings}
           cities={cities}
+          webhookUrl={webhookUrl}
           allowThermalPrint={false}
           onClose={() => setReceiptOrder(null)}
         />
